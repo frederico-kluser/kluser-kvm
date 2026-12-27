@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub interface: Option<String>,
     /// Se a procura está ligada.
     pub searching: bool,
+    /// Conexão com o sinalizador. Ausente ao iniciar.
+    pub online: Option<crate::OnlineView>,
     /// Recepção aberta.
     pub receiving: Option<Receiving>,
     /// Computadores conhecidos e vistos.
@@ -142,6 +144,10 @@ pub enum Stage {
 /// Sessão em andamento.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionView {
+    /// Opção do convite assinado, ausente na rede local.
+    pub reach: Option<kkvm_net::Reach>,
+    /// Caminho em uso pela internet. Ausente na negociação e na rede local.
+    pub route: Option<kkvm_net::RouteKind>,
     /// Papel deste computador.
     pub role: Role,
     /// Par.
@@ -294,6 +300,8 @@ pub enum Notice {
 /// Como uma sessão terminou.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
+    /// O convite foi pela internet. Uma repetição deve passar novamente pelo servidor.
+    pub online: bool,
     /// Papel deste computador nela.
     pub role: Role,
     /// O par.
@@ -316,6 +324,9 @@ impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(failure) = &self.failure {
             return failure.fmt(f);
+        }
+        if self.cause == Cause::LeaseExpired {
+            return f.write_str("O servidor deixou de renovar a autorização. O controle terminou.");
         }
         let other = &self.nickname;
         let by_peer = self.ending.is_some_and(|e| e.by_peer) || self.cause == Cause::PeerStop;

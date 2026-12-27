@@ -19,11 +19,16 @@ kkvm-net.workspace = true
 kkvm-platform.workspace = true
 kkvm-session.workspace = true
 kkvm-wire.workspace = true
+zeroize = "1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["snapshot", "wgpu"] }
 kkvm-identity.workspace = true
 kkvm-lab.workspace = true
+kkvm-online = { workspace = true, features = ["loopback"] }
+kkvm-signal = { path = "../../apps/signal" }
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 kkvm-workbench = { workspace = true, features = ["window"] }
 
 [lints]

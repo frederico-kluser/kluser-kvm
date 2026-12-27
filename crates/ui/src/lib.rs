@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod home;
+mod internet;
 mod pairing;
 mod parts;
 mod report;
@@ -41,6 +42,7 @@ enum Tab {
     #[default]
     Control,
     Receive,
+    Internet,
     Settings,
 }
 
@@ -67,6 +69,7 @@ struct Start {
 #[derive(Default)]
 pub struct Screens {
     tab: Tab,
+    internet: internet::Form,
     scene: Scene,
     /// Até quando os botões que autorizam ficam desligados.
     calm: Option<Instant>,
