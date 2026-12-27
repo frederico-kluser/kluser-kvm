@@ -232,6 +232,7 @@ struct Rig {
     /// Quem assiste perdeu um quadro, e quando pediu outro pela última vez.
     broken: bool,
     asked: Duration,
+    budget: u32,
     ended: Option<String>,
 }
 
@@ -263,6 +264,7 @@ impl Rig {
             policy: Adaptation::default(),
             broken: false,
             asked: Duration::ZERO,
+            budget: 0,
             ended: None,
             pair,
         }
@@ -301,6 +303,21 @@ impl Rig {
             self.hear(&mut all, steady);
             self.control();
             self.receive(&mut all, begin);
+            let t = (self.pair.now() - begin).as_millis();
+            if std::env::var_os("KKVM_TRACO").is_some() && t.is_multiple_of(20) && t <= 2_000 && self.is_showing() && begin > SECOND * 10 {
+                println!(
+                    "{mbps}\t{t}\tfila {:.0}\tida {:.0}\torçamento {}\ttaxa {}\tpacotes {}\tperdidos {}\trepetidos {}/{}\trtt {:?}",
+                    self.pair.to_a.backlog(self.pair.now()).as_secs_f64() * 1e3,
+                    self.pair.to_b.backlog(self.pair.now()).as_secs_f64() * 1e3,
+                    self.budget / 1_000,
+                    match self.policy.choice() { Choice::Show(q) => q.bitrate / 1_000, Choice::Pause => 0 },
+                    self.pair.b.image_packets,
+                    self.pair.to_a.lost,
+                    self.pair.a.link.counters().repeated,
+                    self.pair.b.link.counters().repeated,
+                    self.b.health.rtt().map(|d| d.as_millis()),
+                );
+            }
         }
         all.lost = lost(&self.pair) - before;
         all.choice = self.policy.choice();
@@ -371,7 +388,10 @@ impl Rig {
                     self.source.room = true;
                     self.policy.left(at);
                 }
-                LinkEvent::Budget(bits) => self.policy.budget(bits),
+                LinkEvent::Budget(bits) => {
+                    self.budget = bits;
+                    self.policy.budget(bits);
+                }
                 LinkEvent::Refresh => {
                     self.source.key = true;
                     self.policy.refreshed(at);

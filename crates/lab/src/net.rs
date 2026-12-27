@@ -101,18 +101,23 @@ impl<T: Clone> Net<T> {
         self.medium = medium.clone();
     }
 
+    /// Quanto um pacote que chegasse agora ao gargalo esperaria na fila.
+    pub fn backlog(&self, now: Duration) -> Duration {
+        self.medium.0.get().saturating_sub(now)
+    }
+
     /// Envia um pacote de `size` bytes.
     pub fn send(&mut self, now: Duration, size: usize, item: T) {
         let c = self.conditions;
         let mut leaves = now;
         if let Some(rate) = c.bandwidth {
-            let start = self.medium.0.get().max(now);
-            if start - now > c.queue {
+            let wait = self.backlog(now);
+            if wait > c.queue {
                 self.lost += 1;
                 return;
             }
             // 28 bytes de IPv4 e UDP por pacote.
-            leaves = start + Duration::from_secs_f64((size + 28) as f64 * 8.0 / rate as f64);
+            leaves = now + wait + Duration::from_secs_f64((size + 28) as f64 * 8.0 / rate as f64);
             self.medium.0.set(leaves);
         }
         if self.rng.chance(c.loss) {
