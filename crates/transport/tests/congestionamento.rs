@@ -34,7 +34,7 @@ const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
 const STEADY: Duration = Duration::from_secs(8);
 
 /// Mostra cada medida da fase com esta vazão. Só para estudar a política.
-const TRACE: Option<u64> = None;
+const TRACE: Option<u64> = Some(1);
 
 /// Tempo entre duas imagens de um monitor a 60 Hz.
 const REFRESH: Duration = Duration::from_micros(16_667);
@@ -439,6 +439,7 @@ impl Rig {
                             self.goal,
                             self.pair.to_a.lost
                         );
+                        println!("\t{}", self.policy.peek(at));
                     }
                     self.adapt(all, begin);
                 }
@@ -698,6 +699,38 @@ impl Case {
             }
         }
         text + "\n"
+    }
+}
+
+#[test]
+fn so_perda() {
+    println!("| ida | perda | movimento p95 | p99 | pior | teclas p95 | p99 | pior | dados |");
+    for (delay, jitter) in [(MS / 2, Duration::ZERO), (20 * MS, 10 * MS)] {
+        for loss in [0.0, 0.01, 0.03, 0.05, 0.1] {
+            let case = Case {
+                name: "perda",
+                seed: 9,
+                delay,
+                jitter,
+                loss,
+                shared: false,
+                screen: Screen::Off,
+            };
+            let mut rig = Rig::new(&case, Screen::Off);
+            let s = rig.run(&case, (100, 60));
+            let (m, k) = (s.worst.summary(), s.worst_key.summary());
+            println!(
+                "| {delay:?} | {loss} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:?} | {:?}",
+                m.p95_us / 1e3,
+                m.p99_us / 1e3,
+                m.max_us / 1e3,
+                k.p95_us / 1e3,
+                k.p99_us / 1e3,
+                k.max_us / 1e3,
+                s.data.map(|n| n * 8 / 60_000),
+                s.ended,
+            );
+        }
     }
 }
 

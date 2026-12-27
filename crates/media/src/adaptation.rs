@@ -238,6 +238,23 @@ impl Adaptation {
 
 /// O que se decide.
 impl Adaptation {
+    /// Provisório.
+    pub fn peek(&mut self, now: Instant) -> String {
+        format!(
+            "degrau {} paciência {:?} limite {:?} fila {:?} último {:?} base {:?} idade {:?} apertado {:?} estreito {:?} calmo {:?}",
+            self.step,
+            self.patience,
+            self.limit.as_ref().map(|l| l.at(now)),
+            self.queue(now),
+            self.last,
+            self.base.get(now),
+            self.age(now),
+            self.pressed.0.map(|at| now - at),
+            self.tight.0.map(|at| now - at),
+            self.calm.0.map(|at| now - at),
+        )
+    }
+
     /// O que vale agora.
     pub fn choice(&self) -> Choice {
         self.choice

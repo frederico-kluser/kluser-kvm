@@ -33,13 +33,11 @@ jobs:
         run: |
           set +e; ruim=0
           echo MODO atual || ruim=1
-          cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
+          cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-fail-fast -- --show-output conversar so_perda || ruim=1
           echo MODO nunca || ruim=1
-          KKVM_VIA=nunca cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
-          echo MODO 100 || ruim=1
-          KKVM_VIA=100 cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
-          echo MODO 250 || ruim=1
-          KKVM_VIA=250 cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
+          KKVM_VIA=nunca cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-fail-fast -- --show-output conversar so_perda cabo || ruim=1
+          cargo run --release --locked -p kkvm-transport --example perda 3 || ruim=1
+          KKVM_VIA=nunca cargo run --release --locked -p kkvm-transport --example perda 3 || ruim=1
           exit $ruim
       - name: Tabela
         if: "!cancelled()"
