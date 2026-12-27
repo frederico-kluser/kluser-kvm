@@ -3,7 +3,6 @@
 use egui::{ComboBox, RichText, TextEdit, Ui};
 use kkvm_engine::{Command, EXIT_KEYS, Snapshot};
 use kkvm_ipc::Capability;
-use kkvm_platform::Availability;
 use kkvm_session::PeerId;
 
 use crate::parts::{self, Look, beside, button, button_for, card, section, weak};
@@ -167,10 +166,7 @@ fn exit_key(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
 
 /// Situação de uma função e o que fazer com ela.
 pub(crate) fn ability(ui: &mut Ui, status: &Capability, asks: &mut Asks) {
-    let can_ask = matches!(
-        status.availability,
-        Availability::NotRequested | Availability::Denied | Availability::Revoked
-    );
+    let can_ask = status.availability.can_request();
     let name = text::function(status.function);
     let asked = beside(
         ui,

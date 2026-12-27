@@ -87,6 +87,7 @@ pub(crate) fn function(function: Function) -> &'static str {
 pub(crate) fn availability(availability: Availability) -> &'static str {
     match availability {
         Availability::Granted => "Pronto",
+        Availability::Unverified => "O sistema não confirma",
         Availability::NotRequested => "O sistema ainda não perguntou",
         Availability::Denied => "Negado no sistema",
         Availability::Revoked => "A permissão foi retirada",

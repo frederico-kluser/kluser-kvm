@@ -176,6 +176,13 @@ fn scenes() -> Vec<Scene> {
             view.me.ephemeral = true;
             view
         }),
+        scene("controlar-sem-confirmacao", "Controlar", {
+            Snapshot {
+                computers: computers(),
+                abilities: abilities(Availability::Unverified),
+                ..idle()
+            }
+        }),
         scene("receber", "Receber", idle()),
         scene("recebendo", "Receber", {
             Snapshot {
@@ -438,6 +445,29 @@ fn o_controle_fica_escrito_nos_dois_lados() {
     for expected in ["Sala está usando este computador", "aperte F8", "Encerrar"] {
         assert!(there.contains(expected), "{there}");
     }
+}
+
+/// O sistema não diz se a permissão está completa. A ajuda aparece, e só Ajustes oferece pedir de novo.
+#[test]
+fn o_que_o_sistema_nao_confirma_nao_parece_um_erro() {
+    let asks = |scene: &str, tab, abilities: Option<Abilities>| {
+        let mut scene = scenes()
+            .into_iter()
+            .find(|s| s.name == scene)
+            .expect("tela");
+        (scene.tab, scene.view.abilities) = (tab, abilities);
+        let stand = open(&scene, SIZE.into(), 1.0, Theme::Light);
+        let helps = texts(&stand)
+            .iter()
+            .any(|t| t.starts_with("Abra Ajustes do Sistema"));
+        let offered = controls(&stand).contains("Pedir permissão: Controlar outro computador");
+        (helps, offered)
+    };
+    let unsure = || abilities(Availability::Unverified);
+    assert_eq!(asks("controlar", "Controlar", unsure()), (true, false));
+    assert_eq!(asks("controlar", "Ajustes", unsure()), (true, true));
+    let denied = abilities(Availability::Denied);
+    assert_eq!(asks("controlar", "Controlar", denied), (true, true));
 }
 
 /// Grava uma imagem de cada tela na pasta de `KKVM_TELAS`, para olhar.
