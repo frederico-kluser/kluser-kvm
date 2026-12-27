@@ -87,7 +87,7 @@ impl Observer {
         match self.local.held.state(Slot::key(key)) {
             State::Up => Some(false),
             State::Unknown => None,
-            State::Passed | State::Hidden => Some(true),
+            State::Passed | State::Hidden | State::Delivered => Some(true),
         }
     }
 

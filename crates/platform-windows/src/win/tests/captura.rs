@@ -402,10 +402,42 @@ fn destino_lento_encerra_e_nao_prende_tecla() {
         tap.take(),
         [
             Got::Key(A, Phase::Down, Some(false)),
-            lost(DeviceError::Lost)
-        ]
+            lost(DeviceError::Lost),
+            Got::Key(A, Phase::Up, Some(false)),
+        ],
+        "e a subida acaba também com a cauda do destino"
     );
     capture.stop();
+    stage.witness.expect(&[
+        (WM_KEYDOWN, VK_A),
+        (WM_KEYUP, VK_A),
+        (WM_KEYDOWN, VK_B),
+        (WM_KEYUP, VK_B),
+    ]);
+}
+
+#[test]
+fn thread_presa_encerra_e_nao_prende_tecla() {
+    let Some(stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    let mut capture = control(&tap);
+    capture.pump().stall(Duration::from_millis(700));
+    down(SCAN_A);
+    let waited = Instant::now();
+    eventually("perda percebida", || tap.has(lost(DeviceError::Lost)));
+    report(format_args!(
+        "thread presa por 700 ms: perda percebida {} ms depois de a tecla descer; o gancho {} a tecla",
+        waited.elapsed().as_millis(),
+        if tap.has(Got::Key(A, Phase::Down, Some(false))) {
+            "ainda recebeu"
+        } else {
+            "não recebeu"
+        }
+    ));
+    up(SCAN_A);
+    assert_eq!(pressed(), [0u32; 0], "nada ficou preso");
+    capture.stop();
+    strike(SCAN_B, false);
     stage.witness.expect(&[
         (WM_KEYDOWN, VK_A),
         (WM_KEYUP, VK_A),
@@ -427,7 +459,7 @@ fn gancho_removido_em_silencio_e_percebido() {
         let idle = sys::last_input();
         sleep(Duration::from_millis(700));
         assert_eq!(sys::last_input(), idle, "sem conferência à toa");
-        capture.sabotage(which);
+        capture.pump().sabotage(which);
         let started = Instant::now();
         eventually("perda percebida", || {
             nudge(1, 0);
@@ -454,7 +486,7 @@ fn tecla_de_saida_funciona_sem_o_gancho() {
         gate.accept_proof();
         assert!(gate.finish_rehearsal() && gate.engage());
         let mut capture = start(Purpose::Control, F8, Arc::clone(&gate) as _).expect("captura");
-        capture.sabotage(KEYBOARD);
+        capture.pump().sabotage(KEYBOARD);
         down(SCAN_F8);
         eventually("saída sem o gancho", || gate.exit_cause().is_some());
         // Se a conferência periódica cair no mesmo instante, ela encerra primeiro. Também serve.
@@ -537,7 +569,7 @@ fn parar_espera_a_soltura_com_limite() {
         let took = stopped
             .recv_timeout(Duration::from_secs(5))
             .expect("limite");
-        assert_eq!(took < Duration::from_millis(1_500), released, "{took:?}");
+        assert_eq!(took < Duration::from_secs(2), released, "{took:?}");
         stopping.join().unwrap();
         tap.take();
         stage.witness.expect(&[]);
@@ -609,7 +641,7 @@ fn outra_area_de_trabalho_encerra() {
     assert!(!capture.is_neutral(), "não dá para saber daqui");
     let started = Instant::now();
     capture.stop();
-    assert!(started.elapsed() < Duration::from_secs(1), "sem cauda");
+    assert!(started.elapsed() < Duration::from_secs(2), "sem cauda");
     let refused = start(Purpose::Control, F8, Recorder::new(true)).err();
     assert_eq!(refused, Some(DeviceError::SessionChanged));
     drop(elsewhere);

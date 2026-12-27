@@ -36,7 +36,7 @@ const SAME_PRESS: u32 = 200;
 /// Uma captura por processo: com duas, cada evento seria decidido duas vezes.
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
-/// Direito à única captura do processo, devolvido ao sair de uso.
+/// Direito à única captura do processo. Fica com a thread dos ganchos, e volta quando ela termina.
 struct Turn;
 
 impl Turn {
@@ -64,22 +64,17 @@ struct Shared {
 struct Running {
     pump: Pump,
     shared: Arc<Shared>,
-    _turn: Turn,
 }
 
 /// Captura pelos ganchos de baixo nível.
 #[derive(Default)]
 pub struct HookCapture(Option<Running>);
 
+#[cfg(test)]
 impl HookCapture {
-    /// Remove um gancho sem avisar ninguém.
-    #[cfg(test)]
-    pub fn sabotage(&self, which: usize) {
-        self.0
-            .as_ref()
-            .expect("captura em uso")
-            .pump
-            .sabotage(which);
+    /// A thread, para os ensaios de falha.
+    pub fn pump(&self) -> &Pump {
+        &self.0.as_ref().expect("captura em uso").pump
     }
 }
 
@@ -103,6 +98,7 @@ impl Capture for HookCapture {
             exit: options.exit_key,
             passed: Cell::new(None),
             travel: Cell::new(Travel::default()),
+            _turn: turn,
         };
         let options = Options {
             mouse: control,
@@ -111,7 +107,6 @@ impl Capture for HookCapture {
         self.0 = Some(Running {
             pump: Pump::start(options, Box::new(catcher))?,
             shared,
-            _turn: turn,
         });
         Ok(())
     }
@@ -170,6 +165,7 @@ struct Catcher {
     /// Última vez que o gancho viu a tecla de saída descer e a deixou passar.
     passed: Cell<Option<u32>>,
     travel: Cell<Travel>,
+    _turn: Turn,
 }
 
 impl Catcher {

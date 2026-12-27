@@ -50,7 +50,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::sys;
 use crate::keys::{Seen, resolve, scan_from_vk};
-use crate::watch::{BEAT, SLOW, Watch};
+use crate::watch::{BEAT, Watch, is_late};
 
 /// Tecla do gancho de teclado.
 pub struct KeyEvent {
@@ -144,6 +144,8 @@ const VK_PROBE: u16 = 0xE8;
 /// Pedidos feitos à thread.
 const RELEASE: u32 = WM_APP;
 const LEAVE: u32 = WM_APP + 1;
+#[cfg(test)]
+const STALL: u32 = WM_APP + 2;
 
 /// Tempo para começar, e para terminar depois do prazo da cauda.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -264,6 +266,16 @@ impl Pump {
     #[cfg(test)]
     pub fn sabotage(&self, which: usize) {
         self.shared.unhook(which);
+    }
+
+    /// Prende a thread por um tempo, como faria um computador sobrecarregado. Volta com ela já presa.
+    #[cfg(test)]
+    pub fn stall(&self, time: Duration) {
+        let before = self.shared.echoes.load(Ordering::Acquire);
+        self.shared.post(STALL, time.as_millis() as usize);
+        while self.shared.echoes.load(Ordering::Acquire) == before {
+            std::thread::yield_now();
+        }
     }
 }
 
@@ -483,11 +495,13 @@ impl Core {
         }
     }
 
-    /// Entrega um evento do gancho, medindo a demora.
+    /// Entrega um evento do gancho, medindo a demora: a desta resposta e a que o evento, de instante
+    /// `time`, já esperou pela thread.
     fn deliver(
         &self,
         which: usize,
         mark: usize,
+        time: u32,
         press: bool,
         handle: impl FnOnce(&dyn Handler) -> Verdict,
     ) -> Verdict {
@@ -499,9 +513,10 @@ impl Core {
             self.shared.echoes.fetch_add(1, Ordering::Release);
             return Verdict::Swallow;
         }
+        let waited = sys::clock().wrapping_sub(time);
         let started = Instant::now();
         let verdict = handle(&*self.handler);
-        if started.elapsed() > SLOW {
+        if is_late(waited, started.elapsed()) {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
@@ -632,7 +647,9 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
             time: raw.time,
             mark: raw.dwExtraInfo,
         };
-        let verdict = core.deliver(KEYBOARD, event.mark, event.down, |h| h.keyboard(&event));
+        let verdict = core.deliver(KEYBOARD, event.mark, event.time, event.down, |h| {
+            h.keyboard(&event)
+        });
         if verdict == Verdict::Swallow {
             return 1;
         }
@@ -658,7 +675,8 @@ unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> 
             event.message,
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
         );
-        if core.deliver(MOUSE, event.mark, press, |h| h.mouse(&event)) == Verdict::Swallow {
+        let verdict = core.deliver(MOUSE, event.mark, event.time, press, |h| h.mouse(&event));
+        if verdict == Verdict::Swallow {
             return 1;
         }
     }
@@ -712,6 +730,11 @@ unsafe extern "system" fn on_message(
                 core.lose(DeviceError::SessionChanged)
             }
             (RELEASE, _) => core.release(),
+            #[cfg(test)]
+            (STALL, time) => {
+                core.shared.echoes.fetch_add(1, Ordering::Release);
+                std::thread::sleep(Duration::from_millis(time.into()));
+            }
             (LEAVE, tail) => {
                 core.deadline.set(Some(sys::clock().wrapping_add(tail)));
                 core.try_leave();

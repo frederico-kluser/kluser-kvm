@@ -13,7 +13,9 @@ use kkvm_receiver::{Limits, Receiver, Released, Status};
 use kkvm_wire::{Anchor, Body, Lane, Packet, PointerMode, StopReason};
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, HWND_TOPMOST, SWP_NOSIZE, SetWindowPos,
+};
 
 use crate::keys::Seen;
 use crate::win::injector::{SendInputInjector, button_event};
@@ -74,6 +76,9 @@ impl Lab {
                 unsafe { FindWindowW(null(), windows_sys::w!("Kluser KVM · janela de ensaio")) };
             !window.is_null()
         });
+        // Por cima da testemunha, que também fica sempre na frente.
+        // SAFETY: só muda o lugar de uma janela comum.
+        unsafe { SetWindowPos(window, HWND_TOPMOST, 40, 40, 0, 0, SWP_NOSIZE) };
         bring_to_front(window);
         let lab = Self {
             process,
@@ -224,18 +229,10 @@ fn janela_de_ensaio_recebe_teclado_mouse_e_roda() {
 
     // Um quarto de entalhe, um entalhe para baixo e um passo para a direita. A biblioteca de janelas
     // inverte o eixo horizontal.
-    let notch = ScrollUnit::Notch120;
-    injector.scroll(0, 30, notch).unwrap();
-    injector.scroll(0, -120, notch).unwrap();
-    injector.scroll(60, 0, notch).unwrap();
-    assert_eq!(
-        lab.lines(),
-        [
-            "roda linhas 0 0.25",
-            "roda linhas 0 -1",
-            "roda linhas -0.5 0"
-        ]
-    );
+    for (dx, dy, seen) in [(0, 30, "0 0.25"), (0, -120, "0 -1"), (60, 0, "-0.5 0")] {
+        injector.scroll(dx, dy, ScrollUnit::Notch120).unwrap();
+        assert_eq!(lab.lines(), [format!("roda linhas {seen}")]);
+    }
 }
 
 #[test]
@@ -394,24 +391,23 @@ fn deslocamento_e_exato_em_qualquer_configuracao() {
 fn roda_vai_inteira_e_fina_nos_dois_eixos() {
     let Some(stage) = stage() else { return };
     let mut injector = injector();
-    let notch = ScrollUnit::Notch120;
-    injector.scroll(0, 1, notch).unwrap();
-    injector.scroll(-45, 0, notch).unwrap();
-    injector.scroll(120, -240, notch).unwrap();
-    // Rolagem em pixels: cem deles são um entalhe, e a fração espera.
-    injector.scroll(0, 256, ScrollUnit::Subpixel).unwrap();
-    injector.scroll(0, 0, notch).unwrap();
-    // Mais do que cabe em uma mensagem: é cortado, e não vira para o outro lado.
-    injector.scroll(0, 40_000, notch).unwrap();
+    let (notch, pixels) = (ScrollUnit::Notch120, ScrollUnit::Subpixel);
+    let (up, side) = (WM_MOUSEWHEEL, WM_MOUSEHWHEEL);
     let word = |value: i32| value as u16 as usize;
-    stage.witness.expect(&[
-        (WM_MOUSEWHEEL, 1),
-        (WM_MOUSEHWHEEL, word(-45)),
-        (WM_MOUSEWHEEL, word(-240)),
-        (WM_MOUSEHWHEEL, 120),
-        (WM_MOUSEWHEEL, 1),
-        (WM_MOUSEWHEEL, 32_760),
-    ]);
+    // Uma de cada vez: o Windows soma rolagens iguais que o aplicativo ainda não leu.
+    for (dx, dy, unit, expected) in [
+        (0, 1, notch, &[(up, 1)][..]),
+        (-45, 0, notch, &[(side, word(-45))]),
+        (120, -240, notch, &[(up, word(-240)), (side, 120)]),
+        // Cem pixels são um entalhe, e a fração espera.
+        (0, 256, pixels, &[(up, 1)]),
+        (0, 0, notch, &[]),
+        // Mais do que cabe em uma mensagem: é cortado, e não vira para o outro lado.
+        (0, 40_000, notch, &[(up, 32_760)]),
+    ] {
+        injector.scroll(dx, dy, unit).unwrap();
+        stage.witness.expect(expected);
+    }
 }
 
 #[test]

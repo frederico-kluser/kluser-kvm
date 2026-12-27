@@ -11,10 +11,21 @@ use std::time::Duration;
 pub(crate) const BEAT: u32 = 250;
 
 /// Uma resposta que demora mais que isto está perto demais do limite do sistema.
-pub(crate) const SLOW: Duration = Duration::from_millis(200);
+const SLOW: Duration = Duration::from_millis(200);
+
+/// Um evento mais velho que isto, em milissegundos, não esperou aqui: o programa que o aplicou
+/// inventou o instante.
+const FORGED: u32 = 10_000;
 
 /// Atraso da thread, em milissegundos, que já pode ter deixado eventos escaparem.
 const STALL: u32 = 250;
+
+/// Se o sistema pode ter desistido de esperar por um evento que aguardou a thread por `waited`
+/// milissegundos e levou `took` para ser respondido.
+pub(crate) fn is_late(waited: u32, took: Duration) -> bool {
+    let waited = if waited < FORGED { waited } else { 0 };
+    Duration::from_millis(waited.into()) + took > SLOW
+}
 
 /// O que fazer em uma conferência.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +76,16 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demora_soma_a_espera_e_a_resposta() {
+        let ms = Duration::from_millis;
+        assert!(!is_late(0, ms(200)) && is_late(0, ms(201)));
+        assert!(!is_late(200, ms(0)) && is_late(201, ms(0)));
+        assert!(is_late(150, ms(60)));
+        // Instante inventado por outro programa, no passado ou no futuro.
+        assert!(!is_late(u32::MAX - 5, ms(1)) && !is_late(3_600_000, ms(1)));
+    }
 
     #[test]
     fn sem_atividade_nao_ha_conferencia() {

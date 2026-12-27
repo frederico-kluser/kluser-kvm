@@ -59,6 +59,9 @@ pub(crate) enum State {
     Passed,
     /// Pressionada, e os aplicativos daqui não viram.
     Hidden,
+    /// O destino a consumiu, mas os aplicativos daqui viram ou podem ter visto. A subida interessa
+    /// aos dois.
+    Delivered,
 }
 
 /// Escrita só pela thread do gancho. As outras podem ler.
@@ -85,7 +88,8 @@ impl Held {
             0 => State::Up,
             1 => State::Unknown,
             2 => State::Passed,
-            _ => State::Hidden,
+            3 => State::Hidden,
+            _ => State::Delivered,
         }
     }
 
@@ -119,7 +123,9 @@ impl Held {
         let repeat = match before {
             State::Up => Some(false),
             State::Unknown => None,
-            State::Passed | State::Hidden => (gap <= REPEAT_LIMIT).then_some(true),
+            State::Passed | State::Hidden | State::Delivered => {
+                (gap <= REPEAT_LIMIT).then_some(true)
+            }
         };
         let verdict = match before {
             State::Hidden if !open || repeat == Some(true) => {
@@ -150,6 +156,10 @@ impl Held {
                 ask();
                 Verdict::Swallow
             }
+            State::Delivered => {
+                ask();
+                Verdict::Pass
+            }
             _ if !open => Verdict::Pass,
             State::Up => ask(),
             State::Unknown | State::Passed => {
@@ -164,18 +174,19 @@ impl Held {
     pub fn delivered(&self) {
         let slot = Slot(self.last.load(Ordering::Relaxed));
         if self.state(slot) == State::Hidden {
-            self.set(slot, State::Passed);
+            self.set(slot, State::Delivered);
         }
     }
 
     /// Esquece o que sabia: enquanto a sessão esteve fora do alcance, solturas podem ter se perdido.
     pub fn forget(&self) {
-        for state in &self.state {
-            if state.load(Ordering::Relaxed) != State::Up as u8 {
-                state.store(State::Unknown as u8, Ordering::Relaxed);
+        for slot in (0..SLOTS as u16).map(Slot) {
+            match self.state(slot) {
+                State::Up => {}
+                State::Unknown | State::Passed => self.set(slot, State::Unknown),
+                State::Hidden | State::Delivered => self.set(slot, State::Delivered),
             }
         }
-        self.hidden.store(0, Ordering::Release);
     }
 }
 
@@ -184,7 +195,7 @@ mod tests {
     use super::*;
     use Verdict::{Pass, Swallow};
     use kkvm_guard::{ExitCause, Gate, Rehearsal};
-    use kkvm_platform::{Phase, Tap};
+    use kkvm_platform::{DeviceError, Phase, Tap, TapState};
     use std::cell::Cell;
 
     const A: KeyUsage = KeyUsage::keyboard(0x04);
@@ -326,8 +337,12 @@ mod tests {
         let bench = Bench::active();
         assert_eq!(bench.down(A), Swallow);
         bench.held.delivered();
+        bench.gate.state(TapState::Lost(DeviceError::Lost));
         bench.open.set(false);
+        assert_eq!(bench.after(500).down(A), Pass, "os aplicativos já a viram");
+        assert!(!bench.gate.tail_finished());
         assert_eq!(bench.up(A), Pass, "senão ela ficaria presa aqui");
+        assert!(bench.gate.tail_finished(), "senão a guarda esperaria à toa");
         assert!(!bench.held.any_hidden());
         // O que os aplicativos já viam continua igual.
         bench.down(A);
@@ -338,13 +353,22 @@ mod tests {
     #[test]
     fn esquecer_nao_deixa_cauda_nem_afirma_nada() {
         let held = Held::new();
+        let b = Slot::key(KeyUsage::keyboard(0x05));
         held.press(Slot::key(A), 0, true, |_| Swallow);
         held.press(Slot::button(1), 0, true, |_| Swallow);
+        held.press(b, 0, true, |_| Pass);
         assert!(held.any_hidden());
         held.forget();
         assert!(!held.any_hidden());
-        assert_eq!(held.state(Slot::key(A)), State::Unknown);
         assert_eq!(held.state(Slot::key(F8)), State::Up);
-        assert_eq!(held.lift(Slot::key(A), true, || Swallow), Pass);
+        assert_eq!(held.state(b), State::Unknown);
+        // Se a soltura ainda aparecer, ninguém fica sem ela.
+        let told = Cell::new(false);
+        let tell = || {
+            told.set(true);
+            Swallow
+        };
+        assert_eq!(held.lift(Slot::key(A), false, tell), Pass);
+        assert!(told.get());
     }
 }
