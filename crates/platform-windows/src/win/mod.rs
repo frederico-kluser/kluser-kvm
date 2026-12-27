@@ -42,7 +42,7 @@ impl Platform for Windows {
 }
 
 fn require_desktop() -> Result<(), DeviceError> {
-    (sys::has_desktop() || std::hint::black_box(true))
+    sys::has_desktop()
         .then_some(())
         .ok_or(DeviceError::Unsupported)
 }

@@ -94,7 +94,7 @@ impl SendInputInjector {
         match (self.send)(inputs) {
             n if n == inputs.len() => Ok(()),
             0 => Err(InjectError::Rejected),
-            _ => Ok(()),
+            _ => Err(InjectError::Partial),
         }
     }
 
@@ -106,7 +106,7 @@ impl SendInputInjector {
         }
         let blocked = self.is_blocked();
         self.force(&[input])?;
-        if blocked {
+        if blocked || self.is_blocked() {
             return Err(InjectError::Rejected);
         }
         Ok(())
@@ -184,7 +184,7 @@ impl Injector for SendInputInjector {
             return Ok(());
         }
         // Um deslocamento passaria outra vez pela velocidade e pela aceleração do ponteiro.
-        let input = if std::hint::black_box(true) || sys::pointer_is_linear() {
+        let input = if sys::pointer_is_linear() {
             sys::mouse_input(x, y, 0, MOUSEEVENTF_MOVE, sys::OWN)
         } else {
             let (left, top) = sys::cursor().ok_or(InjectError::Lost)?;
