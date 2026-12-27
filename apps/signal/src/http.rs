@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use axum::routing::{get, post, put};
 use data_encoding::BASE64URL_NOPAD;
@@ -170,10 +170,10 @@ async fn send(State(service): Shared, request: Request) -> Response {
     answer(&service, result.await)
 }
 
-async fn receive(State(service): Shared, request: Request) -> Response {
+async fn receive(State(service): Shared, headers: HeaderMap, uri: Uri) -> Response {
     let result = async {
-        let me = caller(&service, request.headers())?;
-        let (after, wait) = poll_options(request.uri().query())?;
+        let me = caller(&service, &headers)?;
+        let (after, wait) = poll_options(uri.query())?;
         let poll = service.hub(|hub, _| hub.begin_poll(&me))?;
         service.wake();
         let found = service.wait_for(wait, |hub, now| {
