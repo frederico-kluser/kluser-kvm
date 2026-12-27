@@ -127,6 +127,8 @@ pub struct Script {
     pub zones: Vec<(u32, u32, i32, i32)>,
     /// Barreiras que o compositor recusa por conta própria.
     pub refuses: fn(Line) -> bool,
+    /// Se o desktop por trás do portal sabe entregar o fluxo a quem aplica entrada.
+    pub eis: bool,
     /// Dispositivos que o fluxo entrega.
     pub kinds: Vec<Kind>,
     pub regions: Vec<Region>,
@@ -146,6 +148,7 @@ impl Default for Script {
             answer: Answer::Grant(BOTH),
             zones: vec![(1_920, 1_080, 0, 0)],
             refuses: |_| false,
+            eis: true,
             kinds: vec![Kind::Pointer, Kind::Keyboard, Kind::Absolute],
             regions: vec![(0, 0, 1_920, 1_080, 1.0)],
             trigger: "F8",
@@ -731,8 +734,16 @@ impl Remote {
     }
 
     #[zbus(name = "ConnectToEIS")]
-    async fn connect_to_eis(&self, _session: ObjectPath<'_>, _options: Options) -> OwnedFd {
-        self.0.connect()
+    async fn connect_to_eis(
+        &self,
+        _session: ObjectPath<'_>,
+        _options: Options,
+    ) -> Result<OwnedFd, zbus::fdo::Error> {
+        if self.0.script.eis {
+            Ok(self.0.connect())
+        } else {
+            Err(zbus::fdo::Error::UnknownMethod("ConnectToEIS".into()))
+        }
     }
 }
 

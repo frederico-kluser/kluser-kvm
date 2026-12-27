@@ -969,6 +969,13 @@ fn recepcao_exige_teclado_e_ponteiro() {
         ),
         (
             Script {
+                eis: false,
+                ..Script::default()
+            },
+            DeviceError::Unsupported,
+        ),
+        (
+            Script {
                 broken: true,
                 ..Script::default()
             },
