@@ -343,6 +343,7 @@ fn o_seletor_fecha_se_o_painel_some() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.come_forward();
+    let previous = frames();
     let mut helper = Command::new(crate::win::process::program().expect("auxiliar"))
         .arg("mostrar")
         .stdin(Stdio::piped())
@@ -360,11 +361,17 @@ fn o_seletor_fecha_se_o_painel_some() {
     let start = Instant::now();
     drop(pipe);
     let finished = eventually("fim do auxiliar", || helper.try_wait().unwrap().is_some());
+    let status = helper.wait().expect("auxiliar encerrado");
+    if !status.success() {
+        // O Explorer pode conservar a janela depois da morte do auxiliar.
+        // Retire apenas a que o ensaio abriu e mantenha a falha visível.
+        for frame in frames().into_iter().filter(|f| !previous.contains(f)) {
+            close(frame);
+        }
+        eventually("limpeza do seletor", || !picker.is_open());
+        panic!("o vigia precisou intervir");
+    }
     assert!(finished < Duration::from_secs(3));
-    assert!(
-        helper.wait().expect("auxiliar encerrado").success(),
-        "o vigia precisou intervir"
-    );
     eventually("seletor fechado", || !picker.is_open());
     report(format_args!(
         "canal interrompido, fechamento em {:?}",
