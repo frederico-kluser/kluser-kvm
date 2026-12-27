@@ -62,7 +62,7 @@ impl std::fmt::Display for Failure {
             Self::NoNetwork => "Escolha a rede que os dois computadores usam.",
             Self::NetworkGone => "A rede escolhida saiu do ar ou mudou de endereço.",
             Self::CannotReceive => {
-                "Falta a permissão do sistema para receber teclado e mouse neste computador. Confira em Permissões."
+                "Falta a permissão do sistema para receber teclado e mouse neste computador. Confira em Ajustes."
             }
             Self::WindowLost => {
                 "A janela saiu da frente, e o teclado e o mouse voltaram para este computador."

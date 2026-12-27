@@ -1,0 +1,292 @@
+//! As três abas, enquanto não há sessão.
+
+use egui::{ComboBox, Panel, RichText, TextEdit, Ui};
+use kkvm_engine::{Command, Computer, Notice, Receiving, Snapshot, Standing};
+use kkvm_lan_signaling::PORT;
+use kkvm_platform::{Availability, Function};
+
+use crate::parts::{self, Look, Tone, beside, button, button_for, card, weak};
+use crate::text;
+use crate::{Asks, Screens, Tab};
+
+impl Screens {
+    pub(crate) fn home(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        Panel::top("abas").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::Control, "Controlar");
+                ui.selectable_value(&mut self.tab, Tab::Receive, "Receber");
+                ui.selectable_value(&mut self.tab, Tab::Settings, "Ajustes");
+            });
+        });
+        parts::page(ui, |ui| {
+            news(ui, view, asks);
+            match self.tab {
+                Tab::Control => self.control(ui, view, asks),
+                Tab::Receive => self.receive(ui, view, asks),
+                Tab::Settings => self.settings(ui, view, asks),
+            }
+        });
+    }
+
+    fn control(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        parts::heading(
+            ui,
+            "Controlar outro computador",
+            "O teclado e o mouse daqui passam a agir nele, até você apertar a tecla de saída.",
+        );
+        network(ui, view, asks);
+        permission(ui, view, Function::Control, asks);
+
+        ui.horizontal_wrapped(|ui| {
+            let connected = view.interface.is_some();
+            let (look, text) = match view.searching {
+                true => (Look::Plain, "Parar de procurar"),
+                false => (Look::Primary, "Procurar na rede"),
+            };
+            if button(ui, look, connected, text) {
+                asks.push(Command::Search(!view.searching));
+            }
+            if view.searching {
+                weak(ui, "Procurando…");
+            }
+        });
+        self.typed_address(ui, asks);
+        if view.video {
+            ui.checkbox(&mut self.want_video, "Pedir também a imagem da tela");
+        }
+
+        for computer in &view.computers {
+            card(ui, |ui| self.computer(ui, computer, asks));
+        }
+        if view.computers.is_empty() {
+            weak(
+                ui,
+                "Nenhum computador por aqui ainda. No outro, abra o Kluser KVM, entre em Receber e \
+                 aperte “Ficar visível por 2 minutos”.",
+            );
+        }
+    }
+
+    fn typed_address(&mut self, ui: &mut Ui, asks: &mut Asks) {
+        let label = ui.label("Ou digite o endereço que aparece no outro computador");
+        ui.horizontal_wrapped(|ui| {
+            let field = TextEdit::singleline(&mut self.address)
+                .hint_text("192.168.0.10")
+                .desired_width(200.0);
+            let field = ui.add(field).labelled_by(label.id);
+            if field.changed() {
+                self.address_is_bad = false;
+            }
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let typed = !self.address.trim().is_empty();
+            if button(ui, Look::Plain, typed, "Procurar endereço") || (entered && typed) {
+                match text::parse_address(&self.address) {
+                    Some(address) => asks.push(Command::Look(address)),
+                    None => self.address_is_bad = true,
+                }
+            }
+        });
+        if self.address_is_bad {
+            parts::note(
+                ui,
+                Tone::Warning,
+                "Isso não é um endereço. Copie os números que aparecem em Receber, no outro computador.",
+            );
+        }
+    }
+
+    fn computer(&mut self, ui: &mut Ui, computer: &Computer, asks: &mut Asks) {
+        let settled = self.is_settled(ui.ctx());
+        let (status, action) = match (&computer.standing, computer.peer, computer.address) {
+            (Standing::Available, Some(peer), _) => ("Pronto para receber", Some((peer, true))),
+            (Standing::Known, Some(peer), Some(_)) => ("Fora de vista", Some((peer, false))),
+            (Standing::Available | Standing::Known, ..) => ("Fora de vista", None),
+            (Standing::Checking, ..) => ("Conferindo quem é…", None),
+            (Standing::Stranger(true), ..) => ("Ainda não pareado", None),
+            (Standing::Stranger(false), ..) => (
+                "Ainda não pareado. No outro computador, marque “Aceitar um computador novo”.",
+                None,
+            ),
+            (Standing::Incompatible, ..) => (
+                "Usa outra versão do Kluser KVM. Atualize os dois computadores.",
+                None,
+            ),
+            (Standing::Silent(error), ..) => (&*error.to_string(), None),
+        };
+        let text = |ui: &mut Ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&computer.nickname).strong());
+                if let Some(id) = &computer.short_id {
+                    weak(ui, id);
+                }
+            });
+            weak(ui, status);
+        };
+        beside(
+            ui,
+            |ui| {
+                if let Some((peer, ready)) = action {
+                    let look = if ready { Look::Primary } else { Look::Plain };
+                    let label = if ready { "Controlar" } else { "Tentar" };
+                    if button_for(ui, look, settled, label, &computer.nickname) {
+                        asks.push(Command::Connect {
+                            peer,
+                            at: None,
+                            video: self.want_video,
+                        });
+                    }
+                }
+                if let (Standing::Stranger(true), Some(address)) =
+                    (&computer.standing, computer.address)
+                    && button_for(ui, Look::Primary, settled, "Parear", &computer.nickname)
+                {
+                    asks.push(Command::Pair(address));
+                }
+            },
+            text,
+        );
+    }
+
+    fn receive(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        parts::heading(
+            ui,
+            "Receber o controle",
+            "Quem você permitir usa o teclado e o mouse neste computador, até um dos dois encerrar.",
+        );
+        network(ui, view, asks);
+        permission(ui, view, Function::Receive, asks);
+        if let Some(receiving) = &view.receiving {
+            card(ui, |ui| visible(ui, view, receiving, asks));
+            return;
+        }
+        let known = view.computers.iter().any(|c| c.peer.is_some());
+        if known {
+            ui.checkbox(&mut self.newcomers, "Aceitar um computador novo");
+        } else {
+            weak(
+                ui,
+                "Nenhum computador foi pareado com este, então um computador novo vai poder pedir.",
+            );
+        }
+        let ready = view.interface.is_some() && self.is_settled(ui.ctx());
+        if button(ui, Look::Primary, ready, "Ficar visível por 2 minutos") {
+            asks.push(Command::Receive {
+                pairing: self.newcomers || !known,
+            });
+        }
+        weak(
+            ui,
+            "Enquanto isso, este computador aparece para quem está na mesma rede. Nada é permitido sem \
+             você confirmar aqui.",
+        );
+    }
+}
+
+fn visible(ui: &mut Ui, view: &Snapshot, receiving: &Receiving, asks: &mut Asks) {
+    let stop = beside(
+        ui,
+        |ui| button(ui, Look::Plain, true, "Parar"),
+        |ui| {
+            ui.label(RichText::new(format!("Visível como {}", view.me.nickname)).strong());
+            weak(ui, format!("Fecha em {}", text::left(receiving.until)));
+        },
+    );
+    if stop {
+        asks.push(Command::StopReceiving);
+    }
+    ui.label("No outro computador, escolha este na lista ou digite:");
+    for address in &receiving.addresses {
+        let address = match address.port() {
+            PORT => address.ip().to_string(),
+            _ => address.to_string(),
+        };
+        ui.label(RichText::new(address).monospace().size(20.0));
+    }
+    if receiving.pairing {
+        weak(ui, "Um computador novo pode pedir para parear.");
+    }
+}
+
+/// O que aconteceu desde a última vez que a pessoa olhou.
+fn news(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+    let mut closed = false;
+    if let Some(outcome) = &view.outcome {
+        let tone = match outcome.is_expected() {
+            true => Tone::Plain,
+            false => Tone::Warning,
+        };
+        closed |= parts::banner(ui, tone, &outcome.to_string());
+    }
+    if let Some(notice) = &view.notice {
+        let (tone, text) = match notice {
+            Notice::Problem(failure) => (Tone::Warning, failure.to_string()),
+            Notice::Paired(name) => (
+                Tone::Good,
+                format!("{name} está pareado com este computador."),
+            ),
+            Notice::StuckKeys => (
+                Tone::Danger,
+                "Uma tecla pode ter ficado pressionada aqui. Aperte e solte Shift, Ctrl, Alt e as teclas que \
+                 estavam em uso."
+                    .into(),
+            ),
+        };
+        closed |= parts::banner(ui, tone, &text);
+    }
+    if closed {
+        asks.push(Command::Dismiss);
+    }
+    if view.me.ephemeral {
+        parts::note(
+            ui,
+            Tone::Warning,
+            "O cofre de senhas do sistema não está disponível. O que for pareado agora se perde ao fechar o \
+             programa.",
+        );
+    }
+}
+
+/// Escolha da rede. Nada acontece antes dela, e o programa nunca troca sozinho.
+pub(crate) fn network(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+    if view.interfaces.is_empty() {
+        parts::note(
+            ui,
+            Tone::Warning,
+            "Este computador não está em nenhuma rede. Conecte o cabo ou o Wi-Fi.",
+        );
+        return;
+    }
+    let chosen = view
+        .interfaces
+        .iter()
+        .find(|i| Some(&i.name) == view.interface.as_ref());
+    let label = ui.label("Rede usada pelos dois computadores");
+    let shown = ComboBox::from_id_salt("rede")
+        .selected_text(chosen.map_or("Escolha a rede".into(), text::network))
+        .width(ui.available_width().min(360.0))
+        .show_ui(ui, |ui| {
+            for interface in &view.interfaces {
+                let is_chosen = Some(&interface.name) == view.interface.as_ref();
+                let clicked = ui
+                    .selectable_label(is_chosen, text::network(interface))
+                    .clicked();
+                if clicked && !is_chosen {
+                    asks.push(Command::Network(interface.name.clone()));
+                }
+            }
+        });
+    shown.response.labelled_by(label.id);
+}
+
+/// O que falta do sistema para uma função, se faltar algo.
+fn permission(ui: &mut Ui, view: &Snapshot, function: Function, asks: &mut Asks) {
+    let status = view
+        .abilities
+        .as_ref()
+        .and_then(|a| a.list.iter().find(|c| c.function == function));
+    if let Some(status) = status
+        && status.availability != Availability::Granted
+    {
+        card(ui, |ui| crate::settings::ability(ui, status, asks));
+    }
+}

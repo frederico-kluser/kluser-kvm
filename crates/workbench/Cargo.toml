@@ -1,0 +1,22 @@
+[package]
+name = "kkvm-workbench"
+description = "Computadores completos e simulados, para os ensaios do motor e das telas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-agent.workspace = true
+kkvm-engine.workspace = true
+kkvm-identity.workspace = true
+kkvm-lab.workspace = true
+kkvm-net.workspace = true
+kkvm-pairing.workspace = true
+kkvm-platform.workspace = true
+kkvm-session.workspace = true
+
+[lints]
+workspace = true
