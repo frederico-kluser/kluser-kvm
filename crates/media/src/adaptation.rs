@@ -64,7 +64,7 @@ const DISCOUNT: u64 = 90;
 /// O limite cresce tantos centésimos por segundo, até encontrar outra fila ou deixar de fazer diferença.
 const REGAIN: f64 = 0.03;
 /// Uma estimativa tantas vezes maior do que o limite, em centésimos, não é erro: a rede melhorou.
-const IMPROVED: u64 = 150;
+const IMPROVED: u64 = 200;
 /// Folga que a rede precisa ter para um degrau melhor, em centésimos do mínimo dele.
 const MARGIN: u64 = 125;
 
@@ -76,10 +76,17 @@ const PRESSED: Duration = Duration::from_millis(600);
 /// Tempo sem aperto antes de tentar um degrau melhor. Dobra a cada tentativa que não deu certo.
 const PATIENCE: Duration = Duration::from_secs(2);
 const MOST_PATIENCE: Duration = Duration::from_secs(300);
+/// Mas se agora há tantos centésimos da folga que enganou, a espera volta a ser a primeira.
+const PROVEN: u64 = 150;
 /// Uma tentativa deu certo se durou tantas vezes a espera que a precedeu.
 const PROOF: u32 = 5;
 /// Um aumento de taxa espera isto depois do último. Uma redução não espera.
 const RAISE_EVERY: Duration = Duration::from_millis(500);
+/// A estimativa só cresce até pouco mais do que se envia, então uma rede que melhorou não aparece nela sozinha. Sem
+/// aperto por este tempo, vale a pena procurar mais.
+const SEEK_EVERY: Duration = Duration::from_secs(5);
+/// Tempo de uma procura.
+const SEEK_FOR: Duration = Duration::from_secs(1);
 
 /// Janela do menor valor recente. Cabem nela umas quatro medidas.
 const RECENT: Duration = Duration::from_millis(200);
@@ -103,8 +110,6 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// Em quantas partes se divide a taxa de antes quando a rede encolhe. Errar para menos custa uns segundos de imagem
 /// pior. Errar para mais custa outra freada.
 const SHRUNK: u32 = 3;
-/// Depois do freio, por este tempo só se procura o que a imagem já usa.
-const CAUTIOUS: Duration = Duration::from_secs(1);
 /// Idade de um quadro ao terminar de sair, em intervalos entre quadros, que mostra que algo não acompanha.
 const LATE: u32 = 4;
 /// Idade com que nem a menor imagem serve: quem assiste agiria sobre o passado.
@@ -128,9 +133,10 @@ pub struct Adaptation {
     step: usize,
     choice: Choice,
     chosen: Option<Instant>,
-    /// Quando subiu pela última vez, se não desceu depois.
-    trial: Option<Instant>,
-    patience: Duration,
+    /// A última subida, se não desceu depois.
+    trial: Option<Trial>,
+    /// O que as subidas a cada degrau ensinaram.
+    past: [Past; STEPS.len()],
     budget: Option<u32>,
     /// O que uma fila ensinou que é demais.
     limit: Option<Limit>,
@@ -142,9 +148,11 @@ pub struct Adaptation {
     delay: Lowest,
     base: Lowest,
     wait: Option<Wait>,
-    /// Quando a última espera acabou.
-    released: Option<Instant>,
+    /// Quando a imagem voltou de uma espera ou de uma pausa.
+    resumed: Option<Instant>,
     restart: Option<u32>,
+    /// Quando começou a última procura por mais.
+    sought: Option<Instant>,
     age: Lowest,
     /// Captura do quadro que está saindo.
     leaving: Option<Instant>,
@@ -152,6 +160,8 @@ pub struct Adaptation {
     tight: Since,
     pressed: Since,
     calm: Since,
+    /// Nada aperta, mas também não há folga para um degrau melhor.
+    stuck: Since,
 }
 
 impl Default for Adaptation {
@@ -162,7 +172,7 @@ impl Default for Adaptation {
             choice: Choice::Show(Quality::FULL),
             chosen: None,
             trial: None,
-            patience: PATIENCE,
+            past: [Past::default(); STEPS.len()],
             budget: None,
             limit: None,
             is_queued: false,
@@ -171,14 +181,16 @@ impl Default for Adaptation {
             delay: Lowest::over(RECENT),
             base: Lowest::over(LONG),
             wait: None,
-            released: None,
+            resumed: None,
             restart: None,
+            sought: None,
             age: Lowest::over(RECENT),
             leaving: None,
             refreshes: VecDeque::with_capacity(REFRESHES.0),
             tight: Since::default(),
             pressed: Since::default(),
             calm: Since::default(),
+            stuck: Since::default(),
         }
     }
 }
@@ -238,42 +250,26 @@ impl Adaptation {
 
 /// O que se decide.
 impl Adaptation {
-    /// Provisório.
-    pub fn peek(&mut self, now: Instant) -> String {
-        let (queue, base, age) = (self.queue(now), self.base.get(now), self.age(now));
-        format!(
-            "degrau {} paciência {:?} limite {:?} fila {:?} último {:?} base {:?} idade {:?} apertado {:?} estreito {:?} calmo {:?}",
-            self.step,
-            self.patience,
-            self.limit.as_ref().map(|l| l.at(now)),
-            queue,
-            self.last,
-            base,
-            age,
-            self.pressed.0.map(|at| now - at),
-            self.tight.0.map(|at| now - at),
-            self.calm.0.map(|at| now - at),
-        )
-    }
-
     /// O que vale agora.
     pub fn choice(&self) -> Choice {
         self.choice
     }
 
-    /// Até quantos bits por segundo vale a pena procurar na rede: o bastante para um degrau melhor. Procurar é
-    /// enviar mais por um instante, e o teclado espera na mesma fila.
+    /// Até quantos bits por segundo vale a pena procurar na rede: de vez em quando, o bastante para um degrau
+    /// melhor, e no resto do tempo o que ela já mostrou que aguenta. Procurar é enviar mais por um instante, e o
+    /// teclado espera na mesma fila.
     pub fn goal(&self, now: Instant) -> u32 {
-        let better = match self.step.checked_sub(1) {
+        // Na pausa, o mesmo que no último degrau: é preciso provar mais do que ele usa.
+        let better = match self.step.min(LAST).checked_sub(1) {
             Some(better) => part(STEPS[better].least, MARGIN),
             None => STEPS[0].most,
         };
         let better = (u64::from(better) * 100 / SHARE) as u32;
-        let cautious = |at: Instant| now.saturating_duration_since(at) < CAUTIOUS;
+        let seeks = |at: Instant| now.saturating_duration_since(at) < SEEK_FOR;
         match self.choice {
             Choice::Hold => 0,
-            _ if self.released.is_some_and(cautious) => better.min(self.budget.unwrap_or(0)),
-            _ => better,
+            _ if self.step == 0 || self.sought.is_some_and(seeks) => better,
+            _ => better.min(self.budget.unwrap_or(0)),
         }
     }
 
@@ -302,7 +298,7 @@ impl Adaptation {
         let room = self.room(now);
         let step = self.next_step(now, room);
         if step != self.step {
-            self.enter(now, step);
+            self.enter(now, step, room);
         }
         let choice = STEPS.get(step).map_or(Choice::Pause, |step| {
             Choice::Show(Quality {
@@ -338,11 +334,7 @@ impl Adaptation {
             self.limit.take_if(improved);
         }
         let room = self.limit.as_ref().map_or(room, |l| room.min(l.at(now)));
-        if is_queued {
-            part(room, DRAIN)
-        } else {
-            room
-        }
+        if is_queued { part(room, DRAIN) } else { room }
     }
 
     /// Se a imagem encheu a rede. Um quadro de que não há notícia conta pelo que já demorou.
@@ -361,8 +353,8 @@ impl Adaptation {
             return;
         };
         let again = |at: Instant| wait.since.saturating_duration_since(at) < AGAIN;
-        let again = self.released.is_some_and(again);
-        self.released = Some(now);
+        let again = self.resumed.is_some_and(again);
+        self.resumed = Some(now);
         // Quem assiste pediu quadros novos enquanto nada chegava. A imagem já recomeça por um.
         self.refreshes.clear();
         self.forget();
@@ -370,12 +362,20 @@ impl Adaptation {
             return;
         }
         let first = wait.bitrate / SHRUNK;
-        self.budget = Some(first);
-        self.restart = Some(first);
+        self.measure_from(first);
         self.limit = None;
-        if part(first, SHARE) < STEPS[LAST].least {
-            self.enter(now, PAUSED);
+        // A fila já provou que a rede encolheu: não é preciso esperar para descer.
+        let fits = |step: &Step| part(first, SHARE) >= step.least;
+        let step = STEPS.iter().position(fits).unwrap_or(PAUSED);
+        if step > self.step {
+            self.enter(now, step, first);
         }
+    }
+
+    /// Recomeça a medir a rede, a partir destes bits por segundo.
+    fn measure_from(&mut self, bits: u32) {
+        self.budget = Some(bits);
+        self.restart = Some(bits);
     }
 
     /// Quanto o teclado e o mouse esperam a mais do que esperariam sem fila na rede.
@@ -413,30 +413,49 @@ impl Adaptation {
 
         let tight = self.tight.track(now, fit(100) > self.step);
         let pressed = self.pressed.track(now, is_pressed);
-        let better = !is_pressed && fit(MARGIN) < self.step;
-        let calm = self.calm.track(now, better);
+        let has_room = fit(MARGIN) < self.step;
+        let calm = self.calm.track(now, !is_pressed && has_room);
+        let better = self.step.saturating_sub(1);
+        let patience = self.past[better].patience(room);
+        let is_stuck = !is_pressed && (!has_room || patience > PATIENCE);
+        if self.stuck.track(now, is_stuck) >= Some(SEEK_EVERY) {
+            self.stuck = Since::default();
+            self.sought = Some(now);
+        }
         if tight >= Some(BRIEF) {
             fit(100)
         } else if pressed >= Some(PRESSED) {
             let worst = if age > TOO_LATE { PAUSED } else { LAST };
             (self.step + 1).min(worst).max(self.step)
-        } else if calm >= Some(self.patience) {
-            self.step - 1
+        } else if calm >= Some(patience) {
+            better
         } else {
             self.step
         }
     }
 
-    fn enter(&mut self, now: Instant, step: usize) {
+    fn enter(&mut self, now: Instant, step: usize, room: u32) {
+        let trial = self.trial.take();
         if step < self.step {
-            self.trial = Some(now);
-        } else if let Some(at) = self.trial.take() {
-            // Só uma subida que durou apaga a desconfiança. Descer mais um degrau em seguida não apaga.
-            let lasted = now.saturating_duration_since(at);
-            self.patience = match lasted < self.patience * PROOF {
-                true => (self.patience * 2).min(MOST_PATIENCE),
-                false => PATIENCE,
-            };
+            let patience = self.past[step].patience(room);
+            self.trial = Some(Trial {
+                at: now,
+                room,
+                patience,
+            });
+            if self.step == PAUSED {
+                // Na pausa quase nada passa, e a rede pareceria valer só esse pouco no primeiro sinal de fila.
+                self.resumed = Some(now);
+                let least = u64::from(STEPS[LAST].least) * 100 / SHARE;
+                self.measure_from(self.budget.unwrap_or(0).max(least as u32));
+            } else {
+                // Sobrou folga, então este serviu.
+                self.past[self.step] = Past::default();
+                self.sought = Some(now);
+            }
+        } else if let Some(trial) = trial {
+            // Descer mais um degrau em seguida não ensina nada sobre ele.
+            self.past[self.step].learn(now, &trial);
         }
         self.step = step;
         self.refreshes.clear();
@@ -449,6 +468,7 @@ impl Adaptation {
         self.tight = Since::default();
         self.pressed = Since::default();
         self.calm = Since::default();
+        self.stuck = Since::default();
     }
 
     /// Se vale a pena incomodar o codificador.
@@ -470,6 +490,51 @@ impl Adaptation {
 /// Tantos centésimos de uma taxa.
 fn part(bits: u32, hundredths: u64) -> u32 {
     (u64::from(bits) * hundredths / 100) as u32
+}
+
+/// Uma subida: quando, com que folga, e depois de quanta espera.
+struct Trial {
+    at: Instant,
+    room: u32,
+    patience: Duration,
+}
+
+/// O que as subidas a um degrau ensinaram.
+#[derive(Clone, Copy)]
+struct Past {
+    /// A espera antes da próxima.
+    patience: Duration,
+    /// A maior folga que havia em uma que não deu certo.
+    room: u32,
+}
+
+impl Default for Past {
+    fn default() -> Self {
+        Self {
+            patience: PATIENCE,
+            room: 0,
+        }
+    }
+}
+
+impl Past {
+    /// A espera antes da próxima, com esta folga.
+    fn patience(&self, room: u32) -> Duration {
+        match room >= part(self.room, PROVEN) {
+            true => PATIENCE,
+            false => self.patience,
+        }
+    }
+
+    /// Só uma subida que durou apaga a desconfiança.
+    fn learn(&mut self, now: Instant, trial: &Trial) {
+        if now.saturating_duration_since(trial.at) >= trial.patience * PROOF {
+            *self = Self::default();
+        } else {
+            self.patience = (trial.patience * 2).min(MOST_PATIENCE);
+            self.room = self.room.max(trial.room);
+        }
+    }
 }
 
 /// Uma taxa que cresce devagar desde um instante.

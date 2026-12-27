@@ -8,8 +8,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use kkvm_media::{
-    Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Quality, Reel, STILL,
-    Studio, fit,
+    Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Quality, Reel,
+    STILL, Studio, fit,
 };
 
 /// Tamanho da imagem de um monitor sem lugar conhecido, em pixels. As outras têm a forma do monitor e a mesma

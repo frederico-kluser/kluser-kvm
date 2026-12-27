@@ -217,17 +217,17 @@ pub struct Offered {
 /// Canais combinados por fora: os dois lados os criam com o mesmo número, e nenhum é negociado
 /// depois. Assim, qualquer abertura vinda do par é uma violação.
 ///
-/// Nenhum usa a retransmissão do SCTP. A via de entrada tem a sua, em [`crate::arq`].
+/// Nenhum depende da retransmissão do SCTP: a via de entrada tem a sua, em [`crate::arq`], e nas outras cada mensagem
+/// substitui a anterior. Mas a escolha dele importa. Se ele desistisse na primeira falta, uma fila na rede o faria
+/// trocar avisos de desistência e confirmações sem parar, até tomar toda a vazão. Se não desistisse nunca, uma
+/// mensagem perdida duas vezes seguraria as outras por um segundo ou mais. Com o prazo em que a sessão acabaria de
+/// qualquer jeito, nenhum dos dois acontece.
 fn channel(lane: Lane) -> ChannelConfig {
     ChannelConfig {
         label: lane.label().into(),
         ordered: false,
-        reliability: match std::env::var("KKVM_VIA").as_deref() {
-            Ok("nunca") => Reliability::Reliable,
-            Ok(prazo) => Reliability::MaxPacketLifetime {
-                lifetime: prazo.parse().expect("prazo"),
-            },
-            Err(_) => Reliability::MaxRetransmits { retransmits: 0 },
+        reliability: Reliability::MaxPacketLifetime {
+            lifetime: arq::PATIENCE.as_millis() as u16,
         },
         negotiated: Some(lane as u16),
         protocol: String::new(),
@@ -486,11 +486,8 @@ impl Link {
         let Some(mut channel) = self.rtc.channel(self.lanes[lane as usize]) else {
             return false;
         };
-        let limit = match std::env::var("KKVM_JANELA") {
-            Ok(limit) if lane == Lane::Motion => limit.parse().expect("janela"),
-            _ => IN_FLIGHT_LIMIT,
-        };
-        channel.buffered_amount() + message.len() <= limit && matches!(channel.write(true, message), Ok(true))
+        channel.buffered_amount() + message.len() <= IN_FLIGHT_LIMIT
+            && matches!(channel.write(true, message), Ok(true))
     }
 
     /// Próximo datagrama a enviar.

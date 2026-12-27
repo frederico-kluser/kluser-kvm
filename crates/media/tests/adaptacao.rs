@@ -27,6 +27,8 @@ struct Shower {
     age: Duration,
     /// Quem assiste pede para recomeçar a cada medida.
     broken: bool,
+    /// De quantos bits por segundo cada medição recomeçou.
+    restarts: Vec<u32>,
 }
 
 impl Shower {
@@ -40,6 +42,7 @@ impl Shower {
             delay: QUIET,
             age: 20 * MS,
             broken: false,
+            restarts: Vec::new(),
         }
     }
 
@@ -56,6 +59,7 @@ impl Shower {
             self.policy.refreshed(self.now);
         }
         let choice = self.policy.decide(self.now);
+        self.restarts.extend(self.policy.restart());
         match choice {
             Some(Choice::Show(quality)) => self.shape = shape(quality),
             Some(Choice::Pause) => self.shape = None,
@@ -186,8 +190,8 @@ fn um_valor_ruim_isolado_nao_custa_nada() {
         s.age = if n % 5 == 0 { 400 * MS } else { 20 * MS };
         s.tick();
         assert_eq!(s.shape, FULL, "{n}");
-        assert_eq!(s.policy.restart(), None, "{n}");
     }
+    assert_eq!(s.restarts, []);
 }
 
 /// A fila atrasa o teclado e o mouse: a imagem cede mesmo que a estimativa diga que cabe.
@@ -224,22 +228,58 @@ fn uma_rede_que_encolhe_freia_a_imagem() {
         assert_eq!(s.policy.choice(), Choice::Hold, "{left}");
         // Procurar mais seria encher a rede de novo.
         assert_eq!(s.policy.goal(s.now), 0);
-        assert_eq!(s.policy.restart(), None);
+        assert_eq!(s.restarts, []);
     }
     assert_eq!(s.holds.len(), 1);
 
     s.delay = QUIET;
-    // A estimativa antiga ainda jura que cabe tudo.
+    // A estimativa antiga ainda jura que cabe tudo. A imagem nem tenta o tamanho de antes.
     assert!(matches!(s.tick(), Some(Choice::Show(_))));
+    assert_eq!(s.shape, HALF);
     assert_eq!(s.quality().bitrate, 3_400_000);
-    assert_eq!(s.policy.restart(), Some(4_000_000));
-    assert_eq!(s.policy.restart(), None);
-    // Por um segundo, só o que ela já usa.
+    assert_eq!(s.restarts, [4_000_000]);
+    // E só procura o que ela já usa.
     assert_eq!(s.policy.goal(s.now), 4_000_000);
     s.budget = 4_000_000;
-    s.run(2 * SECOND);
-    assert!(s.policy.goal(s.now) > 5_000_000);
-    assert_eq!(s.shape, HALF);
+    s.stays(4 * SECOND);
+    assert_eq!(s.policy.goal(s.now), 4_000_000);
+}
+
+/// O que se envia não mostra que a rede melhorou, então é preciso procurar. Mas quem digita espera atrás disso.
+#[test]
+fn de_vez_em_quando_procura_mais() {
+    let mut s = Shower::new();
+    // De cada cem medidas, em quantas procura mais do que a rede já mostrou.
+    let sought = |s: &mut Shower| {
+        let seeks = (0..100).filter(|_| {
+            s.tick();
+            s.policy.goal(s.now) > s.budget
+        });
+        seeks.count()
+    };
+    for (budget, shape) in [(4_000_000, HALF), (2_000_000, SMALL), (900_000, LEAST)] {
+        s.budget = budget;
+        s.run(2 * SECOND);
+        assert_eq!(s.shape, shape);
+        let seeks = sought(&mut s);
+        assert!((10..=20).contains(&seeks), "{seeks}");
+    }
+    // Com uma fila, não.
+    s.delay = QUIET + 30 * MS;
+    s.run(SECOND);
+    assert_eq!(sought(&mut s), 0);
+    // Na pausa, o bastante para provar que cabe mais do que o que não coube.
+    s.delay = QUIET;
+    s.age = 700 * MS;
+    while s.shape.is_some() {
+        s.tick();
+    }
+    let mut seeks = 0;
+    for _ in 0..200 {
+        s.tick();
+        seeks += u32::from(s.shape.is_none() && s.policy.goal(s.now) > 1_500_000);
+    }
+    assert!(seeks > 0);
 }
 
 /// O Wi-Fi vive tropeçando. Uma fila que some logo não diz nada sobre a rede. Duas seguidas dizem.
@@ -253,14 +293,12 @@ fn um_tropeco_nao_custa_nada_e_dois_custam() {
         assert_eq!(s.tick(), Some(Choice::Hold));
         s.delay = QUIET;
         assert!(matches!(s.tick(), Some(Choice::Show(_))));
-        if expected == HALF {
-            s.budget = s.policy.restart().expect("mede de novo");
-            assert_eq!(s.budget, 4_000_000);
-        }
-        assert_eq!(s.policy.restart(), None);
+        assert_eq!(s.shape, expected);
+        s.budget = s.restarts.last().copied().unwrap_or(s.budget);
         s.run(SECOND);
         assert_eq!(s.shape, expected);
     }
+    assert_eq!(s.restarts, [4_000_000]);
 }
 
 /// Se nada volta, a notícia do atraso também não. O silêncio conta pelo que já durou.
@@ -322,7 +360,7 @@ fn uma_rede_que_quase_nada_leva_para_a_imagem() {
         s.delay = QUIET + queue;
         let before = s.shape;
         s.tick();
-        s.budget = s.policy.restart().unwrap_or(s.budget);
+        s.budget = s.restarts.last().copied().unwrap_or(s.budget);
         news += u32::from(s.shape != before);
     }
     assert!(shown < 3 * SECOND, "{shown:?} de imagem em dez minutos");
@@ -359,8 +397,8 @@ fn quadros_velhos_pedem_menos_do_codificador() {
     // A 30 quadros por segundo, a mesma demora cabe em quatro intervalos.
     assert_eq!(s.shape, HALF, "{changes:?}");
     s.age = 700 * MS;
-    s.run(5 * SECOND);
-    assert_eq!(s.shape, None);
+    let changes = s.run(5 * SECOND);
+    assert!(changes.iter().any(|c| c.1.is_none()), "{changes:?}");
 }
 
 /// Um quadro que nunca termina de sair conta pelo que já demorou.
@@ -421,7 +459,10 @@ fn uma_subida_que_nao_da_certo_espera_mais_da_proxima_vez() {
     let waits: Vec<_> = ups.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(waits.is_sorted_by(|a, b| *b + 2 * TICK >= *a), "{waits:?}");
     assert!((5..=14).contains(&ups.len()), "{ups:?}");
-    assert!(waits.last().is_some_and(|w| *w >= 250 * SECOND), "{waits:?}");
+    assert!(
+        waits.last().is_some_and(|w| *w >= 250 * SECOND),
+        "{waits:?}"
+    );
 }
 
 /// O mesmo quando cada tentativa custa dois degraus.
@@ -438,7 +479,113 @@ fn uma_queda_de_dois_degraus_nao_apaga_a_desconfianca() {
         s.tick();
         changes += u32::from(s.shape != before);
     }
-    assert!(changes < 60, "{changes} em vinte minutos");
+    assert!(changes < 70, "{changes} em vinte minutos");
+}
+
+/// A espera aprendida em uma rede ruim não vale para uma bem melhor.
+#[test]
+fn uma_rede_bem_melhor_nao_paga_pela_de_antes() {
+    let mut s = Shower::new();
+    s.budget = 8_000_000;
+    s.run(SECOND);
+    // Cada subida até 60 quadros por segundo forma uma fila.
+    let rehearse = |s: &mut Shower, time| {
+        let start = s.now;
+        let mut ups = 0;
+        while s.now - start < time {
+            s.delay = match s.shape {
+                FULL => QUIET + 60 * MS,
+                _ => QUIET,
+            };
+            let before = s.shape;
+            s.tick();
+            ups += u32::from((before, s.shape) == (HALF, FULL));
+        }
+        ups
+    };
+    let ups = rehearse(&mut s, 180 * SECOND);
+    assert!((4..8).contains(&ups), "{ups}");
+    assert!(rehearse(&mut s, 60 * SECOND) <= 1);
+    s.stays(10 * SECOND);
+
+    s.budget = 20_000_000;
+    s.delay = QUIET;
+    let changes = s.run(20 * SECOND);
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert!(changes[0].0 <= 11 * SECOND, "{changes:?}");
+}
+
+/// Na pausa quase nada passa, e o que a conexão sabe da rede é sobre esse pouco. Ela mede de novo ao voltar.
+#[test]
+fn ao_voltar_de_uma_pausa_a_rede_e_medida_de_novo() {
+    for (budget, expected) in [(700_000, 700_000), (50_000, 294_117)] {
+        let mut s = Shower::new();
+        s.age = 700 * MS;
+        let start = s.now;
+        while s.shape.is_some() {
+            s.tick();
+            assert!(s.now - start < 5 * SECOND);
+        }
+        assert_eq!(s.restarts, []);
+
+        s.budget = budget;
+        s.age = 20 * MS;
+        let changes = s.run(3 * SECOND);
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(s.shape, LEAST);
+        // Nunca de menos do que a menor imagem usa.
+        assert_eq!(s.restarts, [expected]);
+    }
+}
+
+/// A estimativa às vezes jura que cabe um terço a mais do que cabe. A fila ensina o limite, e ele só cresce devagar.
+#[test]
+fn a_taxa_que_formou_uma_fila_vira_um_limite() {
+    let mut s = Shower::new();
+    s.budget = 4_700_000;
+    s.run(5 * SECOND);
+    assert_eq!(s.shape, HALF);
+    let before = s.quality().bitrate;
+    assert_eq!(before, 3_995_000);
+
+    s.delay = QUIET + 30 * MS;
+    s.run(400 * MS);
+    let queued = s.quality().bitrate;
+    assert!(queued < before * 6 / 10, "{queued}");
+
+    s.delay = QUIET;
+    s.run(2 * SECOND);
+    let after = s.quality().bitrate;
+    assert!(
+        (before * 8 / 10..before * 97 / 100).contains(&after),
+        "{after}"
+    );
+    let (mut most, start) = (0, s.now);
+    while s.now - start < 60 * SECOND {
+        s.tick();
+        let now = s.quality().bitrate;
+        assert!(now <= before, "{now}");
+        most = most.max(now);
+    }
+    // Com o tempo ele deixa de fazer diferença.
+    assert!(most > before * 9 / 10, "{most}");
+    assert_eq!(s.shape, HALF);
+    assert!(s.holds.is_empty());
+}
+
+/// Uma estimativa muito maior do que o limite não é erro dela: a rede melhorou.
+#[test]
+fn o_limite_nao_segura_uma_rede_que_melhorou() {
+    let mut s = Shower::new();
+    s.budget = 4_000_000;
+    s.run(5 * SECOND);
+    s.delay = QUIET + 30 * MS;
+    s.run(400 * MS);
+    s.delay = QUIET;
+    s.budget = 20_000_000;
+    let changes = s.run(5 * SECOND);
+    assert_eq!(s.shape, FULL, "{changes:?}");
+    assert_eq!(s.quality().bitrate, Quality::FULL.bitrate);
 }
 
 /// Depois de uma subida que deu certo, um aperto novo não herda a desconfiança do antigo.

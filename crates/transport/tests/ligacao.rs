@@ -65,7 +65,6 @@ fn uma_fila_nao_poe_a_pilha_a_conversar_sozinha() {
     moves(&mut pair, 300);
     pair.set(slow(4_000_000));
     let after: Vec<_> = (0..20).map(|_| moves(&mut pair, 100)).collect();
-    println!("de costume {usual}, depois {after:?}");
     let worst = after.iter().max().copied().unwrap_or_default();
     assert!(worst < usual * 3, "de {usual} para {after:?}");
 }

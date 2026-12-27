@@ -29,12 +29,9 @@ const PACE: Pace = Pace {
 /// O motor também confere a imagem nesta cadência, com ou sem medida nova.
 const TICK: u128 = 100;
 /// Vazão em cada fase, em Mbit/s, e a duração dela.
-const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
+const PHASES: &[(u64, u32)] = &[(20, 20), (4, 20), (1, 20), (20, 40)];
 /// Do fim de cada fase, com tudo já adaptado.
 const STEADY: Duration = Duration::from_secs(8);
-
-/// Mostra cada medida da fase com esta vazão. Só para estudar a política.
-const TRACE: Option<u64> = None;
 
 /// Tempo entre duas imagens de um monitor a 60 Hz.
 const REFRESH: Duration = Duration::from_micros(16_667);
@@ -253,12 +250,11 @@ struct Rig {
     broken: bool,
     asked: Duration,
     ended: Option<String>,
-    traced: [u64; 4],
 }
 
 impl Rig {
     fn new(case: &Case, screen: Screen) -> Self {
-        let mut pair = Pair::with_video(case.seed, case.conditions(PHASES[0].0));
+        let mut pair = Pair::with_video(case.seed, case.conditions(case.phases[0].0));
         if case.shared {
             pair.share_air();
         }
@@ -289,7 +285,6 @@ impl Rig {
             broken: false,
             asked: Duration::ZERO,
             ended: None,
-            traced: [0; 4],
             pair,
         }
     }
@@ -420,26 +415,6 @@ impl Rig {
                     self.policy.budget(measure.budget);
                     if let Some(delay) = measure.delay {
                         self.policy.delay(at, delay);
-                    }
-                    if TRACE.is_some_and(|t| t == all.mbps) {
-                        let queue = self.pair.to_a.backlog(self.pair.now());
-                        let sums = [
-                            self.pair.a.data_bytes,
-                            self.pair.a.image_packets,
-                            self.pair.b.data_bytes,
-                            self.pair.b.image_packets,
-                        ];
-                        let news: Vec<_> = (0..4).map(|n| sums[n] - self.traced[n]).collect();
-                        self.traced = sums;
-                        println!(
-                            "{:?}\tfila {:.0}\t{measure:?}\t{:?}\tprocura {}\tperdidos {}\t{news:?}",
-                            self.pair.now() - begin,
-                            queue.as_secs_f64() * 1e3,
-                            self.policy.choice(),
-                            self.goal,
-                            self.pair.to_a.lost
-                        );
-                        println!("\t{}", self.policy.peek(at));
                     }
                     self.adapt(all, begin);
                 }
@@ -596,10 +571,26 @@ struct Case {
     delay: Duration,
     jitter: Duration,
     loss: f64,
+    /// Quanto a rede guarda antes de descartar.
+    queue: Duration,
     /// Os dois sentidos dividem a mesma vazão.
     shared: bool,
     screen: Screen,
+    phases: &'static [(u64, u32)],
 }
+
+/// Um cabo ou uma internet boa, sem perdas.
+const CABLE: Case = Case {
+    name: "Cada sentido com a sua vazão",
+    seed: 1,
+    delay: Duration::from_millis(10),
+    jitter: Duration::from_millis(2),
+    loss: 0.0,
+    queue: Duration::from_millis(200),
+    shared: false,
+    screen: Screen::Moving,
+    phases: PHASES,
+};
 
 impl Case {
     fn conditions(&self, mbps: u64) -> Conditions {
@@ -608,7 +599,7 @@ impl Case {
             jitter: self.jitter,
             loss: self.loss,
             bandwidth: Some(mbps * 1_000_000),
-            queue: 200 * MS,
+            queue: self.queue,
             ..Conditions::default()
         }
     }
@@ -617,7 +608,7 @@ impl Case {
     fn rehearse(&self) -> [Vec<Stretch>; 2] {
         let result = [self.screen, Screen::Off].map(|screen| {
             let mut rig = Rig::new(self, screen);
-            PHASES.map(|phase| rig.run(self, phase)).into()
+            self.phases.iter().map(|p| rig.run(self, *p)).collect()
         });
         let table = self.table(&result);
         println!("{table}");
@@ -633,6 +624,26 @@ impl Case {
         result
     }
 
+    /// O mesmo, conferindo como a imagem termina cada fase.
+    fn ends(&self, expected: &[&[&str]]) {
+        let [with, without] = self.rehearse();
+        let p95 = |samples: &Samples| samples.summary().p95_us / 1e3;
+        for ((with, without), expected) in with.iter().zip(&without).zip(expected) {
+            let (which, shape) = (with.mbps, name(with.shape));
+            assert!(expected.contains(&shape.as_str()), "{which}: {shape}");
+            // Uma imagem que fica subindo e descendo cansa mais do que uma pior.
+            assert!(with.changes.len() <= 9, "{which}: {:?}", with.changes);
+            assert!(with.holds.len() <= 6, "{which}: {:?}", with.holds);
+            for (with, without) in [(&with.motion, &without.motion), (&with.keys, &without.keys)] {
+                let (with, without) = (p95(with), p95(without));
+                assert!(
+                    with <= without + 30.0,
+                    "{which}: {with} ms, e sem imagem {without} ms"
+                );
+            }
+        }
+    }
+
     fn table(&self, [with, without]: &[Vec<Stretch>; 2]) -> String {
         let mut text = format!("### {}\n\n", self.name);
         text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Freadas | Quadros/s | Idade da imagem | \
@@ -643,9 +654,9 @@ impl Case {
             true => "—".into(),
             false => format!("{:.1} ms", samples.summary().p95_us / 1e3),
         };
-        for ((with, without), (_, seconds)) in with.iter().zip(without).zip(PHASES) {
+        for ((with, without), (_, seconds)) in with.iter().zip(without).zip(self.phases) {
             let rate = |data: [u64; 2]| {
-                let [there, back] = data.map(|n| n * 8 / 1_000 / u64::from(seconds));
+                let [there, back] = data.map(|n| n * 8 / 1_000 / u64::from(*seconds));
                 format!("{there} + {back} kbit/s")
             };
             let last = with.changes.last();
@@ -702,90 +713,79 @@ impl Case {
     }
 }
 
-#[test]
-fn so_perda() {
-    println!("| ida | perda | movimento p95 | p99 | pior | teclas p95 | p99 | pior | dados |");
-    for (delay, jitter) in [(MS / 2, Duration::ZERO), (20 * MS, 10 * MS)] {
-        for loss in [0.0, 0.01, 0.03, 0.05, 0.1] {
-            let case = Case {
-                name: "perda",
-                seed: 9,
-                delay,
-                jitter,
-                loss,
-                shared: false,
-                screen: Screen::Off,
-            };
-            let mut rig = Rig::new(&case, Screen::Off);
-            let s = rig.run(&case, (100, 60));
-            let (m, k) = (s.worst.summary(), s.worst_key.summary());
-            println!(
-                "| {delay:?} | {loss} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:?} | {:?}",
-                m.p95_us / 1e3,
-                m.p99_us / 1e3,
-                m.max_us / 1e3,
-                k.p95_us / 1e3,
-                k.p99_us / 1e3,
-                k.max_us / 1e3,
-                s.data.map(|n| n * 8 / 60_000),
-                s.ended,
-            );
-        }
-    }
-}
+const FULL: &str = "1080p60";
+const HALF: &str = "1080p30";
+const SMALL: &str = "900p30";
+const LEAST: &str = "720p30";
+const PAUSED: &str = "pausada";
 
 #[test]
 fn em_um_cabo_ou_na_internet() {
-    Case {
-        name: "Cada sentido com a sua vazão",
-        seed: 1,
-        delay: 10 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
-        shared: false,
-        screen: Screen::Moving,
-    }
-    .rehearse();
+    CABLE.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
 }
 
 #[test]
 fn no_wifi_os_dois_sentidos_dividem_o_ar() {
-    Case {
+    let case = Case {
         name: "Os dois sentidos dividem a vazão",
         seed: 2,
         delay: 2 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
         shared: true,
-        screen: Screen::Moving,
-    }
-    .rehearse();
+        ..CABLE
+    };
+    // A 1 Mbit/s, o teclado e o mouse já ocupam um terço, e o resto não basta para a menor imagem em movimento.
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL]]);
 }
 
 #[test]
 fn com_perda() {
-    Case {
-        name: "Com 1% de perda",
-        seed: 3,
-        delay: 20 * MS,
-        jitter: 10 * MS,
-        loss: 0.01,
-        shared: false,
-        screen: Screen::Moving,
+    for (seed, loss, name) in [(3, 0.01, "Com 1% de perda"), (5, 0.03, "Com 3% de perda")] {
+        let case = Case {
+            name,
+            seed,
+            loss,
+            delay: 20 * MS,
+            jitter: 10 * MS,
+            ..CABLE
+        };
+        case.ends(&[
+            &[FULL, HALF],
+            &[HALF, SMALL],
+            &[LEAST, PAUSED],
+            &[FULL, HALF],
+        ]);
     }
-    .rehearse();
+}
+
+#[test]
+fn com_uma_fila_curta() {
+    let case = Case {
+        name: "Fila de 30 ms",
+        seed: 6,
+        queue: 30 * MS,
+        ..CABLE
+    };
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL, HALF]]);
+}
+
+#[test]
+fn a_imagem_comeca_em_uma_rede_ruim() {
+    let case = Case {
+        name: "Começo a 2 Mbit/s",
+        seed: 7,
+        phases: &[(2, 20), (20, 30)],
+        ..CABLE
+    };
+    case.ends(&[&[SMALL, LEAST], &[FULL]]);
 }
 
 #[test]
 fn com_a_tela_parada() {
-    Case {
+    let case = Case {
         name: "Tela parada",
         seed: 4,
-        delay: 10 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
-        shared: false,
         screen: Screen::Still,
-    }
-    .rehearse();
+        ..CABLE
+    };
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
 }
