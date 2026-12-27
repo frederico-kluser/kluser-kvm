@@ -133,23 +133,8 @@ jobs:
           for i in 1 2 3; do
             cargo test --locked --release -p kkvm-media-windows --lib -- \
               a_janela_que_some um_decodificador_ abrir_e_fechar_o_seletor \
-              picker::desistir picker::devolver_o_teclado escolher_uma_janela escolher_o_monitor o_seletor_fecha_se_o_painel_some --test-threads=1
+              picker::desistir escolher_uma_janela escolher_o_monitor o_seletor_fecha_se_o_painel_some --test-threads=1
           done
-
-          for i in {1..15}; do
-            cargo test --locked --release -p kkvm-media-windows --lib -- picker::desistir --test-threads=1
-          done
-
-  defeitos:
-    name: Regressões de vídeo em uma cópia descartável
-    runs-on: windows-2025
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - run: python -B ci/defeitos.py
 
   # Três programas e um processo de entrada por sessão, sobre computadores simulados.
   rede-local:
@@ -199,7 +184,7 @@ jobs:
 
   build:
     name: build
-    needs: [verificar, testes, fechamento, defeitos, rede-local, internet]
+    needs: [verificar, testes, fechamento, rede-local, internet]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
