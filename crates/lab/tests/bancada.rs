@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use kkvm_lab::{
-    Action, Calibration, Conditions, Exchange, Load, Net, Profile, Rng, Samples, Verdict,
+    Action, Calibration, Conditions, Exchange, Load, Net, Profile, Report, Rng, Samples, Verdict,
 };
 use kkvm_wire::Phase;
 
@@ -183,4 +183,35 @@ fn carga_e_reprodutivel_e_solta_tudo_o_que_pressiona() {
     }
     let last = Load::new(Profile::Mouse(1000), 1).take(1001).last();
     assert_eq!(last.map(|(at, _)| at), Some(Duration::from_secs(1)));
+}
+
+#[test]
+fn relatorio_traz_o_que_e_preciso_para_repetir() {
+    let mut samples = Samples::default();
+    for i in 1..=100 {
+        samples.add(MS * i);
+    }
+    let mut report = Report::new("B1", 42).with("perda", "1%");
+    report.discarded = 7;
+    report.add("evento → API", &samples, Some(MS * 95));
+    report.add("sem limite", &samples, None);
+    assert!(report.approved());
+    let json = serde_json::to_value(&report).expect("serializa");
+    assert_eq!(json["seed"], 42);
+    assert_eq!(json["discarded"], 7);
+    assert_eq!(json["settings"]["perda"], "1%");
+    assert_eq!(json["lines"][0]["verdict"], "approved");
+    assert_eq!(json["lines"][0]["summary"]["p95_us"], 95_000.0);
+    assert!(json["collector_ns"].is_u64());
+    assert!(
+        report
+            .to_string()
+            .contains("| evento → API | 100 | 50.00 ms | 95.00 ms |")
+    );
+
+    report.add("apertado", &samples, Some(MS * 94));
+    assert!(!report.approved());
+    let mut empty = Report::new("B1", 1);
+    empty.add("nada medido", &Samples::default(), Some(MS));
+    assert!(!empty.approved(), "sem amostras não há aprovação");
 }

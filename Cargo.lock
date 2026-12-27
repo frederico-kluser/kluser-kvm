@@ -1502,6 +1502,7 @@ version = "0.0.0"
 dependencies = [
  "kkvm-wire",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

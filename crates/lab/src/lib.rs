@@ -9,11 +9,13 @@
 mod clock;
 mod load;
 mod net;
+mod report;
 mod stats;
 
 pub use clock::{Calibration, Exchange, Verdict};
 pub use load::{Action, Load, Profile};
 pub use net::{Conditions, Net};
+pub use report::{Line, Report};
 pub use stats::{Samples, Summary};
 
 /// Gerador pseudoaleatório pequeno e estável entre versões (SplitMix64).

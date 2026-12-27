@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use serde::Serialize;
+
 use crate::Summary;
 
 /// Uma troca para comparar dois relógios. Cada valor é a leitura do relógio de quem marcou.
@@ -41,7 +43,8 @@ pub struct Calibration {
 }
 
 /// Resultado de comparar um percentil com um limite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Verdict {
     /// Cabe no limite mesmo somando a incerteza.
     Approved,
