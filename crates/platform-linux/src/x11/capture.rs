@@ -25,7 +25,9 @@ use x11rb::protocol::xproto::{
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
 use super::devices::{Devices, Observer, Origin, Physical};
-use super::{Fault, Link, SHARED, Waker, wait};
+use super::{Bell, Fault, Link, SHARED, wait};
+use crate::session;
+use crate::worker::Worker;
 
 /// As trocas de terminal virtual (Ctrl+Alt+F1 a F12) são do próprio servidor, mesmo com o teclado
 /// preso.
@@ -36,6 +38,7 @@ const STOP_LIMIT: Duration = Duration::from_secs(2);
 
 pub(crate) struct X11Capture {
     display: String,
+    system_bus: Option<String>,
     /// Só responde o que está pressionado, sem disputar eventos com a thread da captura.
     query: Link,
     running: Option<Running>,
@@ -43,19 +46,20 @@ pub(crate) struct X11Capture {
 
 struct Running {
     hold: Arc<Hold>,
-    stop: Arc<AtomicBool>,
-    waker: Waker,
+    bell: Arc<Bell>,
     thread: JoinHandle<()>,
+    _session: Option<Worker>,
 }
 
 impl X11Capture {
-    pub(crate) fn open(display: &str) -> Result<Self, DeviceError> {
+    pub(crate) fn open(display: &str, system_bus: Option<&str>) -> Result<Self, DeviceError> {
         let query = Link::open(display)?;
         if !query.raw_input()? {
             return Err(DeviceError::Unsupported);
         }
         Ok(Self {
             display: display.to_owned(),
+            system_bus: system_bus.map(str::to_owned),
             query,
             running: None,
         })
@@ -72,15 +76,22 @@ impl Capture for X11Capture {
         observer.link.sync()?;
         observer.drain(&mut |_| {})?;
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let (waker, wake) = Waker::pair()?;
+        let (bell, wake) = Bell::new()?;
+        let _session = {
+            let (hold, bell) = (Arc::clone(&hold), Arc::clone(&bell));
+            // Quem vai desbloquear a tela precisa do teclado já, antes de qualquer aviso.
+            session::guard(self.system_bus.as_deref(), move || {
+                hold.release();
+                bell.leave();
+            })?
+        };
         let mut session = Session {
             observer,
             hold: Arc::clone(&hold),
             tap,
             exit_key: options.exit_key,
             tail: options.purpose == Purpose::Control,
-            stop: Arc::clone(&stop),
+            bell: Arc::clone(&bell),
             stopping_since: None,
         };
         let thread = std::thread::Builder::new()
@@ -89,9 +100,9 @@ impl Capture for X11Capture {
             .map_err(|_| DeviceError::Lost)?;
         self.running = Some(Running {
             hold,
-            stop,
-            waker,
+            bell,
             thread,
+            _session,
         });
         Ok(())
     }
@@ -112,8 +123,7 @@ impl Capture for X11Capture {
     fn stop(&mut self) {
         if let Some(running) = self.running.take() {
             running.hold.release();
-            running.stop.store(true, Ordering::Release);
-            running.waker.wake();
+            running.bell.stop();
             let _ = running.thread.join();
         }
     }
@@ -320,7 +330,7 @@ struct Session {
     exit_key: KeyUsage,
     /// Ainda falta liberar a tecla de saída depois de devolver o uso local.
     tail: bool,
-    stop: Arc<AtomicBool>,
+    bell: Arc<Bell>,
     stopping_since: Option<Instant>,
 }
 
@@ -343,6 +353,7 @@ impl Session {
 
     fn follow(&mut self, wake: &UnixStream) -> Result<(), Fault> {
         loop {
+            self.bell.present()?;
             self.physical_events()?;
             while let Some(event) = self.hold.link.next()? {
                 self.own_event(event)?;
@@ -354,7 +365,7 @@ impl Session {
                 self.tail = false;
             }
             let mut limit = None;
-            if self.stop.load(Ordering::Acquire) {
+            if self.bell.stopping() {
                 let since = *self.stopping_since.get_or_insert_with(Instant::now);
                 let left = STOP_LIMIT.saturating_sub(since.elapsed());
                 // Desistir da reserva com a tecla ainda pressionada entregaria as repetições dela

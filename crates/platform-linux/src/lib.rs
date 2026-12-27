@@ -7,12 +7,23 @@
 #![forbid(unsafe_code)]
 
 pub mod axes;
+pub mod barrier;
 pub mod detect;
+pub mod engage;
 pub mod pressed;
+pub mod relay;
 pub mod units;
 
 #[cfg(target_os = "linux")]
+mod bus;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod session;
+#[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
+mod worker;
 #[cfg(target_os = "linux")]
 mod x11;
 

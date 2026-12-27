@@ -6,6 +6,7 @@ use kkvm_platform::{
 };
 
 use crate::detect::Environment;
+use crate::wayland::{self, PortalCapture, PortalInjector, PortalWatch};
 use crate::x11::{self, X11Capture, X11Injector, X11Watch};
 
 /// Roda `body` com a plataforma da sessão deste processo. Sem sessão gráfica, ela só diagnostica.
@@ -23,15 +24,6 @@ struct Linux {
     environment: Environment,
 }
 
-impl Linux {
-    fn display(&self) -> Result<&str, DeviceError> {
-        match (self.environment.session(), &self.environment.display) {
-            (SessionKind::X11, Some(display)) => Ok(display),
-            _ => Err(DeviceError::Unsupported),
-        }
-    }
-}
-
 impl Platform for Linux {
     fn diagnosis(&self) -> Box<dyn Diagnosis> {
         Box::new(Doctor {
@@ -40,15 +32,52 @@ impl Platform for Linux {
     }
 
     fn capture(&self) -> Result<Box<dyn Capture>, DeviceError> {
-        Ok(Box::new(X11Capture::open(self.display()?)?))
+        let environment = &self.environment;
+        Ok(match Route::of(environment) {
+            Route::X11(display) => Box::new(X11Capture::open(
+                display,
+                environment.system_bus.as_deref(),
+            )?),
+            Route::Wayland => Box::new(PortalCapture::open(environment)?),
+            Route::None => return Err(DeviceError::Unsupported),
+        })
     }
 
-    fn injector(&self, _: &Cancel) -> Result<Box<dyn Injector>, DeviceError> {
-        Ok(Box::new(X11Injector::open(self.display()?)?))
+    fn injector(&self, cancel: &Cancel) -> Result<Box<dyn Injector>, DeviceError> {
+        let environment = &self.environment;
+        Ok(match Route::of(environment) {
+            Route::X11(display) => Box::new(X11Injector::open(display)?),
+            Route::Wayland => Box::new(PortalInjector::open(environment, cancel)?),
+            Route::None => return Err(DeviceError::Unsupported),
+        })
     }
 
     fn local_watch(&self) -> Result<Box<dyn LocalWatch>, DeviceError> {
-        Ok(Box::new(X11Watch::open(self.display()?)?))
+        let environment = &self.environment;
+        Ok(match Route::of(environment) {
+            Route::X11(display) => {
+                Box::new(X11Watch::open(display, environment.system_bus.as_deref())?)
+            }
+            Route::Wayland => Box::new(PortalWatch::open(environment)?),
+            Route::None => return Err(DeviceError::Unsupported),
+        })
+    }
+}
+
+/// Quem atende a sessão.
+enum Route<'a> {
+    X11(&'a str),
+    Wayland,
+    None,
+}
+
+impl<'a> Route<'a> {
+    fn of(environment: &'a Environment) -> Self {
+        match (environment.session(), &environment.display) {
+            (SessionKind::X11, Some(display)) => Self::X11(display),
+            (SessionKind::Wayland, _) => Self::Wayland,
+            _ => Self::None,
+        }
     }
 }
 
@@ -62,9 +91,10 @@ impl Diagnosis for Doctor {
     }
 
     fn check(&self, function: Function) -> Capability {
-        match (self.session(), &self.environment.display) {
-            (SessionKind::X11, Some(display)) => x11::check(display, function),
-            _ => unavailable(
+        match Route::of(&self.environment) {
+            Route::X11(display) => x11::check(display, function),
+            Route::Wayland => wayland::check(&self.environment, function),
+            Route::None => unavailable(
                 function,
                 Missing::GraphicalSession,
                 "Abra o programa dentro de uma sessão gráfica.",
@@ -73,7 +103,7 @@ impl Diagnosis for Doctor {
     }
 
     fn request(&self, function: Function) -> Capability {
-        // O X11 não tem o que pedir.
+        // O X11 não tem o que pedir, e os portais só perguntam quando o uso começa.
         self.check(function)
     }
 }

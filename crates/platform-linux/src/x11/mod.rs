@@ -15,6 +15,8 @@ pub(crate) use watch::X11Watch;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kkvm_platform::{
@@ -41,6 +43,8 @@ pub(crate) enum Fault {
     Refused,
     /// Outro programa detém o recurso.
     Busy,
+    /// A sessão gráfica foi bloqueada, trocada ou vai suspender.
+    Away,
 }
 
 impl From<ConnectionError> for Fault {
@@ -76,6 +80,7 @@ impl From<Fault> for DeviceError {
             Fault::Gone => Self::Lost,
             Fault::Refused => Self::Unsupported,
             Fault::Busy => Self::Busy,
+            Fault::Away => Self::SessionChanged,
         }
     }
 }
@@ -83,7 +88,7 @@ impl From<Fault> for DeviceError {
 impl From<Fault> for InjectError {
     fn from(fault: Fault) -> Self {
         match fault {
-            Fault::Gone => Self::Lost,
+            Fault::Gone | Fault::Away => Self::Lost,
             Fault::Refused | Fault::Busy => Self::Rejected,
         }
     }
@@ -208,22 +213,55 @@ pub(crate) fn check(display: &str, function: Function) -> Capability {
     }
 }
 
-/// Acorda uma thread que dorme em [`wait`].
-pub(crate) struct Waker(UnixStream);
+/// Recados de outras threads para a que dorme em [`wait`].
+pub(crate) struct Bell {
+    stop: AtomicBool,
+    away: AtomicBool,
+    wake: UnixStream,
+}
 
-impl Waker {
-    pub(crate) fn pair() -> Result<(Self, UnixStream), DeviceError> {
+impl Bell {
+    /// A campainha e o lado de quem dorme.
+    pub(crate) fn new() -> Result<(Arc<Self>, UnixStream), DeviceError> {
         let (near, far) = UnixStream::pair().map_err(|_| DeviceError::Lost)?;
         // Nem quem acorda nem quem dorme pode ficar preso neste par.
         near.set_nonblocking(true)
             .and_then(|()| far.set_nonblocking(true))
             .map_err(|_| DeviceError::Lost)?;
-        Ok((Self(near), far))
+        let bell = Self {
+            stop: AtomicBool::new(false),
+            away: AtomicBool::new(false),
+            wake: near,
+        };
+        Ok((Arc::new(bell), far))
     }
 
-    pub(crate) fn wake(&self) {
+    /// Pede para encerrar.
+    pub(crate) fn stop(&self) {
+        self.ring(&self.stop);
+    }
+
+    /// Avisa que a sessão gráfica foi bloqueada, trocada ou vai suspender.
+    pub(crate) fn leave(&self) {
+        self.ring(&self.away);
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    /// Falha quando a sessão não é mais da pessoa.
+    pub(crate) fn present(&self) -> Result<(), Fault> {
+        if self.away.load(Ordering::Acquire) {
+            return Err(Fault::Away);
+        }
+        Ok(())
+    }
+
+    fn ring(&self, message: &AtomicBool) {
+        message.store(true, Ordering::Release);
         // Cheio significa que já há um aviso esperando.
-        let _ = (&self.0).write(&[1]);
+        let _ = (&self.wake).write(&[1]);
     }
 }
 
