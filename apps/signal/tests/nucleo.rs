@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use kkvm_identity::envelope::seal;
 use kkvm_identity::{Identity, Moment, PeerId};
+use kkvm_signal::files::{MAX_INSTALLATIONS, MAX_PAIRS, Registry};
 use kkvm_signal::hub::{Admission, Hub, MAX_INBOX, MAX_SESSIONS, RelayRules, RelayStep, Usage};
 use kkvm_signal::relay::Credential;
 use kkvm_signal_api::{
@@ -238,6 +239,8 @@ fn acesso_vence_e_o_novo_substitui_o_anterior() {
     assert_eq!(refusal(w.hub.caller(&[], w.now)), Refusal::Unauthenticated);
     w.pass(ACCESS_LIFETIME - INSTANT);
     assert!(w.hub.caller(&second, w.now).is_ok());
+    // Estar visível mantém a presença, e não o acesso.
+    w.hub.announce(&w.a.id(), &[], true, w.now).unwrap();
     w.pass(INSTANT);
     assert_eq!(
         refusal(w.hub.caller(&second, w.now)),
@@ -268,6 +271,12 @@ fn desafios_e_entradas_tem_limite() {
         .take_while(|_| w.hub.challenge(w.now).is_ok())
         .count();
     assert!((50..=500).contains(&allowed), "{allowed}");
+
+    let mut w = World::new();
+    let tried = (0..10_000)
+        .take_while(|_| refusal(w.hub.login(b"lixo", w.now)) == Refusal::Malformed)
+        .count();
+    assert!((50..=500).contains(&tried), "{tried}");
 
     let mut w = World::new();
     let entered = (0..1000)
@@ -363,6 +372,9 @@ fn terceiro_recebe_a_mesma_resposta_para_tudo_que_nao_e_dele() {
         assert_eq!(w.hub.end(&c, &session, w.now), Err(same));
     }
     assert!(w.read(c, 0).is_empty());
+    // As tentativas dele não começaram, encurtaram nem encerraram a sessão dos outros.
+    w.pass(START_LIFETIME - INSTANT);
+    assert!(w.hub.renew(&a, &S, w.now).is_ok());
 }
 
 #[test]
@@ -379,8 +391,11 @@ fn convite_exige_destino_visivel_e_a_resposta_nao() {
     w.post(1, b, S, 2).unwrap();
     w.post(2, a, S, 2).unwrap();
     assert_eq!(refusal(w.post(1, b, [8; 16], 1)), Refusal::NotAvailable);
-    // Dentro da sessão, não dá para falar com outro.
-    assert_eq!(refusal(w.post(1, w.c.id(), S, 3)), Refusal::NotAvailable);
+    // Dentro da sessão, não dá para falar com outro, mesmo presente.
+    w.enter(3);
+    let c = w.c.id();
+    assert_eq!(refusal(w.post(1, c, S, 3)), Refusal::NotAvailable);
+    assert!(w.read(c, 0).is_empty());
 }
 
 #[test]
@@ -713,6 +728,36 @@ fn separar_ou_deixar_de_aceitar_encerra_so_a_sessao_dos_dois() {
     w.hub.announce(&b, &[c], false, w.now).unwrap();
     assert_eq!(refusal(w.hub.renew(&a, &S, w.now)), Refusal::NotAvailable);
     assert!(w.hub.renew(&b, &other, w.now).is_ok());
+}
+
+// Registro ----------------------------------------------------------------------------------------
+
+#[test]
+fn registro_tem_limite() {
+    let id = |n: usize| {
+        let mut seed = [1; 32];
+        seed[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        Identity::from_seed(&seed).id()
+    };
+    let ids: Vec<_> = (0..MAX_INSTALLATIONS).map(id).collect();
+    let mut registry = Registry::default();
+    for (n, id) in ids.iter().enumerate() {
+        registry.register(*id, &format!("Computador {n}")).unwrap();
+    }
+    assert!(registry.register(id(MAX_INSTALLATIONS), "Outro").is_err());
+    registry.register(ids[0], "Nome novo").unwrap();
+
+    let mut pairs = ids
+        .iter()
+        .enumerate()
+        .flat_map(|(n, a)| ids[n + 1..].iter().map(move |b| (*a, *b)));
+    for (a, b) in pairs.by_ref().take(MAX_PAIRS) {
+        assert!(registry.allow(a, b).unwrap());
+    }
+    let (a, b) = pairs.next().unwrap();
+    assert!(registry.allow(a, b).is_err());
+    // Permitir de novo quem já podia não é erro.
+    assert!(!registry.allow(ids[1], ids[0]).unwrap());
 }
 
 // Relay -------------------------------------------------------------------------------------------

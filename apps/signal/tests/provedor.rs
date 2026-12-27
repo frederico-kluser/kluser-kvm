@@ -24,7 +24,7 @@ fn memory(key: &str) -> ServiceKey {
 /// O que o servidor falso recebeu: método, caminho, autorização, tipo e corpo.
 type Seen = Arc<Mutex<Vec<[String; 5]>>>;
 
-/// Servidor que responde sempre a mesma coisa.
+/// Servidor que responde sempre a mesma coisa, com um desvio para outro caminho dele.
 async fn provider(status: u16, answer: &str) -> (Cloudflare, Seen, String) {
     let (seen, answer) = (Seen::default(), answer.to_owned());
     let log = seen.clone();
@@ -44,7 +44,7 @@ async fn provider(status: u16, answer: &str) -> (Cloudflare, Seen, String) {
         log.lock().unwrap().push(entry);
         Response::builder()
             .status(StatusCode::from_u16(status).unwrap())
-            .header("location", "http://127.0.0.1:9/")
+            .header("location", "/outro")
             .body(Body::from(answer))
             .unwrap()
     });
@@ -100,7 +100,11 @@ async fn revoga_mesmo_com_usuario_estranho() {
 
 #[tokio::test]
 async fn resposta_que_nao_serve_vira_falha() {
-    let huge = format!(r#"{{"x":"{}"}}"#, "a".repeat(20_000));
+    // Serviria, se não fosse o tamanho.
+    let huge = GOOD.replace(
+        "\"novo\":1",
+        &format!("\"novo\":\"{}\"", "a".repeat(20_000)),
+    );
     let no_relay = r#"{"iceServers":[{"urls":["http://x/"],"username":"u","credential":"s"}]}"#;
     let odd_name = GOOD.replace("\"usuario\"", "\"usuário com espaço\"");
     for (status, answer, failure) in [

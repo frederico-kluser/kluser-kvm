@@ -163,10 +163,11 @@ impl Registry {
         if a == b {
             return refused("Escolha dois computadores diferentes.");
         }
-        if self.pairs.len() >= MAX_PAIRS {
+        let pair = (a.min(b), a.max(b));
+        if self.pairs.len() >= MAX_PAIRS && !self.pairs.contains(&pair) {
             return refused("O limite de pares permitidos foi atingido.");
         }
-        Ok(self.pairs.insert((a.min(b), a.max(b))))
+        Ok(self.pairs.insert(pair))
     }
 
     /// Desfaz a permissão entre duas instalações. `false` se não havia.
