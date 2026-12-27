@@ -55,7 +55,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | A tecla de saída já vale antes de a captura ficar ativa, e vence uma ativação que chega junto | `tecla_de_saida_vale_antes_de_a_captura_ficar_ativa`, `saida_vence_uma_ativacao_que_chega_junto` |
 | `Deactivated`, `Disabled`, troca de monitores, sessão fechada, portal ou fluxo perdidos e dispositivo pausado ou removido encerram, sem retomar | `qualquer_fim_devolve_o_uso_local_e_nada_retoma`, `fim_enquanto_armada_tambem_e_avisado` |
 | Recusa, concessão de um dispositivo só e barreira recusada não armam nada | `concessao_incompleta_nao_arma`, `recepcao_exige_teclado_e_ponteiro` |
-| Desistir fecha o diálogo do sistema | `desistir_durante_o_dialogo_fecha_o_dialogo` |
+| Desistir fecha o diálogo do sistema. Desistir com as barreiras já ligadas também as desfaz pelo fluxo | `desistir_durante_o_dialogo_fecha_o_dialogo`, `desistir_no_meio_da_armacao_tambem_se_despede` |
 | Bloqueio, troca de usuário e suspensão encerram captura, aplicação e observação | `bloqueio_troca_e_suspensao_encerram_tudo`, `com_a_sessao_ja_bloqueada_nada_comeca` |
 | Nenhuma tela é pedida, e posição absoluta só é aceita dentro de uma região | `aplica_teclado_e_mouse_sem_pedir_tela`, `posicao_absoluta_so_dentro_de_uma_regiao`, `sem_posicao_absoluta_o_movimento_e_so_relativo` |
 | Dispositivo que o compositor troca é esperado por 250 ms. Se levava uma tecla nossa, tudo termina | `dispositivo_que_volta_continua_e_o_que_leva_uma_tecla_encerra`, `dispositivo_que_some_de_vez_recusa_e_encerra` |

@@ -503,6 +503,24 @@ fn fim_enquanto_armada_tambem_e_avisado() {
     }
 }
 
+/// O compositor pode ter ligado as barreiras antes de o portal responder.
+#[test]
+fn desistir_no_meio_da_armacao_tambem_se_despede() {
+    let Some((desktop, mut capture, log)) = capture(Script {
+        mute: true,
+        ..Script::default()
+    }) else {
+        return;
+    };
+    desktop.armed();
+    capture.release();
+    let (did, _) = desktop.did.until(&Did::Gone);
+    assert!(did.contains(&Did::Disconnect), "{did:?}");
+    desktop.heard.until(&Heard::Left);
+    capture.stop();
+    assert!(log.rest().is_empty(), "quem pediu o fim não é avisado dele");
+}
+
 #[test]
 fn concessao_incompleta_nao_arma() {
     let refused = Script {

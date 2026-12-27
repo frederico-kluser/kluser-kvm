@@ -81,13 +81,6 @@ impl Stream {
         }
     }
 
-    /// Despede-se do compositor. Só fechar o soquete não basta: o KWin guarda uma cópia da ponta
-    /// que nos entrega e nunca percebe que ela fechou.
-    pub(super) fn leave(self) {
-        self.connection().connection().disconnect();
-        let _ = self.connection().flush();
-    }
-
     /// Faz a parte do protocolo que não interessa a quem usa o fluxo.
     fn react(&mut self, event: &EiEvent) -> Result<(), DeviceError> {
         match event {
@@ -117,6 +110,18 @@ impl Stream {
         self.events
             .add_callback_handler(answer, move |_| unanswered.set(unanswered.get() - 1));
         self.connection().flush().map_err(|_| DeviceError::Lost)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // Quem aplica entrada já se despediu, depois de soltar o que tinha pressionado.
+        if self.role == ContextType::Receiver {
+            // Só fechar o soquete não basta: o KWin guarda uma cópia da ponta que nos entrega e
+            // nunca percebe que ela fechou.
+            self.connection().connection().disconnect();
+            let _ = self.connection().flush();
+        }
     }
 }
 

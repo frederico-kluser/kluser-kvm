@@ -158,6 +158,8 @@ pub struct Script {
     pub trigger: &'static str,
     /// Responde fora do protocolo.
     pub broken: bool,
+    /// Liga a captura e nunca responde a quem pediu.
+    pub mute: bool,
 }
 
 impl Default for Script {
@@ -175,6 +177,7 @@ impl Default for Script {
             regions: vec![(0, 0, 1_920, 1_080, 1.0)],
             trigger: "F8",
             broken: false,
+            mute: false,
         }
     }
 }
@@ -668,6 +671,9 @@ impl Capture {
     async fn enable(&self, _session: ObjectPath<'_>, _options: Options) -> Result<(), PortalError> {
         self.0.streaming()?;
         self.0.hear(Heard::Enabled);
+        if self.0.script.mute {
+            std::future::pending::<()>().await;
+        }
         Ok(())
     }
 
