@@ -84,6 +84,8 @@ impl Server {
             .args(["--lt-cred-mech", "--realm", "ensaio"])
             .args(["--user", &format!("{USER}:{PASSWORD}")])
             .args(["--user-quota", &quota.to_string()])
+            // O número que assina os pedidos muda a cada tanto, como em um serviço de verdade.
+            .arg("--stale-nonce=100")
             .args(["--userdb", "/run/lab/turndb"])
             .args(["--pidfile", "/run/lab/turnserver.pid"])
             .args(["--log-file", "stdout", "--simple-log"])

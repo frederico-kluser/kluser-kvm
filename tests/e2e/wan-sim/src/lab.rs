@@ -10,15 +10,14 @@ use serde::Serialize;
 
 use crate::network::{build, call, ip};
 use crate::relay::NAME;
-use crate::scenes;
 use crate::talk::Event;
 
 /// Cópia deste programa que um usuário sem privilégio consegue abrir.
 const PROGRAM: &str = "/run/lab/programa";
 
-/// Começa de novo dentro de espaços próprios. Quando este processo termina, o sistema mata os outros e apaga
-/// as redes.
-pub fn isolate() -> Result<(), String> {
+/// Começa de novo, com este argumento, dentro de espaços próprios. Quando este processo termina, o sistema mata
+/// os outros e apaga as redes.
+pub fn isolate(argument: &str) -> Result<(), String> {
     let status = fs::read_to_string("/proc/self/status").map_err(|e| e.to_string())?;
     let mut lines = status.lines();
     let user = lines.find_map(|l| l.strip_prefix("Uid:")).unwrap_or("");
@@ -37,7 +36,7 @@ pub fn isolate() -> Result<(), String> {
             "--",
         ])
         .arg(program)
-        .arg("--dentro")
+        .arg(argument)
         .status()
         .map_err(|e| format!("unshare: {e}"))?;
     match status.success() {
@@ -47,7 +46,7 @@ pub fn isolate() -> Result<(), String> {
 }
 
 /// Monta tudo e passa pelas cenas.
-pub fn run() -> Result<(), String> {
+pub fn run(scenes: fn() -> Result<(), String>) -> Result<(), String> {
     // Um espaço recém-criado só tem a interface interna, e desligada. Em qualquer outro há uma rede em uso.
     let up = call("ip", &["-o", "link", "show", "up"], "")?;
     if !up.trim().is_empty() {
@@ -67,9 +66,9 @@ pub fn run() -> Result<(), String> {
         call("mount", &["--bind", "/run/lab/hosts", "/etc/hosts"], "")
     };
     files()?;
-    ip("link set lo up")?;
+    ip("link set dev lo up")?;
     build()?;
-    scenes::run()
+    scenes()
 }
 
 /// Um dos computadores.

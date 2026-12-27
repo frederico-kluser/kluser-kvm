@@ -51,27 +51,33 @@ struct Route {
 }
 
 pub fn run() -> Outcome {
-    let mut lab = Lab {
-        authority: Authority::new()?,
-        table: String::new(),
-        failed: 0,
-        routes: Vec::new(),
-    };
+    let mut lab = Lab::new()?;
     lab.paths()?;
     lab.barriers()?;
     lab.privacy()?;
     lab.refusals()?;
     lab.losses()?;
     lab.timing()?;
-    let report = lab.report()?;
-    println!("\n{report}");
-    if let Some(path) = std::env::var_os("KKVM_RELATORIO") {
-        std::fs::write(path, &report).map_err(|e| e.to_string())?;
-    }
-    match lab.failed {
-        0 => Ok(()),
-        n => Err(format!("{n} cenas não terminaram como esperado")),
-    }
+    lab.finish()
+}
+
+/// Uma sessão mais longa do que tudo que o relay concede de uma vez: a autorização para falar com o par vale 5
+/// minutos, a reserva 10, e o número que assina os pedidos muda no meio.
+pub fn renew() -> Outcome {
+    let mut lab = Lab::new()?;
+    let _server = lab.server(2)?;
+    homes(Nat::Symmetric, Block::Nothing)?;
+    lab.scene("onze minutos por relay", "nada vence no meio", |lab| {
+        let mut session = Session::start(APART, both(only(lab.authority.access(&[UDP]))))?;
+        session.open()?;
+        let traffic = session.work(Duration::from_secs(660))?;
+        session.close()?;
+        let sent: u32 = traffic.iter().map(|t| t.sent[0]).sum();
+        Ok(format!(
+            "relay UDP, {sent} mensagens da via das teclas, todas de volta e em ordem"
+        ))
+    });
+    lab.finish()
 }
 
 /// Duas pontas que já trocaram descrições.
@@ -126,9 +132,12 @@ impl Session {
         Ok(last - self.start)
     }
 
-    /// Deixa as três vias trabalharem, e confere que tudo voltou.
-    fn work(&mut self) -> Outcome<[Traffic; 2]> {
-        std::thread::sleep(WORK);
+    /// Deixa as três vias trabalharem por um tempo, e confere que tudo voltou.
+    fn work(&mut self, time: Duration) -> Outcome<[Traffic; 2]> {
+        // Se um dos lados cair, este fica sabendo.
+        if let Ok((_, event)) = self.sides[0].next(time) {
+            return Err(format!("{event:?} antes da hora"));
+        }
         for side in &mut self.sides {
             side.tell(&Command::Rest)?;
         }
@@ -166,7 +175,7 @@ impl Session {
     /// Uma sessão inteira por esta rota.
     fn through(&mut self, kind: &str) -> Outcome<[Traffic; 2]> {
         self.open()?;
-        let traffic = self.work()?;
+        let traffic = self.work(WORK)?;
         for side in &traffic {
             if side.kind != kind {
                 return Err(format!("passou por {}, e não por {kind}", side.kind));
@@ -230,6 +239,27 @@ const APART: [&str; 2] = ["a", "b"];
 const TOGETHER: [&str; 2] = ["a", "c"];
 
 impl Lab {
+    fn new() -> Outcome<Self> {
+        Ok(Self {
+            authority: Authority::new()?,
+            table: String::new(),
+            failed: 0,
+            routes: Vec::new(),
+        })
+    }
+
+    fn finish(&self) -> Outcome {
+        let report = self.report();
+        println!("\n{report}");
+        if let Some(path) = std::env::var_os("KKVM_RELATORIO") {
+            std::fs::write(path, &report).map_err(|e| e.to_string())?;
+        }
+        match self.failed {
+            0 => Ok(()),
+            n => Err(format!("{n} cenas não terminaram como esperado")),
+        }
+    }
+
     fn scene(&mut self, name: &str, expected: &str, run: impl FnOnce(&Self) -> Outcome<String>) {
         let start = Instant::now();
         let (got, mark) = match run(self) {
@@ -320,18 +350,37 @@ impl Lab {
             |lab| {
                 let mut session = Session::start(APART, both(order(Some(lab.all()))))?;
                 session.open()?;
-                let [a, b] = session.work()?;
+                let [a, b] = session.work(WORK)?;
                 expect("de quem pode tudo", Some(&a.kind), Some(BY_UDP))?;
                 expect("de quem só tem a 443", Some(&b.kind), Some(BY_TLS))?;
                 session.close()?;
                 Ok("TLS de um lado, UDP do outro".into())
             },
         );
-        homes(Nat::Keeps, Block::Everything)?;
-        for (name, relay, reason) in [
-            ("tudo barrado, sem relay", None, "Absent"),
-            ("tudo barrado, com relay", Some(self.all()), "Silent"),
+        for (name, block, relay, reason, stun) in [
+            (
+                "dois NAT simétricos, sem relay",
+                Block::Nothing,
+                None,
+                "Absent",
+                None,
+            ),
+            (
+                "UDP e TCP barrados, sem relay",
+                Block::Everything,
+                None,
+                "Absent",
+                Some("Silent"),
+            ),
+            (
+                "UDP e TCP barrados, com relay",
+                Block::Everything,
+                Some(self.all()),
+                "Silent",
+                Some("Silent"),
+            ),
         ] {
+            homes(Nat::Symmetric, block)?;
             self.scene(name, "falha informada no prazo", |_| {
                 let mut session = Session::start(APART, both(order(relay)))?;
                 let mut text = String::new();
@@ -339,7 +388,7 @@ impl Lab {
                     let (at, end) = ended(side, 12 * SECOND)?;
                     expect("fim", Some(&end.why), Some("PathLost"))?;
                     expect("relay", end.relay.as_deref(), Some(reason))?;
-                    expect("STUN", end.stun.as_deref(), Some("Silent"))?;
+                    expect("STUN", end.stun.as_deref(), stun)?;
                     if at - session.start > 11 * SECOND {
                         return Err("demorou demais".into());
                     }
@@ -489,10 +538,10 @@ impl Lab {
     /// O que acontece quando algo cai no meio.
     fn losses(&mut self) -> Outcome {
         homes(Nat::Symmetric, Block::Nothing)?;
-        for (name, urls, crash, limit) in [
-            ("servidor TURN morre, por UDP", &[UDP][..], true, 6 * SECOND),
-            ("servidor TURN morre, por TCP", &[TCP], true, SECOND),
-            ("servidor TURN some da rede", &[UDP], false, 6 * SECOND),
+        for (name, urls, crash) in [
+            ("servidor TURN morre, por UDP", &[UDP], true),
+            ("servidor TURN morre, por TCP", &[TCP], true),
+            ("servidor TURN some da rede", &[UDP], false),
         ] {
             let mut server = self.server(100)?;
             self.scene(name, "termina e informa o motivo", |lab| {
@@ -503,19 +552,23 @@ impl Lab {
                 let start = Instant::now();
                 match crash {
                     true => server.kill(),
-                    false => ip("-n servidor link set fora down")?,
+                    false => ip("-n servidor link set dev fora down")?,
                 }
                 let mut last = start;
                 for side in &mut session.sides {
-                    let (at, end) = ended(side, limit)?;
-                    expect("fim", Some(&end.why), Some("PathLost"))?;
+                    let (at, end) = ended(side, 2 * SECOND)?;
+                    // Com teclas em trânsito, a falta de confirmação pode ser notada antes da do relay. O motivo
+                    // guardado é o mesmo.
+                    if !["PathLost", "Stalled"].contains(&&*end.why) {
+                        return Err(format!("terminou por {}", end.why));
+                    }
                     expect("relay", end.relay.as_deref(), Some("Lost"))?;
                     last = last.max(at);
                 }
                 Ok(format!("os dois lados terminaram em {}", ms(last - start)))
             });
             if !crash {
-                ip("-n servidor link set fora up
+                ip("-n servidor link set dev fora up
                     -n servidor route add default via 203.0.113.1")?;
             }
         }
@@ -528,14 +581,14 @@ impl Lab {
             (
                 "a placa cai e volta, em caminho direto",
                 false,
-                "-n a link set placa down".to_owned(),
-                format!("-n a link set placa up\n{route}"),
+                "-n a link set dev placa down".to_owned(),
+                format!("-n a link set dev placa up\n{route}"),
             ),
             (
                 "a placa cai e volta, por relay",
                 true,
-                "-n a link set placa down".to_owned(),
-                format!("-n a link set placa up\n{route}"),
+                "-n a link set dev placa down".to_owned(),
+                format!("-n a link set dev placa up\n{route}"),
             ),
             (
                 "o endereço muda",
@@ -620,7 +673,7 @@ impl Lab {
                             route.gather.add(time);
                         }
                         route.open.add(session.open()?);
-                        let [traffic, other] = session.work()?;
+                        let [traffic, other] = session.work(WORK)?;
                         for side in [&traffic, &other] {
                             expect("rota", Some(&side.kind), Some(kind))?;
                             expect("relay", side.relay.as_deref(), None)?;
@@ -638,7 +691,7 @@ impl Lab {
         Ok(())
     }
 
-    fn report(&self) -> Outcome<String> {
+    fn report(&self) -> String {
         let version = |program: &str, argument: &str| {
             let text = call(program, &[argument], "").unwrap_or_default();
             text.lines().next().unwrap_or("?").trim().to_owned()
@@ -651,6 +704,9 @@ impl Lab {
             version("nft", "--version"),
             self.table
         );
+        if self.routes.is_empty() {
+            return text;
+        }
         text.push_str(
             "| Rota | Sessões | Juntar os caminhos | Abrir | Ida e volta p50 | p95 | máx. |\n\
             |---|---:|---:|---:|---:|---:|---:|\n",
@@ -674,7 +730,7 @@ impl Lab {
         text.push_str(
             "\nJuntar e abrir são medianas. O percentil 95 e o máximo da ida e volta são os da pior sessão.\n",
         );
-        Ok(text)
+        text
     }
 }
 

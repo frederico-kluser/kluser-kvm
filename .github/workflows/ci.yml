@@ -143,9 +143,12 @@ jobs:
       - run: cargo build --locked -p kkvm-wan-sim
       - env:
           KKVM_RELATORIO: ${{ runner.temp }}/internet.md
+        # A sessão longa só espera o relógio. As redes das duas execuções não se veem.
         run: |
+          sudo KKVM_RELATORIO="$KKVM_RELATORIO.longa" target/debug/kkvm-wan-sim --renovar &
           sudo --preserve-env=KKVM_RELATORIO target/debug/kkvm-wan-sim --rodar
-          cat "$KKVM_RELATORIO" >> "$GITHUB_STEP_SUMMARY"
+          wait $!
+          cat "$KKVM_RELATORIO" "$KKVM_RELATORIO.longa" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build

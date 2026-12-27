@@ -25,12 +25,16 @@ mod talk;
 fn main() -> ExitCode {
     let argument = std::env::args().nth(1);
     let done = match argument.as_deref() {
-        Some("--rodar") => lab::isolate(),
-        Some("--dentro") => lab::run(),
+        Some("--rodar") => lab::isolate("--cenas"),
+        Some("--renovar") => lab::isolate("--sessao-longa"),
+        // Daqui para baixo, quem chama é o próprio laboratório.
+        Some("--cenas") => lab::run(scenes::run),
+        Some("--sessao-longa") => lab::run(scenes::renew),
         Some("--lado") => side::run(),
         _ => Err("Este laboratório cria redes de mentira e precisa de root. Ele não toca na rede desta \
-            máquina.\n\n    sudo kkvm-wan-sim --rodar\n\nSão precisos `ip`, `nft`, `unshare`, `setpriv` e \
-            `turnserver`. Com KKVM_RELATORIO, o resultado vai também para esse arquivo."
+            máquina.\n\n    sudo kkvm-wan-sim --rodar     todas as cenas\n    sudo kkvm-wan-sim --renovar   uma \
+            sessão de onze minutos por relay\n\nSão precisos `ip`, `nft`, `unshare`, `setpriv` e `turnserver`. \
+            Com KKVM_RELATORIO, o resultado vai também para esse arquivo."
             .into()),
     };
     match done {

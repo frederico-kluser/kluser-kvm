@@ -93,7 +93,7 @@ pub fn build() -> Result<(), String> {
         // Só IPv4: com IPv6 não haveria NAT a atravessar.
         let only = "net.ipv6.conf.all.disable_ipv6=1";
         call("ip", &["netns", "exec", space, "sysctl", "-qw", only], "")?;
-        ip(&format!("-n {space} link set lo up"))?;
+        ip(&format!("-n {space} link set dev lo up"))?;
     }
     for router in ["internet", "casa-a", "casa-b"] {
         let forward = "net.ipv4.ip_forward=1";
@@ -114,10 +114,10 @@ pub fn build() -> Result<(), String> {
         link add placa address {MAC_C} netns c type veth peer name c netns chave
         link add dentro netns casa-b type veth peer name placa netns b
         -n chave link add ponte type bridge
-        -n chave link set casa master ponte up
-        -n chave link set a master ponte up
-        -n chave link set c master ponte up
-        -n chave link set ponte up
+        -n chave link set dev casa master ponte up
+        -n chave link set dev a master ponte up
+        -n chave link set dev c master ponte up
+        -n chave link set dev ponte up
         -n internet addr add 203.0.113.1/24 dev servidor
         -n internet addr add 198.51.100.1/24 dev casa-a
         -n internet addr add 192.0.2.1/24 dev casa-b
@@ -129,17 +129,17 @@ pub fn build() -> Result<(), String> {
         -n a addr add {A}/24 dev placa
         -n c addr add {C}/24 dev placa
         -n b addr add {B}/24 dev placa
-        -n internet link set servidor up
-        -n internet link set casa-a up
-        -n internet link set casa-b up
-        -n servidor link set fora up
-        -n casa-a link set fora up
-        -n casa-b link set fora up
-        -n casa-a link set dentro up
-        -n casa-b link set dentro up
-        -n a link set placa up
-        -n b link set placa up
-        -n c link set placa up
+        -n internet link set dev servidor up
+        -n internet link set dev casa-a up
+        -n internet link set dev casa-b up
+        -n servidor link set dev fora up
+        -n casa-a link set dev fora up
+        -n casa-b link set dev fora up
+        -n casa-a link set dev dentro up
+        -n casa-b link set dev dentro up
+        -n a link set dev placa up
+        -n b link set dev placa up
+        -n c link set dev placa up
         -n servidor route add default via 203.0.113.1
         -n casa-a route add default via 198.51.100.1
         -n casa-b route add default via 192.0.2.1
