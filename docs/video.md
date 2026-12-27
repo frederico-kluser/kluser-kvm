@@ -62,7 +62,9 @@ A imagem mantém a proporção e a orientação do monitor escolhido.
 A captura informa a idade de cada quadro. Se a imagem sai tarde demais mesmo no último degrau, a
 janela avisa que está parada. Teclado e movimento relativo continuam. Cliques sobre uma imagem
 desatualizada ficam bloqueados. O motor testa a recuperação um degrau por vez e espera mais depois
-de uma tentativa que falhou. As retomadas só valem dentro do compartilhamento que continua autorizado.
+de uma tentativa que falhou. Se a estimativa oscila em torno do mínimo para a subida, o motor
+continua medindo, com a reserva da entrada incluída na conta. As retomadas só valem dentro
+do compartilhamento que continua autorizado.
 
 A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Uma fila que cresce depressa
 ou descarta muitos pacotes interrompe o vídeo até esvaziar. Um quadro-chave recomeça a sequência.

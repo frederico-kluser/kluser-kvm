@@ -174,7 +174,7 @@ pub struct Adaptation {
     tight: Since,
     pressed: Since,
     calm: Since,
-    /// Nada aperta, mas também não há folga para um degrau melhor.
+    /// Tempo sem aperto no mesmo degrau, até medir de novo a banda.
     stuck: Since,
 }
 
@@ -303,7 +303,10 @@ impl Adaptation {
             Some(better) => part(STEPS[better].least, MARGIN),
             None => STEPS[0].most,
         };
-        let better = (u64::from(better) * 100 / SHARE) as u32;
+        // Reverter as duas reservas de room. Arredondar para baixo pode deixar
+        // o próprio teto da sonda abaixo do que basta para subir.
+        let better =
+            ((u64::from(better) * 100).div_ceil(SHARE) as u32).max(better + INPUT.min(better));
         let seeks = |at: Instant| now.saturating_duration_since(at) < SEEK_FOR;
         match self.choice {
             Choice::Hold => 0,
@@ -315,7 +318,9 @@ impl Adaptation {
                 0
             }
             _ if self.sought.is_some_and(seeks) && !self.is_queued => {
-                if self.step >= LAST {
+                if self.step >= LAST
+                    && (self.cautious(now) || self.budget.is_none_or(|b| b < STEPS[LAST - 1].least))
+                {
                     better
                 } else {
                     // Se a perda ou a tela parada baixaram a estimativa, medir só até o
@@ -506,7 +511,9 @@ impl Adaptation {
         let calm = self.calm.track(now, !is_pressed && has_room);
         let better = self.step.saturating_sub(1);
         let patience = self.past[better].patience(room);
-        let is_stuck = !is_pressed && (!has_room || patience > PATIENCE);
+        // Uma estimativa pode cruzar o limiar de subida e voltar a cair antes de
+        // confirmar a folga. Só a subida de fato ou um aperto reiniciam a espera.
+        let is_stuck = !is_pressed && self.step > 0;
         if self.stuck.track(now, is_stuck) >= Some(SEEK_EVERY) {
             self.stuck = Since::default();
             self.sought = Some(now);

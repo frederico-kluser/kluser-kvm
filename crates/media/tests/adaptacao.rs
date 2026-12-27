@@ -675,3 +675,39 @@ fn uma_fila_menor_mas_continua_tambem_freia() {
     assert_ne!(s.tick(), Some(Choice::Hold));
     assert_eq!(s.tick(), Some(Choice::Hold));
 }
+
+/// A estimativa fica ora abaixo, ora pouco acima do limiar para subir. Nenhum
+/// instante de folga isolado deveria adiar para sempre a próxima medição da rede.
+#[test]
+fn procura_folga_mesmo_quando_a_estimativa_oscila_no_limiar() {
+    let mut s = Shower::new();
+    s.budget = 2_000_000;
+    s.run(SECOND);
+    assert_eq!(s.shape, SMALL);
+    let mut sought = 0;
+    for n in 0..120 {
+        s.budget = if n % 20 < 10 { 3_500_000 } else { 3_800_000 };
+        s.tick();
+        assert_eq!(s.shape, SMALL);
+        sought += usize::from(s.policy.goal(s.now) > s.budget);
+    }
+    assert!((10..=30).contains(&sought), "sondas: {sought}");
+    s.budget = 20_000_000;
+    s.run(5 * SECOND);
+    assert_eq!(s.shape, FULL);
+}
+
+/// Uma rede que entrega exatamente a banda pedida precisa permitir a subida.
+/// Em 720p, descontar os 300 kbit/s da entrada custa mais que os 15% usuais.
+#[test]
+fn a_meta_da_sonda_cobre_a_reserva_da_entrada() {
+    let mut s = Shower::new();
+    s.budget = 900_000;
+    s.run(6 * SECOND);
+    assert_eq!(s.shape, LEAST);
+    let goal = s.policy.goal(s.now);
+    assert_eq!(goal, 1_925_000);
+    s.budget = goal;
+    s.run(3 * SECOND);
+    assert_eq!(s.shape, SMALL);
+}

@@ -704,7 +704,11 @@ impl Case {
                 .iter()
                 .map(|(at, what)| format!("{what} em {:.2} s", at.as_secs_f64()))
                 .collect();
-            let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, all.join(", "));
+            if all.is_empty() {
+                let _ = writeln!(text, "\n{} Mbit/s sem mudanças.", stretch.mbps);
+            } else {
+                let _ = writeln!(text, "\n{} Mbit/s — {}", stretch.mbps, all.join(", "));
+            }
         }
         for (which, stretches) in [("Com", with), ("Sem", without)] {
             for stretch in stretches {
