@@ -366,8 +366,8 @@ impl Armed {
 
     /// Devolve a entrada, sem esperar resposta, e entrega o que ainda falta fechar.
     async fn release(self) -> (Portal, Session<InputCapture>) {
-        // No KDE Plasma, a despedida já devolve a entrada, e não depende do barramento. No GNOME,
-        // quem a devolve é o pedido, que ainda passa por dois processos.
+        // No KDE Plasma, a despedida já devolve a entrada, e não depende do barramento. No GNOME
+        // anterior ao 49, quem a devolve é o pedido, que ainda passa por dois processos.
         self.stream.leave();
         let release = ReleaseOptions::default().set_activation_id(self.engagement.id());
         let release = (&self.session, release);
