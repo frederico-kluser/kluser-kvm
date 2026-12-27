@@ -20,7 +20,3 @@ objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std",
 
 [lints]
 workspace = true
-
-[[test]]
-name = "sonda"
-harness = false
