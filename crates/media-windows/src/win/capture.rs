@@ -234,26 +234,30 @@ impl Source {
     /// Uma janela minimizada ou escondida ainda existe. Consultar nome ou tamanho
     /// durante a destruição pode bloquear, por isso só usamos o aviso de fechamento.
     pub fn is_gone(&self) -> bool {
-        // Limitar o trabalho a cada vez. A fila vazia não deve parar a entrega dos quadros.
-        let mut message = MSG::default();
-        for _ in 0..32 {
-            if self.gone.load(Ordering::Acquire) {
-                return true;
-            }
-            // SAFETY: a mensagem é escrita e despachada na mesma thread, sem travas da captura.
-            unsafe {
-                if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    break;
-                }
-                if message.message == WM_QUIT {
-                    self.gone.store(true, Ordering::Release);
-                    return true;
-                }
-                DispatchMessageW(&message);
-            }
+        if !self.gone.load(Ordering::Acquire) && !dispatch() {
+            self.gone.store(true, Ordering::Release);
         }
         self.gone.load(Ordering::Acquire)
     }
+}
+
+/// Atende a fila da thread que criou o item. `false` se pediram para encerrar a thread.
+pub(super) fn dispatch() -> bool {
+    // Limitar o trabalho a cada vez. A fila vazia não deve parar a entrega dos quadros.
+    let mut message = MSG::default();
+    for _ in 0..32 {
+        // SAFETY: a mensagem é escrita e despachada na mesma thread, sem travas da captura.
+        unsafe {
+            if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                break;
+            }
+            if message.message == WM_QUIT {
+                return false;
+            }
+            DispatchMessageW(&message);
+        }
+    }
+    true
 }
 
 impl Drop for Source {

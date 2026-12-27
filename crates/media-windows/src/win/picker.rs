@@ -32,7 +32,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HRESULT, HSTRING, Interface, Result, w};
 
-use super::library::Apartment;
 use super::share::{Line, end_of};
 
 /// Título da dona. O seletor o mostra no alto dele, depois de “Capturar com”.
@@ -46,7 +45,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Abre o seletor e espera a pessoa.
 pub fn pick(line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
-    let _com = Apartment::enter().map_err(|e| end_of(&e))?;
     let owner = Owner::new().map_err(|e| end_of(&e))?;
     line.opens_picker(Some(owner.window));
     let answer = owner.ask(line);

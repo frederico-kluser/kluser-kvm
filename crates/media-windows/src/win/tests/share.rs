@@ -111,6 +111,8 @@ impl Show {
     pub fn after_frames(&mut self) -> Shared {
         let started = Instant::now();
         loop {
+            // Quando Show::of recebe o item pronto, foi esta thread que o criou.
+            assert!(crate::win::capture::dispatch());
             match self.next() {
                 Shared::Frame(frame) => drop(self.open(&frame)),
                 other => return other,
@@ -527,6 +529,28 @@ fn a_tela_fica_acesa_enquanto_e_mostrada() {
     assert!(is_kept_on());
     show.closer = None;
     assert_eq!(is_kept_on(), before, "acabou");
+}
+
+/// Mesmo ciclo do programa, com escolha e captura na mesma thread e sem o seletor.
+#[test]
+fn a_janela_que_some_na_thread_do_seletor_encerra() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Arc::new(Canvas::open("Ensaio do compartilhamento", PLACE));
+    canvas.show(5);
+    let selected = Arc::clone(&canvas);
+    let mut show = Show::with(|outlet| {
+        start(outlet, move |outlet, line| {
+            let _com = crate::win::library::Apartment::enter().expect("apartamento");
+            let item = selected.item();
+            drop(selected);
+            present(item, Gpu::open, outlet, line)
+        })
+    });
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(5);
+    drop(canvas);
+    assert_eq!(show.after_frames(), Shared::Ended(End::SourceGone));
 }
 
 #[test]

@@ -241,6 +241,8 @@ fn escolher_uma_janela() {
     assert_eq!(show.next(), Shared::Chosen(None));
     show.sharing.begin();
     show.wait_for(9);
+    drop(canvas);
+    assert_eq!(show.after_frames(), Shared::Ended(End::SourceGone));
 }
 
 /// Desistir, no botão ou no X, não é uma falha. O teclado volta para a janela que o tinha, e nada se abre de novo.
