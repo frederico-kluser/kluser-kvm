@@ -97,7 +97,7 @@ pub(crate) struct Session {
     held: Vec<Held>,
     rehearsal: Option<Rehearsal>,
     waiting: Option<Waiting>,
-    mode: PointerMode,
+    pub mode: PointerMode,
     limitations: Vec<Limitation>,
     pub monitors: (u16, Vec<Monitor>),
     pub image: Image,

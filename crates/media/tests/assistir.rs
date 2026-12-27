@@ -69,15 +69,15 @@ fn take(reel: &Reel, count: usize) -> Vec<u8> {
 fn a_imagem_comeca_por_um_quadro_que_se_decodifica_sozinho() {
     let (watching, reel) = Watching::new(|| {});
     let start = Instant::now();
-    watching.push(frame(1, false, start), 1.into(), true);
+    watching.push(frame(1, false, start), 1, true);
     assert_eq!(news(&watching), Some(Watched::NeedKey));
     // O pedido não se repete a cada quadro.
-    watching.push(frame(2, false, start + 100 * MS), 2.into(), true);
+    watching.push(frame(2, false, start + 100 * MS), 2, true);
     assert_eq!(news(&watching), None);
-    watching.push(frame(3, false, start + 250 * MS), 3.into(), true);
+    watching.push(frame(3, false, start + 250 * MS), 3, true);
     assert_eq!(news(&watching), Some(Watched::NeedKey));
-    watching.push(frame(4, true, start + 260 * MS), 4.into(), false);
-    watching.push(frame(5, false, start + 270 * MS), 5.into(), true);
+    watching.push(frame(4, true, start + 260 * MS), 4, false);
+    watching.push(frame(5, false, start + 270 * MS), 5, true);
     assert_eq!(news(&watching), None);
     assert_eq!(take(&reel, 2), [4, 5]);
 }
@@ -86,18 +86,18 @@ fn a_imagem_comeca_por_um_quadro_que_se_decodifica_sozinho() {
 fn depois_de_uma_falta_nada_e_decodificado_ate_recomecar() {
     let (watching, reel) = Watching::new(|| {});
     let start = Instant::now();
-    watching.push(frame(1, true, start), 1.into(), true);
-    watching.push(frame(2, false, start + 20 * MS), 2.into(), false);
+    watching.push(frame(1, true, start), 1, true);
+    watching.push(frame(2, false, start + 20 * MS), 2, false);
     assert_eq!(news(&watching), Some(Watched::NeedKey));
     // O que esperava também sai: quem atrasa mostra o passado.
-    watching.push(frame(3, false, start + 40 * MS), 3.into(), true);
-    watching.push(frame(4, true, start + 60 * MS), 4.into(), true);
+    watching.push(frame(3, false, start + 40 * MS), 3, true);
+    watching.push(frame(4, true, start + 60 * MS), 4, true);
     assert_eq!(take(&reel, 1), [4]);
 
     reel.reject();
     assert_eq!(news(&watching), Some(Watched::NeedKey));
-    watching.push(frame(5, false, start + 80 * MS), 5.into(), true);
-    watching.push(frame(6, true, start + 100 * MS), 6.into(), true);
+    watching.push(frame(5, false, start + 80 * MS), 5, true);
+    watching.push(frame(6, true, start + 100 * MS), 6, true);
     assert_eq!(take(&reel, 1), [6]);
 }
 
@@ -109,13 +109,13 @@ fn um_decodificador_lento_pula_para_o_presente() {
         watching.push(frame(n, n == 1, start), n.into(), true);
     }
     assert_eq!(news(&watching), None);
-    watching.push(frame(4, false, start), 4.into(), true);
+    watching.push(frame(4, false, start), 4, true);
     assert_eq!(news(&watching), Some(Watched::NeedKey));
-    watching.push(frame(5, true, start), 5.into(), true);
+    watching.push(frame(5, true, start), 5, true);
     assert_eq!(take(&reel, 1), [5]);
     // Um quadro que começa de novo dispensa os que ainda esperavam.
-    watching.push(frame(6, false, start), 6.into(), true);
-    watching.push(frame(7, true, start), 7.into(), true);
+    watching.push(frame(6, false, start), 6, true);
+    watching.push(frame(7, true, start), 7, true);
     assert_eq!(take(&reel, 1), [7]);
 }
 
