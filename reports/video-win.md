@@ -18,7 +18,13 @@ Os ensaios fazem parte do `cargo test` normal. Os que mostram janelas e capturam
 descartáveis do GitHub. Em qualquer outra, avisam que foram pulados. Quem responde ao seletor neles é a acessibilidade do
 Windows, como um leitor de tela faria.
 
-§RESULTADO§
+O ensaio de fechamento de uma janela travou em modo otimizado durante o desenvolvimento.
+A janela de teste agora muda de estado na thread que a criou. A captura devolve o quadro pendente
+antes de fechar o conjunto de texturas, fora da trava do aviso. O CI repete
+`a_janela_que_some_e_notada` três vezes em `--release` no runner descartável.
+
+As regressões específicas cobrem a devolução da textura, a retenção do lugar até o último leitor,
+a recusa de um quadro-chave sem PPS e o prazo para um codificador que deixa de responder.
 
 ## Critérios
 
@@ -89,7 +95,18 @@ codificador dela, no mesmo modo, também devolve cada quadro na hora. Se uma ima
 
 ## Tempos
 
-§TEMPOS§
+Medições do passo `medir_o_compartilhamento` do [ensaio de Windows](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52087435344)
+com janela sintética. Os três números de cada coluna são mediana, p95 e p99 em milissegundos.
+Este passo produziu as medidas abaixo. A execução experimental completa teve falhas em outros passos.
+
+| Pedido | Primeiro quadro | Quadros/s | Captura até o quadro comprimido | Abrir o quadro | CPU em núcleos |
+|---|---:|---:|---:|---:|---:|
+| 1080p60 | 113 ms | 43,5 | 35,24 / 46,97 / 52,46 | 7,20 / 13,16 / 13,59 | 2,61 |
+| 720p30 | 99 ms | 30,1 | 42,14 / 68,99 / 78,20 | 1,74 / 2,84 / 3,34 | 2,33 |
+| 360p60 | 72 ms | 59,5 | 11,21 / 17,72 / 18,16 | 0,58 / 0,70 / 0,82 | 0,51 |
+
+O caminho por software ficou abaixo de 60 quadros/s em 1080p. A medição inclui a janela de
+ensaio e o decodificador na mesma máquina. Faltam a travessia da rede e a apresentação no outro monitor.
 
 ## Cópias por quadro
 
@@ -116,7 +133,8 @@ O Windows não documenta quase nada disto. Foi medido no runner:
   monitor teria aquele nome e aquele tamanho, e se nenhuma janela tem aquele título. Dois monitores iguais ficam sem lugar.
 - **O aviso de que uma janela fechou só chega a quem atende mensagens de janela**, o que a thread da captura não faz
   ([o WebRTC tem a mesma dificuldade](https://webrtc.googlesource.com/src/+/main/modules/desktop_capture/win/wgc_capturer_win_unittest.cc)).
-  §INSCRICAO§
+  A captura mantém a inscrição em `Closed` enquanto usa o item. Sem ela, até um item fechado
+  conserva nome e tamanho. A verificação de desaparecimento exige que os dois se percam.
 - **Uma captura aberta não muda de tamanho.** O sistema tem uma chamada para isso
   ([`Recreate`](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.recreate)),
   mas com a tela parada nenhuma imagem veio depois dela. Uma captura nova do mesmo item dá a primeira em 22 a 55 ms. Por
@@ -139,7 +157,8 @@ muda o branco, a captura se acerta em até um segundo.
 
 1. **`share()` precisa de uma janela do programa na frente.** Sem ela, por exemplo a partir do ícone da bandeja, o seletor
    espera até a pessoa abrir a janela, sem dizer nada. A interface deveria trazer a janela para a frente antes.
-2. **`encodes()` e `decodes()` carregam a biblioteca de vídeo.** §PRIMEIRA§
+2. **`encodes()` e `decodes()` carregam a biblioteca de vídeo.** Na medição acima, a primeira consulta para abrir
+   demorou 8,66 ms e a de mostrar, 32,42 ms. Faça a consulta fora da thread da janela.
 3. **Descartar o `Closer` espera a thread acabar**, até 3 s se um codificador travou. A captura já parou no começo dessa
    espera. Fora da thread da interface, ninguém nota.
 4. Um pedido de quadro-chave com a tela parada pode esperar até 250 ms, porque quem captura só olha o pedido quando tem a vez.
@@ -155,7 +174,8 @@ muda o branco, a captura se acerta em até um segundo.
 
 - **Uma thread só para mostrar**, do seletor ao último quadro, e uma para assistir.
 - **O ritmo não depende do relógio comum do Windows**, em que uma espera acaba de 16 em 16 ms, o tempo de um quadro inteiro.
-  §RITMO§ O Windows 11
+  O pedido de 1 ms começa com `timeBeginPeriod(1)` e termina com `timeEndPeriod(1)` se foi aceito.
+  A captura e a aplicação da entrada fazem o próprio pedido durante a sessão, inclusive sem vídeo. O Windows 11
   [ignora esse pedido](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod) quando a janela do
   programa está minimizada ou coberta, e na bateria
   [desacelera o programa](https://learn.microsoft.com/en-us/windows/win32/procthread/quality-of-service). As duas economias ficam
@@ -169,8 +189,16 @@ muda o branco, a captura se acerta em até um segundo.
 
 ## Falta comprovar
 
-§FALTA§
+- Em Windows 11 com GPU, usar uma janela de ensaio com contador de quadros. Comparar a cor
+  e a ordem ao abrir pelo processador e pela placa, medir 720p30 e 1080p60 e registrar descartes.
+- Escolher entre dois monitores iguais, girar e remover um monitor. Conferir o ponteiro relativo
+  quando a posição for ambígua e o fim do compartilhamento quando a fonte sumir.
+- Com HDR, trocar o nível de branco durante a captura. Em bateria, cobrir e minimizar a janela.
+  Medir cadência, uso de CPU e consumo em cada caso.
+- Repetir em uma edição N com e sem o Media Feature Pack e confirmar que a entrada funciona em ambas.
 
 ## Sugestões
 
-§SUGESTOES§
+Se o seletor voltar vazio logo depois de uma escolha, trazer a janela para a frente e fazer
+um novo pedido explícito. Esse comportamento intermitente foi observado ao reabrir em cerca
+de um segundo. Uma escolha cancelada nunca autoriza uma nova captura.

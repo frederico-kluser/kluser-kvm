@@ -98,7 +98,11 @@ impl Packer {
         }
         let key = kind(first) == KEY;
         let headers = if key { &self.headers[..] } else { &[] };
-        if key && !headers.iter().any(|unit| kind(unit) == PPS) {
+        if key
+            && [SPS, PPS]
+                .iter()
+                .any(|want| !headers.iter().any(|unit| kind(unit) == *want))
+        {
             return Err(Unusable::Empty);
         }
         let mut out = Vec::with_capacity(frame.len() + 64);
@@ -209,6 +213,14 @@ mod tests {
         assert_eq!(packer.pack(&frame(&[&ALONE])), Err(Unusable::Empty));
         packer.learn(&frame(&[&RAW, &PICTURE]));
         assert!(packer.pack(&frame(&[&ALONE])).is_ok());
+    }
+
+    #[test]
+    fn uma_chave_precisa_dos_dois_cabecalhos() {
+        for one in [&RAW[..], &PICTURE] {
+            let mut packer = Packer::default();
+            assert_eq!(packer.pack(&frame(&[one, &ALONE])), Err(Unusable::Empty));
+        }
     }
 
     #[test]

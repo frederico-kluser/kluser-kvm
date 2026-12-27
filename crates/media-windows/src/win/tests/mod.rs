@@ -60,7 +60,7 @@ static TURN: Mutex<()> = Mutex::new(());
 fn screen() -> Option<Turn> {
     let is_disposable =
         std::env::var_os("RUNNER_ENVIRONMENT").is_some_and(|kind| kind == "github-hosted");
-    if !is_disposable && std::env::var_os("KKVM_ENSAIO_REAL").is_none() {
+    if !is_disposable && !std::env::var_os("KKVM_ENSAIO_REAL").is_some_and(|value| value == "1") {
         println!("pulado: usa a tela e o mouse. Peça com KKVM_ENSAIO_REAL=1 em uma máquina livre.");
         return None;
     }

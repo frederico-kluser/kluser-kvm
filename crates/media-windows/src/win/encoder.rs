@@ -568,3 +568,31 @@ impl IMFAsyncCallback_Impl for Ear_Impl {
         }
     }
 }
+
+#[test]
+fn o_erro_do_codificador_vence_um_aviso_de_quadro_posterior() {
+    let (tell, heard) = channel();
+    tell.send(MEError).unwrap();
+    tell.send(METransformHaveOutput).unwrap();
+    let mut events = Events {
+        heard,
+        waiting: [0; 2],
+    };
+    let error = events.wait(METransformHaveOutput).unwrap_err();
+    assert_eq!(error.code(), E_FAIL);
+}
+
+#[test]
+fn o_codificador_mudo_tem_prazo() {
+    let (_tell, heard) = channel();
+    let mut events = Events {
+        heard,
+        waiting: [0; 2],
+    };
+    let start = Instant::now();
+    assert_eq!(
+        events.wait(METransformHaveOutput).unwrap_err().code(),
+        E_ABORT
+    );
+    assert!(start.elapsed() >= PATIENCE);
+}

@@ -157,6 +157,8 @@ fn a_janela_que_some_e_notada() {
         wait_for(&gpu, &capture, 5);
         canvas.show(4);
     }
+    // A janela responde à mesma thread que terminou de pintá-la antes de ser destruída.
+    Canvas::settle();
     drop(canvas);
     let took = eventually("fim da janela", || source.is_gone());
     report(format_args!("captura: a janela sumiu, e soube em {took:?}"));

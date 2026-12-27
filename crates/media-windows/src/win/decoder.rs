@@ -49,6 +49,15 @@ struct Shape {
 }
 
 impl Decoder {
+    #[cfg(test)]
+    pub(super) fn spares(&self) -> usize {
+        self.shelf
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     /// Na placa. Falha se ela não abre H.264.
     pub fn hardware(gpu: Gpu) -> Result<Self> {
         // Sem esta pergunta o decodificador da Microsoft recusa a placa e trava no quadro seguinte.

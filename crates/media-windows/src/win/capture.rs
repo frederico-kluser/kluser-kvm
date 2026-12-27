@@ -174,10 +174,17 @@ pub struct Handle {
 impl Handle {
     /// Depois disto nada mais é capturado, e a borda do sistema some. Repetir não faz nada.
     pub fn close(&self) {
-        let _old = self.slot.change(|state| {
-            state.closed = true;
-            state.newest.take()
-        });
+        // A sessão pode esperar a devolução da última textura. Ela precisa ser solta antes
+        // de Close e fora do mutex que o aviso de chegada usa. Só a primeira chamada fecha.
+        let Some(last) = self.slot.change(|state| {
+            if std::mem::replace(&mut state.closed, true) {
+                return None;
+            }
+            Some(state.newest.take())
+        }) else {
+            return;
+        };
+        drop(last);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }

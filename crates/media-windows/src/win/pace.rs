@@ -16,7 +16,10 @@ use windows::Win32::System::Threading::{
 /// 16 ms, que é o tempo de um quadro, e a imagem andaria aos trancos.
 ///
 /// A tela também não se apaga por falta de uso: quem só assiste de outro computador não mexe no mouse deste.
-pub struct Pace(PhantomData<*const ()>);
+pub struct Pace {
+    timer: bool,
+    thread: PhantomData<*const ()>,
+}
 
 impl Pace {
     pub fn keep() -> Self {
@@ -26,10 +29,13 @@ impl Pace {
         );
         // SAFETY: só mudam o relógio deste programa e os pedidos desta thread, até o `drop`.
         unsafe {
-            timeBeginPeriod(1);
+            let timer = timeBeginPeriod(1) == 0;
             SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            Self {
+                timer,
+                thread: PhantomData,
+            }
         }
-        Self(PhantomData)
     }
 }
 
@@ -38,7 +44,9 @@ impl Drop for Pace {
         // SAFETY: desfaz os pedidos de `keep`, na mesma thread, porque isto não muda de thread.
         unsafe {
             SetThreadExecutionState(ES_CONTINUOUS);
-            timeEndPeriod(1);
+            if self.timer {
+                timeEndPeriod(1);
+            }
         }
         hurry(0);
     }

@@ -289,6 +289,31 @@ fn imagens_guardadas_continuam_inteiras() {
     }
 }
 
+#[test]
+fn o_conversor_devolve_a_textura_da_captura() {
+    let gpu = Gpu::open().expect("placa");
+    let mut converter = Converter::new(&gpu, plain(SMALL)).expect("conversor");
+    converter
+        .draw(&gpu, &screenshot(&gpu, SMALL, 1))
+        .expect("desenho");
+    let mut source = [None];
+    // SAFETY: lê o único recurso usado pelo conversor e solta a referência ao sair.
+    unsafe { gpu.context.PSGetShaderResources(0, Some(&mut source)) };
+    assert!(source[0].is_none(), "a placa reteve a textura da captura");
+}
+
+#[test]
+fn o_lugar_volta_so_depois_da_ultima_imagem() {
+    let mut decoder = Decoder::software().expect("decodificador");
+    let frame = &clip(SMALL, 1, &[1])[0];
+    let picture = decoder.open(frame).expect("vivo").expect("imagem");
+    let kept = picture.clone();
+    drop(picture);
+    assert_eq!(decoder.spares(), 0);
+    drop(kept);
+    assert_eq!(decoder.spares(), 1);
+}
+
 /// O tamanho muda no meio, e a imagem muda com ele no mesmo quadro.
 #[test]
 fn o_tamanho_muda_no_meio() {

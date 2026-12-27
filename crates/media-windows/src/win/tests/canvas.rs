@@ -38,6 +38,8 @@ const SHOW: u32 = WM_APP;
 const PROTECT: u32 = WM_APP + 1;
 /// Passa a pintar também o que não cabe na tela.
 const WHOLE: u32 = WM_APP + 2;
+/// Só a thread dona da janela muda a visibilidade dela.
+const CHANGE: u32 = WM_APP + 3;
 /// Colunas e linhas da cena.
 const GRID: Size = (16, 9);
 
@@ -127,8 +129,8 @@ impl Canvas {
 
     /// Minimiza, esconde ou mostra outra vez.
     pub fn change(&self, how: SHOW_WINDOW_CMD) {
-        // SAFETY: só muda a nossa janela.
-        let _ = unsafe { ShowWindow(self.window(), how) };
+        // SAFETY: o pedido é só um valor. A dona atende na mesma ordem que os desenhos.
+        unsafe { SendMessageW(self.window(), CHANGE, Some(WPARAM(how.0 as usize)), None) };
     }
 
     /// Traz para a frente. O Windows só obedece a quem recebeu a última entrada, e uma tecla nula basta para isso.
@@ -417,6 +419,10 @@ unsafe extern "system" fn procedure(
                 ReleaseDC(Some(window), to);
                 let _ = GdiFlush();
             }
+        }
+        CHANGE => {
+            // SAFETY: a janela pertence a esta thread.
+            let _ = unsafe { ShowWindow(window, SHOW_WINDOW_CMD(first.0 as i32)) };
         }
         WHOLE => paint_in_memory(window),
         // SAFETY: a janela é desta thread.
