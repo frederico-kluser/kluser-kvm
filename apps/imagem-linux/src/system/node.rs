@@ -61,7 +61,9 @@ impl Node {
         let find = || {
             let devices = watch.0.devices();
             let mut devices = devices.iter();
-            devices.find(|device| number(device, "id") == Some(choice.node)).cloned()
+            devices
+                .find(|device| number(device, "id") == Some(choice.node))
+                .cloned()
         };
         let limit = Instant::now() + PATIENCE;
         let device = loop {

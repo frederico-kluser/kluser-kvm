@@ -174,13 +174,16 @@ fn scaling(copy: &mut Copy<'_>, size: u32) -> Option<()> {
     Some(())
 }
 
+/// O código da matriz e se a faixa é completa.
+type MatrixRange = (u8, bool);
+
 /// A parte opcional do fim. Devolve a matriz e a faixa das cores que ela passou a dizer, e a reordenação que
 /// dizia antes.
 fn usability(
     copy: &mut Copy<'_>,
     paint: bool,
     references: u32,
-) -> Option<(Option<(u8, bool)>, Option<u32>)> {
+) -> Option<(Option<MatrixRange>, Option<u32>)> {
     let present = copy.from.fixed(1)? == 1;
     copy.put(true);
     let mut told = None;
@@ -266,7 +269,7 @@ fn usability(
 }
 
 /// Escreve as nossas cores, ou que ninguém as diz.
-fn colors(copy: &mut Copy<'_>, paint: bool) -> Option<(u8, bool)> {
+fn colors(copy: &mut Copy<'_>, paint: bool) -> Option<MatrixRange> {
     copy.put(paint);
     if !paint {
         return None;

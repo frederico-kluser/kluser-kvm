@@ -114,7 +114,12 @@ impl<I> Default for Flow<I> {
 impl<I: Clone> Flow<I> {
     /// A janela deu uma vez.
     pub fn ask(&mut self, ask: Ask) {
-        self.asks.push_back(ask);
+        // O Outlet só empresta duas vezes. Um pedido além delas quebra o protocolo.
+        if self.asks.len() >= 2 {
+            self.end(End::Failed);
+        } else {
+            self.asks.push_back(ask);
+        }
     }
 
     /// Chegou uma imagem. Devolve a que ela substitui.
@@ -155,12 +160,19 @@ impl<I: Clone> Flow<I> {
     /// Algo avisou que a captura acabou.
     pub fn warn(&mut self, sign: Sign, now: Instant) {
         self.warned.get_or_insert(now);
-        self.signs.push(sign);
+        if !self.signs.contains(&sign) {
+            self.signs.push(sign);
+        }
     }
 
     /// Acabou, e o motivo é certo. Só o primeiro vale.
     pub fn end(&mut self, why: End) {
         self.over.get_or_insert(why);
+    }
+
+    /// A autorização pode acabar enquanto o codificador está trabalhando.
+    pub fn stopped(&self) -> bool {
+        self.over.is_some() || self.warned.is_some()
     }
 
     /// O que fazer agora.

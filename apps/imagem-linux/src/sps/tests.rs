@@ -219,11 +219,35 @@ fn cada_opcao_do_formato_e_atravessada() {
             },
             (639, 365),
         ),
-        (Built { lists: true, ..high }, (640, 368)),
-        (Built { cycle: true, ..high }, (640, 368)),
+        (
+            Built {
+                lists: true,
+                ..high
+            },
+            (640, 368),
+        ),
+        (
+            Built {
+                cycle: true,
+                ..high
+            },
+            (640, 368),
+        ),
         (told, (640, 368)),
-        (Built { buffer: true, ..told }, (640, 368)),
-        (Built { colors: None, ..told }, (640, 368)),
+        (
+            Built {
+                buffer: true,
+                ..told
+            },
+            (640, 368),
+        ),
+        (
+            Built {
+                colors: None,
+                ..told
+            },
+            (640, 368),
+        ),
     ];
     for (number, (built, size)) in cases.into_iter().enumerate() {
         let unit = build(built);
@@ -303,7 +327,11 @@ fn os_bytes_que_evitam_um_marcador_vao_e_voltam() {
     ] {
         let mut safe = Vec::new();
         escape(plain, &mut safe);
-        assert!(!safe.windows(3).any(|bytes| bytes[..2] == [0, 0] && bytes[2] < 3));
+        assert!(
+            !safe
+                .windows(3)
+                .any(|bytes| bytes[..2] == [0, 0] && bytes[2] < 3)
+        );
         assert_eq!(unescape(&safe), plain);
     }
 }

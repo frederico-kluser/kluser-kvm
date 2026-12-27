@@ -123,6 +123,7 @@ fn idle() -> Snapshot {
         abilities: abilities(Availability::Granted),
         notice: None,
         locked: false,
+        video_checked: true,
         can_show: true,
         can_watch: true,
     }
@@ -351,6 +352,9 @@ fn scenes() -> Vec<Scene> {
         during("controlado", session(Role::Receiver, Stage::Active)),
         during("controlado-com-imagem", {
             with_image(Role::Receiver, Stage::Active, ImageStage::Live, None)
+        }),
+        during("controlado-imagem-parada", {
+            with_image(Role::Receiver, Stage::Active, ImageStage::Stalled, None)
         }),
         during("encerrando", session(Role::Receiver, Stage::Leaving)),
     ]

@@ -15,7 +15,7 @@ use crate::Fence;
 use crate::arq::{self, Arq, Broken};
 
 use images::Images;
-pub use images::{Pace, TrackError};
+pub use images::{Measure, Pace, TrackError};
 
 mod images;
 
@@ -57,6 +57,15 @@ pub struct Settings {
     pub fence: Fence,
     /// Se a imagem da tela pode passar por aqui. A trilha só existe enquanto alguém mostra.
     pub video: bool,
+}
+
+/// Endereço que o par ofereceu na descrição assinada.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Peer {
+    /// Onde ele recebe.
+    pub address: SocketAddr,
+    /// Se foi reservado em um relay, em vez de ser do próprio par.
+    pub relayed: bool,
 }
 
 /// Datagrama UDP.
@@ -107,7 +116,7 @@ pub enum Down {
     PathLost,
     /// O par abriu um canal fora do combinado.
     ExtraChannel,
-    /// Mensagem fora do formato.
+    /// Mensagem fora do formato, daqui ou do par.
     Malformed,
     /// O par parou de confirmar a entrada.
     Stalled,
@@ -140,8 +149,8 @@ pub enum LinkEvent {
     Refresh,
     /// O último quadro terminou de sair, e cabe outro.
     Room,
-    /// Quanto a rede parece aguentar, em bits por segundo.
-    Budget(u32),
+    /// Como está o caminho dos quadros. Vem o tempo todo, enquanto este lado pode mostrar a tela.
+    Measure(Measure),
     /// A conexão terminou. Nada mais chega depois disto.
     Down(Down),
 }
@@ -162,6 +171,9 @@ pub enum SendError {
     NotUp,
     /// A via confiável acumulou mais do que o limite. A conexão foi encerrada.
     Overload,
+    /// Maior do que um pacote. As vias só levam entrada e avisos, e um quadro da tela não passa por elas nem por
+    /// engano. A conexão foi encerrada.
+    TooBig,
 }
 
 /// Contagens da conexão. Nenhuma identifica conteúdo.
@@ -201,6 +213,7 @@ pub struct Link {
     events: VecDeque<LinkEvent>,
     outgoing: VecDeque<Datagram>,
     route: Option<(SocketAddr, SocketAddr)>,
+    peers: Vec<Peer>,
     counters: Counters,
     images: Images,
 }
@@ -214,12 +227,18 @@ pub struct Offered {
 /// Canais combinados por fora: os dois lados os criam com o mesmo número, e nenhum é negociado
 /// depois. Assim, qualquer abertura vinda do par é uma violação.
 ///
-/// Nenhum usa a retransmissão do SCTP. A via de entrada tem a sua, em [`crate::arq`].
+/// Nenhum depende da retransmissão do SCTP: a via de entrada tem a sua, em [`crate::arq`], e nas outras cada mensagem
+/// substitui a anterior. Mas a escolha dele importa. Se ele desistisse na primeira falta, uma fila na rede o faria
+/// trocar avisos de desistência e confirmações sem parar, até tomar toda a vazão. Se não desistisse nunca, uma
+/// mensagem perdida duas vezes seguraria as outras por um segundo ou mais. Com o prazo em que a sessão acabaria de
+/// qualquer jeito, nenhum dos dois acontece.
 fn channel(lane: Lane) -> ChannelConfig {
     ChannelConfig {
         label: lane.label().into(),
         ordered: false,
-        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        reliability: Reliability::MaxPacketLifetime {
+            lifetime: arq::PATIENCE.as_millis() as u16,
+        },
         negotiated: Some(lane as u16),
         protocol: String::new(),
     }
@@ -256,10 +275,10 @@ fn build(settings: &Settings, images: &Images, now: Instant) -> Result<Rtc, Link
 }
 
 /// Confere as seções da descrição e retira os endereços que este lado não aceita, antes que a pilha
-/// os veja.
-fn screen(description: &str, fence: &Fence) -> Result<String, LinkError> {
+/// os veja. Devolve o que sobrou e os endereços aceitos.
+fn screen(description: &str, fence: &Fence) -> Result<(String, Vec<Peer>), LinkError> {
     let mut kept = String::with_capacity(description.len());
-    let (mut data, mut candidates) = (0, 0);
+    let (mut data, mut peers) = (0, Vec::new());
     for line in description.lines() {
         if let Some(section) = line.strip_prefix("m=") {
             match section.split(' ').next() {
@@ -271,18 +290,24 @@ fn screen(description: &str, fence: &Fence) -> Result<String, LinkError> {
         if let Some(candidate) = line.strip_prefix("a=candidate:") {
             // <fundação> <componente> <protocolo> <prioridade> <endereço> <porta> typ <tipo>
             let fields: Vec<_> = candidate.split(' ').collect();
-            let address = match fields.as_slice() {
-                [_, _, protocol, _, ip, port, "typ", _, ..]
+            let peer = match fields.as_slice() {
+                [_, _, protocol, _, ip, port, "typ", kind, ..]
                     if protocol.eq_ignore_ascii_case("udp") =>
                 {
-                    ip.parse().ok().zip(port.parse().ok())
+                    let address = ip.parse().ok().zip(port.parse().ok());
+                    address.map(|(ip, port)| Peer {
+                        address: SocketAddr::new(ip, port),
+                        relayed: *kind == "relay",
+                    })
                 }
                 _ => None,
             };
-            if !address.is_some_and(|(ip, port)| fence.allows(SocketAddr::new(ip, port))) {
+            let accepted =
+                |p: &Peer| fence.allows(p.address) && (p.relayed || !fence.wants_relay());
+            let Some(peer) = peer.filter(accepted) else {
                 continue;
-            }
-            candidates += 1;
+            };
+            peers.push(peer);
         }
         kept.push_str(line);
         kept.push_str("\r\n");
@@ -290,17 +315,18 @@ fn screen(description: &str, fence: &Fence) -> Result<String, LinkError> {
     if data != 1 {
         return Err(LinkError::BadDescription);
     }
-    if candidates == 0 {
+    if peers.is_empty() {
         return Err(LinkError::NoRemotePath);
     }
-    Ok(kept)
+    Ok((kept, peers))
 }
 
 impl Offered {
     /// Recebe a resposta, já autenticada, e começa a conectar.
     pub fn accept(self, answer: &str, now: Instant) -> Result<Link, LinkError> {
         let Self { mut link, pending } = self;
-        let answer = screen(answer, &link.fence)?;
+        let (answer, peers) = screen(answer, &link.fence)?;
+        link.peers = peers;
         let answer = SdpAnswer::from_sdp_string(&answer).map_err(|_| LinkError::BadDescription)?;
         link.rtc
             .sdp_api()
@@ -332,7 +358,7 @@ impl Link {
         offer: &str,
         now: Instant,
     ) -> Result<(Self, String), LinkError> {
-        let offer = screen(offer, &settings.fence)?;
+        let (offer, peers) = screen(offer, &settings.fence)?;
         let offer = SdpOffer::from_sdp_string(&offer).map_err(|_| LinkError::BadDescription)?;
         let images = Images::new(settings.video, true);
         let mut rtc = build(settings, &images, now)?;
@@ -342,6 +368,7 @@ impl Link {
             .map_err(|_| LinkError::BadDescription)?;
         let lanes = Lane::ALL.map(|lane| rtc.direct_api().create_data_channel(channel(lane)));
         let mut link = Self::new(rtc, lanes, settings, images, now);
+        link.peers = peers;
         link.tick(now);
         Ok((link, answer.to_sdp_string()))
     }
@@ -368,9 +395,26 @@ impl Link {
             events: VecDeque::new(),
             outgoing: VecDeque::new(),
             route: None,
+            peers: Vec::new(),
             counters: Counters::default(),
             images,
         }
+    }
+
+    /// Se um datagrama pode vir deste endereço, ou ir para ele.
+    fn allows(&self, address: SocketAddr) -> bool {
+        self.fence.allows(address) && (!self.fence.wants_relay() || self.is_relay(address))
+    }
+
+    /// Se o par reservou este endereço em um relay, segundo a descrição que assinou.
+    pub fn is_relay(&self, address: SocketAddr) -> bool {
+        let mut peers = self.peers.iter();
+        peers.any(|p| p.relayed && p.address == address)
+    }
+
+    /// Endereços do par que este lado aceitou.
+    pub fn peers(&self) -> &[Peer] {
+        &self.peers
     }
 
     /// Entrega um datagrama recebido no soquete `at`, vindo de `from`.
@@ -379,7 +423,6 @@ impl Link {
             return;
         }
         let input = self
-            .fence
             .allows(from)
             .then(|| Receive::new(Protocol::Udp, from, at, bytes).ok())
             .flatten()
@@ -453,6 +496,10 @@ impl Link {
         if !self.up {
             return Err(SendError::NotUp);
         }
+        if bytes.len() > MAX_PACKET {
+            self.end(Down::Malformed);
+            return Err(SendError::TooBig);
+        }
         if lane == Lane::Input {
             let Some(message) = self.arq.push(now, bytes).map(<[u8]>::to_vec) else {
                 self.end(Down::Overload);
@@ -495,6 +542,11 @@ impl Link {
         let _ = self.rtc.close();
         self.drain();
         self.end(Down::Local);
+    }
+
+    /// Encerra porque o caminho acabou, quando quem cuida dos soquetes sabe antes da pilha. Não há despedida.
+    pub fn abandon(&mut self) {
+        self.end(Down::PathLost);
     }
 
     /// Caminho em uso: soquete local e endereço do par ou do relay.
@@ -540,7 +592,7 @@ impl Link {
                 Ok(Output::Transmit(packet)) => {
                     sent = true;
                     // Última barreira: nenhum datagrama sai para fora do que foi escolhido.
-                    if !self.fence.allows(packet.destination) {
+                    if !self.allows(packet.destination) {
                         self.end(Down::Fence);
                         return;
                     }

@@ -17,20 +17,27 @@ pub(super) struct Needs {
     /// Primeira versão que serve.
     oldest: u32,
     /// Propriedade com os dispositivos oferecidos, onde ela existe.
-    devices: Option<&'static str>,
+    devices: Option<(&'static str, u32)>,
 }
 
 pub(super) const INPUT_CAPTURE: Needs = Needs {
     interface: "org.freedesktop.portal.InputCapture",
     oldest: 1,
-    devices: Some("SupportedCapabilities"),
+    devices: Some(("SupportedCapabilities", KEYBOARD_AND_POINTER)),
 };
 
 /// A versão 2 foi a primeira a entregar o fluxo EIS.
 pub(super) const REMOTE_DESKTOP: Needs = Needs {
     interface: "org.freedesktop.portal.RemoteDesktop",
     oldest: 2,
-    devices: Some("AvailableDeviceTypes"),
+    devices: Some(("AvailableDeviceTypes", KEYBOARD_AND_POINTER)),
+};
+
+/// Só o bit de monitor serve. Um portal apenas de janelas não basta.
+pub(super) const SCREEN_CAST: Needs = Needs {
+    interface: "org.freedesktop.portal.ScreenCast",
+    oldest: 1,
+    devices: Some(("AvailableSourceTypes", 1)),
 };
 
 pub(super) const GLOBAL_SHORTCUTS: Needs = Needs {
@@ -64,9 +71,9 @@ impl Needs {
         if version < self.oldest {
             return Err(Missing::PortalVersion);
         }
-        if let Some(devices) = self.devices {
+        if let Some((devices, required)) = self.devices {
             let devices = portal.get_property::<u32>(devices).await.unwrap_or(0);
-            if devices & KEYBOARD_AND_POINTER != KEYBOARD_AND_POINTER {
+            if devices & required != required {
                 return Err(Missing::PortalInterface);
             }
         }

@@ -298,3 +298,21 @@ fn um_motivo_certo_encerra_na_hora_e_e_o_unico() {
     lab.flow.end(End::Failed);
     assert_eq!(lab.next(), Step::End(End::Denied));
 }
+
+#[test]
+fn uma_terceira_vez_em_aberto_quebra_o_protocolo() {
+    let mut lab = Lab::new();
+    for _ in 0..3 {
+        lab.ask(true);
+    }
+    assert!(lab.flow.stopped());
+    assert_eq!(lab.flow.next(lab.now), Step::End(End::Failed));
+}
+
+#[test]
+fn o_aviso_de_fim_invalida_a_compressao_em_andamento() {
+    let mut lab = Lab::showing();
+    assert!(!lab.flow.stopped());
+    lab.flow.warn(Sign::Closed, lab.now);
+    assert!(lab.flow.stopped());
+}

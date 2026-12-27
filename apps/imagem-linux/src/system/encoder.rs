@@ -150,7 +150,11 @@ impl Kind {
                 set(element, "vbv-buf-capacity", &burst.to_string());
             }
             Self::OpenH264 => set(element, "bitrate", &bits.to_string()),
-            Self::Vp8 => set(element, "target-bitrate", &bits.min(i32::MAX as u32).to_string()),
+            Self::Vp8 => set(
+                element,
+                "target-bitrate",
+                &bits.min(i32::MAX as u32).to_string(),
+            ),
         }
     }
 }
@@ -201,7 +205,11 @@ impl Encoder {
             Kind::Vp8 => "bt601",
             _ => "bt709",
         };
-        let memory = if kind.is_va() { "(memory:VAMemory)" } else { "" };
+        let memory = if kind.is_va() {
+            "(memory:VAMemory)"
+        } else {
+            ""
+        };
         let middle = format!(
             "video/x-raw{memory}, format={}, width={width}, height={height}, framerate={NOMINAL}/1, \
              pixel-aspect-ratio=1/1, interlace-mode=progressive, colorimetry={colors}",
@@ -247,10 +255,7 @@ impl Encoder {
             ready: None,
             pace,
             count: 0,
-            tidy: Tidy {
-                paint: true,
-                ..Tidy::default()
-            },
+            tidy: Tidy::painted(),
             _scene: scene,
         })
     }
@@ -270,7 +275,8 @@ impl Encoder {
     pub(super) fn encode(&mut self, key: bool, quality: Quality) -> Option<Frame> {
         let mut image = self.ready.clone()?;
         // Um relógio regular, porque alguns codificadores tiram dele a cadência, e dela a conta de bits.
-        let time = |count| gst::ClockTime::from_nseconds(count * 1_000_000_000 / u64::from(NOMINAL));
+        let time =
+            |count| gst::ClockTime::from_nseconds(count * 1_000_000_000 / u64::from(NOMINAL));
         let stamp = image.make_mut();
         stamp.set_pts(time(self.count));
         stamp.set_dts(gst::ClockTime::NONE);
@@ -314,4 +320,4 @@ impl Encoder {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

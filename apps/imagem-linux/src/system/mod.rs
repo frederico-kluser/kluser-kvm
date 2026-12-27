@@ -91,8 +91,7 @@ impl Scene {
     fn new(broken: impl Fn() + Send + Sync + 'static) -> Option<Self> {
         let scene = Self(gst::Pipeline::new());
         scene.0.bus()?.set_sync_handler(move |_, message| {
-            if let gst::MessageView::Error(error) = message.view() {
-                eprintln!("{}", error.error());
+            if let gst::MessageView::Error(_) = message.view() {
                 broken();
             }
             gst::BusSyncReply::Drop

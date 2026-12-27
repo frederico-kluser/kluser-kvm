@@ -63,7 +63,9 @@ impl Shape {
 
     /// Se a imagem ficou na memória da placa de vídeo.
     pub(super) fn is_on_card(&self) -> bool {
-        self.caps.features(0).is_some_and(|features| features.contains("memory:DMABuf"))
+        self.caps
+            .features(0)
+            .is_some_and(|features| features.contains("memory:DMABuf"))
     }
 }
 
@@ -151,12 +153,15 @@ impl Source {
             .max_buffers(1)
             .drop(true)
             .enable_last_sample(false)
-            .callbacks(gst_app::AppSinkCallbacks::builder().new_sample(take).build())
+            .callbacks(
+                gst_app::AppSinkCallbacks::builder()
+                    .new_sample(take)
+                    .build(),
+            )
             .build();
         // A rotação chega à parte, antes da primeira imagem com ela.
-        sink.static_pad("sink")?.add_probe(
-            gst::PadProbeType::EVENT_DOWNSTREAM,
-            move |_, info| {
+        sink.static_pad("sink")?
+            .add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
                 if let Some(event) = info.event()
                     && let gst::EventView::Tag(tag) = event.view()
                     && let Some(new) = Turned::from_tag(tag.tag())
@@ -164,8 +169,7 @@ impl Source {
                     *turned.lock().unwrap_or_else(PoisonError::into_inner) = new;
                 }
                 gst::PadProbeReturn::Ok
-            },
-        );
+            });
 
         let scene = Scene::new(broken)?;
         let elements = [&source, sink.upcast_ref()];

@@ -49,7 +49,7 @@ pub struct Frame {
 #[derive(Default)]
 pub struct Tidy {
     /// Se o SPS passa a dizer as nossas cores.
-    pub paint: bool,
+    paint: bool,
     /// O último SPS e os PPS que vieram com ele.
     headers: Vec<u8>,
     /// O que o último SPS diz.
@@ -57,6 +57,14 @@ pub struct Tidy {
 }
 
 impl Tidy {
+    /// Corrige os metadados do que o codificador local produziu.
+    pub fn painted() -> Self {
+        Self {
+            paint: true,
+            ..Self::default()
+        }
+    }
+
     /// Um quadro arrumado, ou `None` se não há imagem nele ou se faltam os cabeçalhos.
     pub fn frame(&mut self, frame: &[u8]) -> Option<Frame> {
         let push = |to: &mut Vec<u8>, unit: &[u8]| {
@@ -64,15 +72,23 @@ impl Tidy {
             to.extend(unit);
         };
         let (mut key, mut headers) = (false, Vec::new());
+        let mut info = None;
+        let mut picture = false;
         let mut slices = Vec::with_capacity(frame.len());
         for unit in units(frame) {
             match unit.first().map_or(0, |first| first & 0x1F) {
                 SEQUENCE => {
-                    let (unit, info) = sps::tidy(unit, self.paint)?;
-                    self.info = Some(info);
+                    let (unit, found) = sps::tidy(unit, self.paint)?;
+                    info = Some(found);
                     push(&mut headers, &unit);
                 }
-                PICTURE => push(&mut headers, unit),
+                PICTURE => {
+                    if info.is_none() || unit.len() < 2 {
+                        return None;
+                    }
+                    picture = true;
+                    push(&mut headers, unit);
+                }
                 kind @ (SLICE | KEY) => {
                     key |= kind == KEY;
                     push(&mut slices, unit);
@@ -81,6 +97,10 @@ impl Tidy {
             }
         }
         if !headers.is_empty() {
+            if !picture {
+                return None;
+            }
+            self.info = info;
             self.headers = headers;
         }
         if slices.is_empty() || self.headers.is_empty() {
@@ -140,6 +160,20 @@ mod tests {
         // Sem repetir os cabeçalhos, eles voltam antes do quadro que se decodifica sozinho.
         let again = tidy.frame(&frame(&[&[0x65, 7]])).unwrap();
         assert_eq!(again.bytes, frame(&[&SPS, &PPS, &[0x65, 7]]));
+    }
+
+    #[test]
+    fn cabecalho_incompleto_nao_substitui_o_par_anterior() {
+        let mut tidy = Tidy::default();
+        let key = [0x65, 1];
+        for part in [&SPS[..], &PPS[..]] {
+            assert_eq!(tidy.frame(&frame(&[part, &key])), None);
+            assert_eq!(tidy.frame(&frame(&[&key])), None);
+        }
+        let valid = tidy.frame(&frame(&[&SPS, &PPS, &key])).unwrap();
+        assert_eq!(tidy.frame(&frame(&[&SPS, &key])), None);
+        assert_eq!(tidy.frame(&frame(&[&PPS, &key])), None);
+        assert_eq!(tidy.frame(&frame(&[&key])), Some(valid));
     }
 
     #[test]

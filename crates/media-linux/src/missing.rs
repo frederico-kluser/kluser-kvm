@@ -96,7 +96,10 @@ mod tests {
         assert_eq!(Family::parse(UBUNTU), Some(Family::Debian));
         assert_eq!(Family::parse(MINT), Some(Family::Debian));
         assert_eq!(Family::parse(NOBARA), Some(Family::Fedora));
-        assert_eq!(Family::parse("ID=cachyos\nID_LIKE=arch"), Some(Family::Arch));
+        assert_eq!(
+            Family::parse("ID=cachyos\nID_LIKE=arch"),
+            Some(Family::Arch)
+        );
         assert_eq!(Family::parse(TUMBLEWEED), Some(Family::Suse));
         assert_eq!(Family::parse(OTHER), None);
         assert_eq!(Family::parse(""), None);
@@ -117,11 +120,15 @@ mod tests {
             Piece::Decoder,
         ];
         let arch = describe(&all, "ID=arch").unwrap();
-        let expected = "instale gst-plugins-base, gst-plugin-pipewire, gst-plugins-ugly e gst-libav.";
+        let expected =
+            "instale gst-plugins-base, gst-plugin-pipewire, gst-plugins-ugly e gst-libav.";
         assert!(arch.ends_with(expected), "{arch}");
         // O mesmo pacote não aparece duas vezes.
         let fedora = describe(&all[2..], "ID=fedora").unwrap();
-        assert!(fedora.ends_with("instale gstreamer1-plugin-openh264."), "{fedora}");
+        assert!(
+            fedora.ends_with("instale gstreamer1-plugin-openh264."),
+            "{fedora}"
+        );
         // Sem saber o nome do pacote, diz o que ele tem de trazer.
         let other = describe(&all, OTHER).unwrap();
         assert!(other.contains("PipeWire"), "{other}");

@@ -133,8 +133,12 @@ fn copy(
         let stride = usize::try_from(*picture.plane_stride().get(plane)?).ok()?;
         let (_, rows) = layout.size(plane, width, height);
         let to = slot.get_mut(start..start + row * rows)?;
-        for (to, from) in to.chunks_exact_mut(row).zip(from.chunks(stride.max(row))) {
-            to.copy_from_slice(from.get(..row)?);
+        if stride < row {
+            return None;
+        }
+        for (index, to) in to.chunks_exact_mut(row).enumerate() {
+            let at = index.checked_mul(stride)?;
+            to.copy_from_slice(from.get(at..)?.get(..row)?);
         }
     }
     // Quem comprimiu diz as cores no cabeçalho. No VP8, elas são sempre estas.
@@ -174,6 +178,7 @@ impl Opener {
     }
 
     /// O decodificador em uso.
+    #[cfg(test)]
     pub(super) fn kind(&self) -> Option<Kind> {
         self.decoder.as_ref().and(self.kinds.first()).copied()
     }
@@ -182,13 +187,29 @@ impl Opener {
     pub(super) fn decode(&mut self, bytes: &[u8], slot: &mut [u8]) -> Option<Image> {
         let frame = match self.format {
             Format::H264 => self.tidy.frame(bytes)?,
-            Format::Vp8 => Frame {
-                key: bytes.first()? & 1 == 0,
-                bytes: bytes.to_vec(),
-            },
+            Format::Vp8 => {
+                let key = bytes.first()? & 1 == 0;
+                if key {
+                    let head = bytes.get(..10)?;
+                    if head[3..6] != [0x9d, 0x01, 0x2a] {
+                        return None;
+                    }
+                    let side =
+                        |i: usize| u32::from(u16::from_le_bytes([head[i], head[i + 1]]) & 0x3fff);
+                    plan(Layout::I420, side(6), side(8))?;
+                }
+                Frame {
+                    key,
+                    bytes: bytes.to_vec(),
+                }
+            }
         };
         let info = self.tidy.info;
-        if self.decoder.as_ref().is_some_and(|decoder| decoder.info != info) {
+        if self
+            .decoder
+            .as_ref()
+            .is_some_and(|decoder| decoder.info != info)
+        {
             // Outro tamanho ou outras cores.
             self.decoder = None;
         }
@@ -203,9 +224,10 @@ impl Opener {
         // Um quadro que se decodifica sozinho serve para experimentar os outros.
         while let Some(kind) = self.kinds.first() {
             let mut decoder = Decoder::open(*kind, info);
-            let image = decoder.as_mut().and_then(|decoder| decoder.decode(&frame, slot));
+            let image = decoder
+                .as_mut()
+                .and_then(|decoder| decoder.decode(&frame, slot));
             if image.is_some() {
-                eprintln!("decodificador: {}", kind.name());
                 self.decoder = decoder;
                 return image;
             }

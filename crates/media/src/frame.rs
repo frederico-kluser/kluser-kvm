@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 pub struct Coded {
     /// Se dá para decodificá-lo sem nenhum quadro anterior.
     pub key: bool,
-    /// Quando foi capturado, em quem mostra. Quando chegou, em quem assiste.
+    /// Em quem mostra, quando a tela foi capturada. Uma tela parada, comprimida de novo, conta como capturada de
+    /// novo. Em quem assiste, quando o quadro chegou.
     pub at: Instant,
     /// H.264 em Annex B, com SPS e PPS antes de cada quadro que se decodifica sozinho, ou um quadro VP8.
     pub bytes: Arc<[u8]>,

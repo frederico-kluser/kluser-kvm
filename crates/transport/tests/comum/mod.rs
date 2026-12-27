@@ -2,10 +2,9 @@
 #![allow(dead_code)]
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use kkvm_lab::{Conditions, Net};
+use kkvm_lab::{Conditions, Medium, Net};
 use kkvm_media::Coded;
 use kkvm_transport::{
     Datagram, Down, Fence, Link, LinkEvent, Path, SendError, Sent, Settings, Subnet,
@@ -14,12 +13,6 @@ use kkvm_wire::Lane;
 
 pub const A: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)), 50_000);
 pub const B: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 2)), 50_000);
-
-/// Origem do tempo virtual. O valor não importa: só diferenças são usadas.
-pub fn start() -> Instant {
-    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    *START
-}
 
 pub fn lan(address: SocketAddr) -> Fence {
     Fence::Lan(vec![Subnet {
@@ -36,11 +29,30 @@ pub fn settings(address: SocketAddr, fence: Fence) -> Settings {
     }
 }
 
+/// Um quadro com cara de VP8: o primeiro bit diz se ele depende do anterior. O resto identifica o quadro.
+pub fn vp8(at: Instant, number: u32, key: bool, size: usize) -> Coded {
+    let mut bytes = vec![u8::from(!key)];
+    bytes.extend(number.to_be_bytes());
+    bytes.resize(size.max(bytes.len()), number as u8);
+    Coded {
+        key,
+        at,
+        bytes: bytes.into(),
+    }
+}
+
+/// O número de um quadro de [`vp8`].
+pub fn number(frame: &Coded) -> u32 {
+    u32::from_be_bytes(frame.bytes[1..5].try_into().expect("número"))
+}
+
 pub struct End {
     pub link: Link,
     pub log: Vec<(Duration, LinkEvent)>,
     /// Pacotes de imagem, e do controle dela, que saíram daqui.
     pub image_packets: u64,
+    /// Bytes das três vias de dados que saíram daqui, já cifrados.
+    pub data_bytes: u64,
 }
 
 /// Se é um pacote de imagem ou do controle dela. Quem escuta a rede separa os tipos pelo primeiro byte (RFC 7983).
@@ -49,6 +61,13 @@ fn is_image(bytes: &[u8]) -> bool {
 }
 
 impl End {
+    fn count_out(&mut self, bytes: &[u8]) {
+        match is_image(bytes) {
+            true => self.image_packets += 1,
+            false => self.data_bytes += bytes.len() as u64,
+        }
+    }
+
     fn collect(&mut self, now: Duration) {
         while let Some(event) = self.link.event() {
             self.log.push((now, event));
@@ -110,6 +129,9 @@ impl End {
 }
 
 pub struct Pair {
+    /// O SCTP arma o primeiro temporizador com o relógio monotônico real.
+    /// Cada par parte do seu próprio instante e avança em tempo virtual.
+    pub origin: Instant,
     pub a: End,
     pub b: End,
     pub to_b: Net<Datagram>,
@@ -141,7 +163,7 @@ impl Pair {
         video: bool,
         relay: impl Fn(String) -> String,
     ) -> Self {
-        let now = start();
+        let now = Instant::now();
         let settings = |address| Settings {
             video,
             ..settings(address, lan(address))
@@ -155,8 +177,10 @@ impl Pair {
             link,
             log: Vec::new(),
             image_packets: 0,
+            data_bytes: 0,
         };
         Self {
+            origin: now,
             a: end(a),
             b: end(b),
             to_b: Net::new(seed, conditions),
@@ -184,8 +208,7 @@ impl Pair {
         let mut pair = self;
         pair.run_until(Duration::from_secs(5), |p| p.a.is_up() && p.b.is_up());
         assert!(pair.a.is_up() && pair.b.is_up(), "não conectou");
-        pair.to_a.set(conditions);
-        pair.to_b.set(conditions);
+        pair.set(conditions);
         pair
     }
 
@@ -203,7 +226,20 @@ impl Pair {
     }
 
     pub fn instant(&self) -> Instant {
-        start() + self.now
+        self.origin + self.now
+    }
+
+    /// Muda a rede nos dois sentidos.
+    pub fn set(&mut self, conditions: Conditions) {
+        self.to_a.set(conditions);
+        self.to_b.set(conditions);
+    }
+
+    /// Os dois sentidos passam a dividir a mesma vazão, como no Wi-Fi.
+    pub fn share_air(&mut self) {
+        let air = Medium::default();
+        self.to_a.share(&air);
+        self.to_b.share(&air);
     }
 
     pub fn cut(&mut self, to_a: bool, to_b: bool) {
@@ -261,14 +297,14 @@ impl Pair {
         while let Some(d) = self.a.link.transmit() {
             assert_eq!((d.from, d.to), (A, B), "saiu da rede");
             self.last_from_a.clone_from(&d.bytes);
-            self.a.image_packets += u64::from(is_image(&d.bytes));
+            self.a.count_out(&d.bytes);
             if !is_lost(&mut self.lose_to_b) && !self.cut_to_b {
                 self.to_b.send(self.now, d.bytes.len(), d);
             }
         }
         while let Some(d) = self.b.link.transmit() {
             assert_eq!((d.from, d.to), (B, A), "saiu da rede");
-            self.b.image_packets += u64::from(is_image(&d.bytes));
+            self.b.count_out(&d.bytes);
             if !is_lost(&mut self.lose_to_a) && !self.cut_to_a {
                 self.to_a.send(self.now, d.bytes.len(), d);
             }
@@ -281,7 +317,7 @@ impl Pair {
     fn next(&self) -> Option<Duration> {
         let timer = |link: &Link| {
             link.deadline()
-                .map(|at| at.saturating_duration_since(start()))
+                .map(|at| at.saturating_duration_since(self.origin))
         };
         [
             self.to_a.next_arrival(),

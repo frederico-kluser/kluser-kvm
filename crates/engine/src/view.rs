@@ -41,6 +41,8 @@ pub struct Snapshot {
     /// Quem controla ou controlava este computador ainda pode estar por trás de um clique. Só encerrar e fechar
     /// avisos funciona.
     pub locked: bool,
+    /// Se a consulta de formatos terminou, inclusive quando nenhum está disponível.
+    pub video_checked: bool,
     /// Se este computador consegue mostrar a própria tela a quem o controla.
     pub can_show: bool,
     /// Se este computador consegue abrir a imagem da tela de outro.
@@ -184,7 +186,8 @@ pub enum ImageStage {
     Opening,
     /// Em dia. Em quem recebe, está sendo mostrada.
     Live,
-    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá.
+    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá. Em quem recebe, parou de sair,
+    /// porque a rede ou este computador não dá conta dela.
     Stalled,
 }
 

@@ -39,3 +39,8 @@ zbus = { version = "6", default-features = false, features = ["service"] }
 
 [lints]
 workspace = true
+
+# A pilha de acessibilidade e o cofre ainda usam a série 5.
+[target.'cfg(target_os = "linux")'.dev-dependencies.zbus5]
+package = "zbus"
+version = "5.19"

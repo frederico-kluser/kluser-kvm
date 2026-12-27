@@ -73,6 +73,7 @@ pub(crate) struct Core {
     networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     port: u16,
     pub studio: Option<Arc<dyn Studio>>,
+    video_checked: bool,
     /// Formatos de imagem que este computador comprime. Vazio até o sistema responder.
     pub encodes: Vec<Format>,
     /// Formatos de imagem que este computador abre.
@@ -133,6 +134,7 @@ impl Core {
             launcher: config.launcher,
             networks: config.networks,
             port: config.port,
+            video_checked: config.studio.is_none(),
             studio: config.studio,
             encodes: Vec::new(),
             decodes: Vec::new(),
@@ -236,6 +238,7 @@ impl Core {
             abilities: self.abilities.clone(),
             notice: self.notice.clone(),
             locked: self.has_remote_hands(),
+            video_checked: self.video_checked,
             can_show: !self.encodes.is_empty(),
             can_watch: !self.decodes.is_empty(),
         }
@@ -343,7 +346,10 @@ impl Core {
                 self.listing = None;
                 self.networks_are(found);
             }
-            Inside::Formats(encodes, decodes) => (self.encodes, self.decodes) = (encodes, decodes),
+            Inside::Formats(encodes, decodes) => {
+                self.video_checked = true;
+                (self.encodes, self.decodes) = (encodes, decodes);
+            }
             Inside::Released(false) => self.notice = Some(Notice::StuckKeys),
             Inside::Released(true) => {
                 if self.notice == Some(Notice::StuckKeys) {

@@ -17,7 +17,7 @@ mod stats;
 pub use clock::{Calibration, Exchange, Verdict};
 pub use desk::{Desk, Seen};
 pub use load::{Action, Load, Profile};
-pub use net::{Conditions, Net};
+pub use net::{Conditions, Medium, Net};
 pub use report::{Line, Report};
 pub use stats::{Samples, Summary};
 
