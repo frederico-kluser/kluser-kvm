@@ -62,6 +62,7 @@ struct Shared {
 }
 
 struct Running {
+    _clock: Option<super::Clock>,
     pump: Pump,
     shared: Arc<Shared>,
 }
@@ -108,6 +109,7 @@ impl Capture for HookCapture {
         };
         self.0 = Some(Running {
             pump: Pump::start(options, Box::new(catcher))?,
+            _clock: super::Clock::request(),
             shared,
         });
         Ok(())

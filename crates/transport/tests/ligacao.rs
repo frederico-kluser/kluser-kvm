@@ -2,7 +2,7 @@
 
 mod comum;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use comum::{A, B, Pair, lan, settings};
 use kkvm_lab::Conditions;
@@ -85,6 +85,17 @@ fn nenhuma_via_leva_mais_do_que_um_pacote() {
     }
 }
 
+/// Executar ensaios demorados antes da perda não deve consumir o prazo da abertura.
+#[test]
+fn cada_par_comeca_com_um_relogio_novo() {
+    let first = Pair::new(1, Conditions::default());
+    let before = Instant::now();
+    let second = Pair::new(2, Conditions::default());
+    assert!(second.instant() >= before);
+    assert_eq!(second.now(), Duration::ZERO);
+    assert_eq!(first.now(), Duration::ZERO);
+}
+
 /// Perder qualquer datagrama da abertura só atrasa. Cada lado fala assim que pode, como faz o programa, e o
 /// outro recebe tudo, em ordem, depois de aberto.
 #[test]
@@ -137,7 +148,7 @@ fn canal_extra_encerra() {
     use str0m::net::{Protocol, Receive};
     use str0m::{Candidate, Event, Input, Output, Rtc};
 
-    let start = comum::start();
+    let start = Instant::now();
     let mut rogue = Rtc::builder()
         .set_crypto_provider(std::sync::Arc::new(str0m::crypto::from_feature_flags()))
         .set_dtls_version(str0m::config::DtlsVersion::Dtls13)
@@ -271,17 +282,17 @@ fn so_conecta_dentro_da_rede_escolhida() {
     let inside = settings(A, lan(A));
     // O par anuncia um endereço de outra rede.
     let elsewhere = "198.51.100.7:5000".parse().expect("endereço");
-    let (offered, _) = Link::offer(&inside, comum::start()).expect("proposta");
-    let (_, offer) = Link::offer(&inside, comum::start()).expect("proposta");
+    let (offered, _) = Link::offer(&inside, Instant::now()).expect("proposta");
+    let (_, offer) = Link::offer(&inside, Instant::now()).expect("proposta");
     let outside = settings(elsewhere, Fence::Open);
-    let (_, answer) = Link::answer(&outside, &offer, comum::start()).expect("responde");
+    let (_, answer) = Link::answer(&outside, &offer, Instant::now()).expect("responde");
     assert_eq!(
-        offered.accept(&answer, comum::start()).err(),
+        offered.accept(&answer, Instant::now()).err(),
         Some(LinkError::NoRemotePath)
     );
-    let (_, foreign) = Link::offer(&outside, comum::start()).expect("proposta");
+    let (_, foreign) = Link::offer(&outside, Instant::now()).expect("proposta");
     assert_eq!(
-        Link::answer(&settings(B, lan(B)), &foreign, comum::start()).err(),
+        Link::answer(&settings(B, lan(B)), &foreign, Instant::now()).err(),
         Some(LinkError::NoRemotePath)
     );
 }
@@ -307,7 +318,7 @@ fn pacote_de_fora_e_recusado() {
 
 #[test]
 fn descricao_com_secao_inesperada_e_recusada() {
-    let (_, offer) = Link::offer(&settings(A, lan(A)), comum::start()).expect("proposta");
+    let (_, offer) = Link::offer(&settings(A, lan(A)), Instant::now()).expect("proposta");
     let with = |kind: &str| format!("{offer}m={kind} 9 UDP/TLS/RTP/SAVPF 111\r\n");
     // Nem a conexão que pode levar imagem aceita combiná-la aqui.
     for video in [false, true] {
@@ -315,10 +326,10 @@ fn descricao_com_secao_inesperada_e_recusada() {
             video,
             ..settings(B, lan(B))
         };
-        assert!(Link::answer(&mine, &offer, comum::start()).is_ok());
+        assert!(Link::answer(&mine, &offer, Instant::now()).is_ok());
         for text in [&with("audio"), &with("video"), "v=0"] {
             assert_eq!(
-                Link::answer(&mine, text, comum::start()).err(),
+                Link::answer(&mine, text, Instant::now()).err(),
                 Some(LinkError::BadDescription),
                 "{text}"
             );
@@ -331,7 +342,7 @@ fn sem_endereco_local_nao_ha_conexao() {
     let mut none = settings(A, lan(A));
     none.paths.clear();
     assert_eq!(
-        Link::offer(&none, comum::start()).err(),
+        Link::offer(&none, Instant::now()).err(),
         Some(LinkError::NoLocalPath)
     );
 }
@@ -416,7 +427,7 @@ fn cerca_da_rede_local() {
 
 #[test]
 fn quem_nao_recebe_a_resposta_nao_envia() {
-    let start = comum::start();
+    let start = Instant::now();
     let (offered, offer) = Link::offer(&settings(A, lan(A)), start).expect("proposta");
     let (mut b, _) = Link::answer(&settings(B, lan(B)), &offer, start).expect("resposta");
     drop(offered);

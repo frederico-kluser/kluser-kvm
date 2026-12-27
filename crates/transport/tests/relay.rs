@@ -1,10 +1,8 @@
 //! W05: caminhos por um relay, e o modo em que nenhum outro existe.
 
-mod comum;
-
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, Path, Settings};
 
@@ -63,7 +61,7 @@ impl Place {
 }
 
 fn connect(a: &Settings, b: &Settings) -> Result<(Link, Link), LinkError> {
-    let now = comum::start();
+    let now = Instant::now();
     let (offered, offer) = Link::offer(a, now)?;
     let (b, answer) = Link::answer(b, &offer, now)?;
     Ok((offered.accept(&answer, now)?, b))
@@ -73,8 +71,9 @@ fn connect(a: &Settings, b: &Settings) -> Result<(Link, Link), LinkError> {
 fn run(a: &mut Link, b: &mut Link, time: Duration) -> BTreeSet<(SocketAddr, SocketAddr)> {
     let mut used = BTreeSet::new();
     let steps = u32::try_from(time.as_millis()).expect("cabe");
+    let origin = Instant::now();
     for step in 0..steps {
-        let now = comum::start() + MS * step;
+        let now = origin + MS * step;
         for link in [&mut *a, &mut *b] {
             if link.deadline().is_some_and(|at| at <= now) {
                 link.tick(now);
@@ -131,7 +130,7 @@ fn no_modo_so_relay_nada_vai_direto() {
 #[test]
 fn a_descricao_do_modo_so_relay_nao_tem_outro_endereco() {
     let (one, two) = places();
-    let now = comum::start();
+    let now = Instant::now();
     let (_, offer) = Link::offer(&one.relay_only(), now).expect("proposta");
     let (_, answer) = Link::answer(&two.relay_only(), &offer, now).expect("resposta");
     let nowhere = at("0.0.0.0:0").ip();

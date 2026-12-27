@@ -63,17 +63,17 @@ jobs:
       - name: Compilar
         run: cargo test --workspace --locked --no-run
       - name: Testar
-        # Cada par de mesas abre dois motores e vários auxiliares com prazos reais.
-        # Deixar tempo de CPU para as duas janelas mesmo nos runners menores.
+        # Cada par abre dois motores com prazos reais. No Windows, a medição de
+        # recursos do seletor conta todos os handles do processo de testes.
         env:
-          RUST_TEST_THREADS: "2"
+          RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '2' }}
         run: cargo test --workspace --locked --no-fail-fast
       # O lint principal roda no Linux e não vê o código dos outros sistemas.
       - name: Lint do código deste sistema
         if: "!cancelled() && runner.os != 'Linux'"
         run: >-
           cargo clippy --locked --all-targets --keep-going -p kkvm-agent-app -p kkvm-desktop
-          -p kkvm-lab-window -p kkvm-media-macos -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
+          -p kkvm-lab-window -p kkvm-media-macos -p kkvm-media-windows -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
       # Lado a lado, como instalados: o processo de entrada nasce, consulta o sistema e responde.
       - name: Diagnóstico pelos programas de verdade
         if: "!cancelled()"
@@ -111,6 +111,27 @@ jobs:
           name: telas
           path: ${{ runner.temp }}/telas
           retention-days: 14
+
+  # Outro runner para que uma falha em modo de teste não afete o serviço de captura desta prova.
+  fechamento:
+    name: Fechamento da captura no Windows otimizado
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Fechar a janela capturada em modo otimizado
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          cargo build --locked --release -p kkvm-media-windows --bin kluser-kvm-captura
+          for i in 1 2 3; do
+            cargo test --locked --release -p kkvm-media-windows --lib -- \
+              a_janela_que_some um_decodificador_ abrir_e_fechar_o_seletor \
+              picker::desistir escolher_uma_janela escolher_o_monitor o_seletor_fecha_se_o_painel_some --test-threads=1
+          done
 
   # Três programas e um processo de entrada por sessão, sobre computadores simulados.
   rede-local:
@@ -160,7 +181,7 @@ jobs:
 
   build:
     name: build
-    needs: [verificar, testes, rede-local, internet]
+    needs: [verificar, testes, fechamento, rede-local, internet]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

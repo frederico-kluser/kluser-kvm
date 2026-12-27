@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use kkvm_lab::{Conditions, Medium, Net};
@@ -14,12 +13,6 @@ use kkvm_wire::Lane;
 
 pub const A: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1)), 50_000);
 pub const B: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 2)), 50_000);
-
-/// Origem do tempo virtual. O valor não importa: só diferenças são usadas.
-pub fn start() -> Instant {
-    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    *START
-}
 
 pub fn lan(address: SocketAddr) -> Fence {
     Fence::Lan(vec![Subnet {
@@ -136,6 +129,9 @@ impl End {
 }
 
 pub struct Pair {
+    /// O SCTP arma o primeiro temporizador com o relógio monotônico real.
+    /// Cada par parte do seu próprio instante e avança em tempo virtual.
+    pub origin: Instant,
     pub a: End,
     pub b: End,
     pub to_b: Net<Datagram>,
@@ -167,7 +163,7 @@ impl Pair {
         video: bool,
         relay: impl Fn(String) -> String,
     ) -> Self {
-        let now = start();
+        let now = Instant::now();
         let settings = |address| Settings {
             video,
             ..settings(address, lan(address))
@@ -184,6 +180,7 @@ impl Pair {
             data_bytes: 0,
         };
         Self {
+            origin: now,
             a: end(a),
             b: end(b),
             to_b: Net::new(seed, conditions),
@@ -229,7 +226,7 @@ impl Pair {
     }
 
     pub fn instant(&self) -> Instant {
-        start() + self.now
+        self.origin + self.now
     }
 
     /// Muda a rede nos dois sentidos.
@@ -320,7 +317,7 @@ impl Pair {
     fn next(&self) -> Option<Duration> {
         let timer = |link: &Link| {
             link.deadline()
-                .map(|at| at.saturating_duration_since(start()))
+                .map(|at| at.saturating_duration_since(self.origin))
         };
         [
             self.to_a.next_arrival(),

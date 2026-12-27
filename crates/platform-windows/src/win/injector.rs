@@ -40,6 +40,7 @@ impl Target {
 
 /// Aplica entrada com `SendInput`.
 pub struct SendInputInjector {
+    _clock: Option<super::Clock>,
     /// Trocada nos ensaios para simular um sistema que aceita só uma parte.
     send: fn(&[INPUT]) -> usize,
     observer: Arc<Observer>,
@@ -61,6 +62,7 @@ impl SendInputInjector {
     pub fn new(observer: Arc<Observer>) -> Self {
         Self {
             send: sys::send,
+            _clock: super::Clock::request(),
             observer,
             front: Target::default(),
             under: Target::default(),
