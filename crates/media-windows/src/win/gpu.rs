@@ -8,8 +8,12 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
     ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
+#[cfg(test)]
+use windows::Win32::Graphics::Direct3D11::{D3D11_QUERY_DESC, D3D11_QUERY_EVENT};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice};
+#[cfg(test)]
+use windows::core::BOOL;
 use windows::core::{Error, Interface, Result};
 
 /// Largura e altura, em pixels.
@@ -95,6 +99,30 @@ impl Gpu {
         unsafe { self.guard.Enter() };
         let _turn = Turn(&self.guard);
         commands(&self.context)
+    }
+
+    /// Espera a placa acabar o que foi pedido.
+    #[cfg(test)]
+    pub fn finish(&self) {
+        let about = D3D11_QUERY_DESC {
+            Query: D3D11_QUERY_EVENT,
+            MiscFlags: 0,
+        };
+        // SAFETY: a pergunta é criada, feita e respondida aqui.
+        self.alone(|context| unsafe {
+            let mut query = None;
+            self.device
+                .CreateQuery(&about, Some(&mut query))
+                .expect("pergunta");
+            let query = query.expect("pergunta");
+            context.End(&query);
+            let mut done = BOOL(0);
+            while !done.as_bool() {
+                let size = size_of::<BOOL>() as u32;
+                let place = Some((&raw mut done).cast());
+                let _ = context.GetData(&query, place, size, 0);
+            }
+        });
     }
 
     /// Uma textura na placa. `data` são os bytes iniciais e o tamanho de uma linha deles.

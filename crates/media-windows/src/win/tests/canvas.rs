@@ -19,11 +19,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, SendInput,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
-    GetForegroundWindow, GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursorPos, SetForegroundWindow,
-    SetWindowDisplayAffinity, SetWindowPos, WDA_MONITOR, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursorPos,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, WDA_MONITOR, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, factory, w};
 
@@ -126,7 +126,28 @@ impl Canvas {
                 SendInput(&[key], size_of::<INPUT>() as i32);
                 let _ = SetForegroundWindow(self.window());
                 sleep(Duration::from_millis(20));
-                GetForegroundWindow() == self.window()
+                self.is_in_front()
+            }
+        });
+    }
+
+    pub fn is_in_front(&self) -> bool {
+        // SAFETY: só pergunta.
+        unsafe { GetForegroundWindow() == self.window() }
+    }
+
+    /// Deixa outro programa na frente: a barra de tarefas, que está sempre lá.
+    pub fn leave_front(&self) {
+        eventually("outro programa na frente", || {
+            // SAFETY: só procura a janela e pede a troca.
+            unsafe {
+                if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) {
+                    let _ = SetForegroundWindow(bar);
+                }
+                sleep(Duration::from_millis(20));
+                let mut process = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process));
+                process != std::process::id()
             }
         });
     }

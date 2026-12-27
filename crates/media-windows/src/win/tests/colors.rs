@@ -156,7 +156,7 @@ fn a_reducao_usa_todos_os_pixels() {
         .fold(0.0, f64::max);
     assert!(worst < 1.1, "{worst}");
     // Uma grade de um pixel vira um cinza só, sem listras.
-    let grid = |x: u32, y: u32| [if (x + y) % 2 == 0 { 255 } else { 0 }; 3];
+    let grid = |x: u32, y: u32| [if (x + y).is_multiple_of(2) { 255 } else { 0 }; 3];
     let picture = convert(&gpu, plan, &painted(&gpu, size, grid));
     let seen = picture.planes.plane(0);
     assert!(

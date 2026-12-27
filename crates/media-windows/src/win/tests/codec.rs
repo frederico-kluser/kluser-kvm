@@ -31,6 +31,20 @@ impl Press {
         }
     }
 
+    /// Comprime uma imagem da tela. Diz quanto levou para converter e para comprimir.
+    pub fn timed(&mut self, screen: &ID3D11Texture2D, key: bool) -> (Duration, Duration, Vec<u8>) {
+        let started = Instant::now();
+        self.converter.draw(&self.gpu, screen).expect("desenho");
+        // Sem isto a placa só desenharia depois, e o tempo cairia na conta do codificador.
+        self.gpu.finish();
+        let drawn = started.elapsed();
+        let (_, frame) = self
+            .encoder
+            .press(&self.gpu, self.converter.image(), key)
+            .expect("quadro");
+        (drawn, started.elapsed() - drawn, frame)
+    }
+
     /// Comprime a cena `number`.
     pub fn frame(&mut self, number: u32, key: bool) -> (bool, Vec<u8>) {
         let screen = screenshot(&self.gpu, self.converter.plan.to, number);
@@ -188,10 +202,7 @@ fn o_que_nao_abre_nao_mostra_nada() {
     };
     let cases = [
         ("vazio", Vec::new()),
-        (
-            "lixo",
-            (0..2_000_u32).map(|n| (n * 31 >> 3) as u8).collect(),
-        ),
+        ("lixo", (0..2_000_u32).map(|n| (n * 31 / 8) as u8).collect()),
         ("só códigos de início", vec![0, 0, 0, 1, 0, 0, 0, 1]),
         ("cortado", half(&frames[1])),
         ("com ruído", noisy(&frames[1])),

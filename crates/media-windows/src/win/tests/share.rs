@@ -56,7 +56,7 @@ pub struct Show {
 
 impl Show {
     /// Mostra algo já escolhido.
-    fn of(item: GraphicsCaptureItem) -> Self {
+    pub fn of(item: GraphicsCaptureItem) -> Self {
         Self::with(|outlet| start(outlet, move |outlet, line| present(&item, outlet, line)))
     }
 

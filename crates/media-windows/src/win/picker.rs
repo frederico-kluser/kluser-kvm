@@ -210,7 +210,7 @@ impl Open {
 }
 
 /// Molduras de seletores com a nossa dona. O título delas leva o da dona, e o resto muda com o idioma.
-fn frames() -> Vec<HWND> {
+pub fn frames() -> Vec<HWND> {
     unsafe extern "system" fn add(window: HWND, to: LPARAM) -> BOOL {
         let (mut class, mut title) = ([0; 64], [0; 256]);
         // SAFETY: `to` é a lista de `frames`, que espera a enumeração.

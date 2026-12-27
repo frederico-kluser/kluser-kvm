@@ -69,17 +69,19 @@ impl Encoder {
     /// quadro-chave.
     pub fn open(gpu: &Gpu, size: Size, quality: Quality) -> Result<Self> {
         let media = Media::open().ok_or(E_NOTIMPL)?;
-        if !gpu.is_software && size.0.min(size.1) >= SMALLEST {
-            for activate in media.hardware_encoders(gpu.adapter) {
-                let candidate = Self::hardware(gpu, activate, size, quality);
-                if let Ok(mut encoder) = candidate
-                    && encoder.prove(gpu).is_ok()
-                {
-                    return Ok(encoder);
-                }
-            }
-        }
-        Self::software(gpu, size, quality)
+        let is_possible = !gpu.is_software && size.0.min(size.1) >= SMALLEST;
+        let found = is_possible.then(|| media.hardware_encoders(gpu.adapter));
+        let candidates = found.into_iter().flatten();
+        let candidates = candidates.map(|one| Self::hardware(gpu, one, size, quality));
+        Self::first_good(gpu, candidates).map_or_else(|| Self::software(gpu, size, quality), Ok)
+    }
+
+    /// O primeiro que passa no ensaio.
+    pub fn first_good(gpu: &Gpu, mut all: impl Iterator<Item = Result<Self>>) -> Option<Self> {
+        all.find_map(|candidate| {
+            let mut encoder = candidate.ok()?;
+            encoder.prove(gpu).is_ok().then_some(encoder)
+        })
     }
 
     /// O da Microsoft.
@@ -372,6 +374,11 @@ impl Encoder {
         if let Ok(header) = header {
             self.packer.learn(&header);
         }
+    }
+
+    #[cfg(test)]
+    pub fn takes_textures(&self) -> bool {
+        matches!(self.input, Input::Texture)
     }
 
     /// Nome que o sistema dá a ele, para as medidas.

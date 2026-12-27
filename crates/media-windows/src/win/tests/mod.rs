@@ -8,6 +8,9 @@ mod canvas;
 mod capture;
 mod codec;
 mod colors;
+mod fake;
+mod measure;
+mod picker;
 mod share;
 
 use std::fmt::Arguments;
