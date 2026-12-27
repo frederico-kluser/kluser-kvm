@@ -60,6 +60,11 @@ processo do painel ficou estável entre as medições. Cada coluna pertence a um
 | 5ª e 55ª consultas | 316 → 316 | 310 → 310 | 310 → 310 |
 | 5ª, 20ª e 40ª aberturas | 337 → 337 → 337 | 331 → 331 → 331 | 331 → 331 → 331 |
 
+O pedido de foco entre o auxiliar e o painel é
+[assíncrono no Windows](https://devblogs.microsoft.com/oldnewthing/20161118-00/?p=94745/).
+Ao sair do seletor, o auxiliar atende as mensagens da janela por até 500 ms e
+confere se a janela de destino ainda pertence ao painel antes de devolver o teclado.
+
 ## Critérios
 
 ### Mostrar

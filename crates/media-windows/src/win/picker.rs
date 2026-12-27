@@ -25,9 +25,9 @@ use windows::Win32::UI::Shell::IInitializeWithWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
     GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, MSG,
-    PostMessageW, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP, WM_CLOSE,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP,
+    WM_CLOSE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{BOOL, HRESULT, HSTRING, Interface, Result, w};
 
@@ -150,8 +150,7 @@ impl Owner {
             while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
                 sleep(Duration::from_millis(5));
             }
-            // SAFETY: devolve o teclado à janela que o tinha. Se ela já não existe, falha.
-            let _ = unsafe { SetForegroundWindow(open.front) };
+            self.give_back(&open, parent);
         }
         match answer {
             // Uma escolha feita enquanto alguém mandava parar não vale.
@@ -159,6 +158,35 @@ impl Owner {
             // Sem escolha, o sistema devolve nada, sem erro.
             Err(e) if e.code() == HRESULT(0) => Err(End::Cancelled),
             answer => answer.map_err(|e| end_of(&e)),
+        }
+    }
+
+    /// A moldura do sistema pode ainda estar devolvendo o foco à dona. A mudança
+    /// de fila entre processos também é assíncrona. Atender as duas antes de
+    /// destruir a dona, sem tomar a frente se a pessoa trocou de programa.
+    fn give_back(&self, open: &Open, parent: u32) {
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            // SAFETY: a fila e a janela são desta thread. Só pedimos ativação
+            // para a janela original após reconferir a identidade do processo.
+            unsafe {
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, Some(self.window), 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+                let active = GetForegroundWindow();
+                let mut pid = 0;
+                GetWindowThreadProcessId(open.front, Some(&mut pid));
+                if active == open.front || pid != parent {
+                    break;
+                }
+                if active == self.window {
+                    let _ = SetForegroundWindow(open.front);
+                } else if !active.is_invalid() && !open.is_shown() {
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(5));
         }
     }
 
