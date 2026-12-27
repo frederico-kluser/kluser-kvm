@@ -15,7 +15,7 @@ fi
 # Em algumas máquinas do CI, o espelho mais próximo leva minutos. Depois de um, ele é esquecido, e o
 # que falta vem do principal.
 mirrors=/etc/apt/apt-mirrors.txt
-if [ -f "$mirrors" ] && ! sudo timeout 1 \
+if [ -f "$mirrors" ] && ! sudo timeout 60 \
   apt-get install -y -qq --no-install-recommends --download-only "${desktop[@]}"; then
   sudo sed -i '/azure/d' "$mirrors"
   echo "Espelho lento, trocado por:" && cat "$mirrors"
