@@ -22,9 +22,15 @@ kkvm-platform = { path = "crates/platform" }
 kkvm-identity = { path = "crates/identity" }
 kkvm-pairing = { path = "crates/pairing" }
 kkvm-signaling-protocol = { path = "crates/signaling-protocol" }
+kkvm-transport = { path = "crates/transport" }
+kkvm-lab = { path = "crates/lab" }
+kkvm-net = { path = "crates/net" }
+kkvm-discovery = { path = "crates/discovery" }
+kkvm-lan-signaling = { path = "crates/lan-signaling" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
 sha2 = "0.11"
+tokio = "1.55"
 
 proptest = { version = "1.12", default-features = false, features = ["std", "bit-set"] }
 
@@ -50,6 +56,11 @@ debug = "line-tables-only"
 [profile.test]
 debug = "line-tables-only"
 
-# Sem otimização, a curva elíptica domina o tempo dos testes.
-[profile.dev.package.curve25519-dalek]
-opt-level = 3
+# Sem otimização, a criptografia e a pilha de rede dominam o tempo dos testes.
+[profile.dev.package]
+curve25519-dalek.opt-level = 3
+dimpl.opt-level = 2
+is.opt-level = 2
+sctp-proto.opt-level = 2
+str0m.opt-level = 2
+str0m-proto.opt-level = 2
