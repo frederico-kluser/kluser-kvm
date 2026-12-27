@@ -10,7 +10,6 @@ mod captura;
 mod fisico;
 mod observacao;
 mod processo;
-mod sonda;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
