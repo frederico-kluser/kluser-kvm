@@ -323,7 +323,9 @@ fn video() -> impl Strategy<Value = VideoStep> {
                 area,
             })
         }),
-        stream.clone().prop_map(|stream| VideoStep::Ready { stream }),
+        stream
+            .clone()
+            .prop_map(|stream| VideoStep::Ready { stream }),
         (stream, any::<bool>()).prop_map(|(stream, failed)| VideoStep::End { stream, failed }),
     ]
 }

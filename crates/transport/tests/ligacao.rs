@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use comum::{A, B, Pair, lan, settings};
 use kkvm_lab::Conditions;
-use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, SendError, Sent, Subnet};
+use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, SendError, Sent, Settings, Subnet};
 use kkvm_wire::Lane;
 
 const MS: Duration = Duration::from_millis(1);
@@ -262,26 +262,23 @@ fn pacote_de_fora_e_recusado() {
 
 #[test]
 fn descricao_com_secao_inesperada_e_recusada() {
-    let base = settings(A, lan(A));
-    let (_, offer) = Link::offer(&base, comum::start()).expect("proposta");
-    let with_audio = format!("{offer}m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
-    let mut with_video = base.clone();
-    with_video.video = true;
-    let (_, video) = Link::offer(&with_video, comum::start()).expect("proposta");
-    for (why, text) in [
-        ("áudio", with_audio.as_str()),
-        ("imagem", &video),
-        ("lixo", "v=0"),
-    ] {
-        assert_eq!(
-            Link::answer(&settings(B, lan(B)), text, comum::start()).err(),
-            Some(LinkError::BadDescription),
-            "{why}"
-        );
+    let (_, offer) = Link::offer(&settings(A, lan(A)), comum::start()).expect("proposta");
+    let with = |kind: &str| format!("{offer}m={kind} 9 UDP/TLS/RTP/SAVPF 111\r\n");
+    // Nem a conexão que pode levar imagem aceita combiná-la aqui.
+    for video in [false, true] {
+        let mine = Settings {
+            video,
+            ..settings(B, lan(B))
+        };
+        assert!(Link::answer(&mine, &offer, comum::start()).is_ok());
+        for text in [&with("audio"), &with("video"), "v=0"] {
+            assert_eq!(
+                Link::answer(&mine, text, comum::start()).err(),
+                Some(LinkError::BadDescription),
+                "{text}"
+            );
+        }
     }
-    let mut accepts = settings(B, lan(B));
-    accepts.video = true;
-    assert!(Link::answer(&accepts, &video, comum::start()).is_ok());
 }
 
 #[test]

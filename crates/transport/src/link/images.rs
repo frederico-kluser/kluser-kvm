@@ -1,0 +1,260 @@
+//! Imagem da tela, de quem respondeu à conexão para quem a propôs.
+//!
+//! A descrição assinada nunca fala dela: enquanto ninguém mostra a tela, a conexão não tem trilha alguma. Quando
+//! as duas pontas combinam um compartilhamento pela via confiável, cada uma cria a trilha dele com o número
+//! combinado, sem renegociar nada. Encerrado o compartilhamento, a trilha some, e um pacote atrasado dela não
+//! tem mais a quem ser entregue.
+
+use std::time::Instant;
+
+use kkvm_media::{Coded, Format};
+use str0m::bwe::{Bitrate, BweKind};
+use str0m::format::{Codec, FormatParams};
+use str0m::media::{Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Pt};
+use str0m::rtp::Ssrc;
+use str0m::{Event, RtcConfig};
+
+use super::{Link, LinkEvent};
+
+/// Quadros completos que esperam por um que falta antes de seguir sem ele.
+const HELD_BACK: usize = 8;
+
+/// H.264 High, nível 4.2: até 1080p a 60 quadros por segundo. Só os dois programas leem isto.
+const H264: (u8, u32) = (96, 0x64_00_2a);
+const VP8: u8 = 98;
+
+/// Quanto a imagem pode ocupar da rede, em bits por segundo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pace {
+    /// Suposição até a primeira medição.
+    pub first: u32,
+    /// Mais do que isto não é procurado.
+    pub most: u32,
+}
+
+/// Por que uma trilha não foi aberta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackError {
+    /// A conexão foi combinada sem imagem, ou é a outra ponta que faz isto.
+    NotAllowed,
+    /// O número não é maior que o anterior. Repetir um deixaria passar pacotes do compartilhamento antigo, e
+    /// repetiria a chave que cifra cada pacote.
+    Repeated,
+}
+
+/// O que esta ponta faz com imagens.
+pub(super) struct Images {
+    allowed: bool,
+    sends: bool,
+    last: u16,
+    track: Option<Track>,
+}
+
+struct Track {
+    mid: Mid,
+    pt: Pt,
+    start: Instant,
+    /// Tempo do último quadro, na unidade do RTP.
+    ticks: u64,
+    /// Há pacotes do último quadro por sair, e alguém espera por isso.
+    full: bool,
+}
+
+impl Images {
+    pub(super) fn new(allowed: bool, sends: bool) -> Self {
+        Self {
+            allowed,
+            sends,
+            last: 0,
+            track: None,
+        }
+    }
+
+    /// Prepara a pilha para uma trilha que talvez venha a existir.
+    pub(super) fn configure(&self, config: RtcConfig) -> RtcConfig {
+        let mut config = config.clear_codecs();
+        if !self.allowed {
+            return config;
+        }
+        let codecs = config.codec_config();
+        let again = |pt: u8| Some(Pt::from(pt + 1));
+        codecs.add_h264(H264.0.into(), again(H264.0), true, H264.1);
+        codecs.add_config(
+            VP8.into(),
+            again(VP8),
+            Codec::Vp8,
+            Frequency::NINETY_KHZ,
+            None,
+            FormatParams::default(),
+        );
+        // Só quem envia mede a rede. No outro lado, a pilha acharia que tem algo a enviar.
+        config
+            .set_reordering_size_video(HELD_BACK)
+            .enable_bwe(self.sends.then_some(Bitrate::mbps(1)))
+    }
+}
+
+impl Link {
+    /// Quem respondeu à conexão abre a trilha de um compartilhamento. Nada sai antes de [`Self::show`].
+    pub fn share(
+        &mut self,
+        now: Instant,
+        stream: u16,
+        format: Format,
+        pace: Pace,
+    ) -> Result<(), TrackError> {
+        let mid = self.open_track(now, stream, format, true)?;
+        let (ssrc, again) = sources(stream);
+        let mut api = self.rtc.direct_api();
+        api.declare_media(mid, MediaKind::Video);
+        api.declare_stream_tx(ssrc, Some(again), mid, None);
+        let mut network = self.rtc.bwe();
+        network.reset(Bitrate::bps(pace.first.into()));
+        network.set_bitrate(Bitrate::ZERO, Bitrate::bps(pace.most.into()));
+        self.tick(now);
+        Ok(())
+    }
+
+    /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
+    pub fn watch(&mut self, now: Instant, stream: u16, format: Format) -> Result<(), TrackError> {
+        let mid = self.open_track(now, stream, format, false)?;
+        let (ssrc, again) = sources(stream);
+        let mut api = self.rtc.direct_api();
+        api.declare_media(mid, MediaKind::Video);
+        api.expect_stream_rx(ssrc, Some(again), mid, None);
+        api.enable_twcc_feedback();
+        self.tick(now);
+        Ok(())
+    }
+
+    fn open_track(
+        &mut self,
+        now: Instant,
+        stream: u16,
+        format: Format,
+        sends: bool,
+    ) -> Result<Mid, TrackError> {
+        if !self.images.allowed || self.images.sends != sends {
+            return Err(TrackError::NotAllowed);
+        }
+        if stream <= self.images.last {
+            return Err(TrackError::Repeated);
+        }
+        self.close_track(now);
+        let mid = Mid::from(format!("v{stream}").as_str());
+        self.images.last = stream;
+        self.images.track = Some(Track {
+            mid,
+            pt: match format {
+                Format::H264 => H264.0,
+                Format::Vp8 => VP8,
+            }
+            .into(),
+            start: now,
+            ticks: 0,
+            full: false,
+        });
+        Ok(mid)
+    }
+
+    /// Fecha a trilha. O que ainda não saiu é descartado, e o que chegar dela também.
+    pub fn close_track(&mut self, now: Instant) {
+        if let Some(track) = self.images.track.take() {
+            self.rtc.direct_api().remove_media(track.mid);
+            self.tick(now);
+        }
+    }
+
+    /// Envia um quadro. Devolve se já cabe outro. Se não couber, [`LinkEvent::Room`] avisa quando couber.
+    pub fn show(&mut self, now: Instant, frame: &Coded) -> bool {
+        // O relógio da pilha precisa estar em dia para medir a rede.
+        self.tick(now);
+        let Some(track) = self.images.track.as_mut().filter(|_| self.up) else {
+            return true;
+        };
+        let elapsed = frame.at.saturating_duration_since(track.start);
+        let ticks = u64::try_from(elapsed.as_micros() * 9 / 100).unwrap_or(u64::MAX);
+        // Dois quadros com o mesmo tempo seriam lidos como um só.
+        track.ticks = ticks.max(track.ticks + 1);
+        let time = MediaTime::from_90khz(track.ticks);
+        if let Some(writer) = self.rtc.writer(track.mid) {
+            let _ = writer.write(track.pt, frame.at, time, frame.bytes.clone());
+        }
+        self.tick(now);
+        let full = self.is_sending();
+        if let Some(track) = &mut self.images.track {
+            track.full = full;
+        }
+        !full
+    }
+
+    /// Se ainda há pacotes de imagem por sair.
+    fn is_sending(&mut self) -> bool {
+        let Some(track) = &self.images.track else {
+            return false;
+        };
+        let mut api = self.rtc.direct_api();
+        let stream = api.stream_tx_by_mid(track.mid, None);
+        // Enchimento não conta: só o que é imagem tem hora de chegada na fila.
+        let first = stream.and_then(|s| s.queue_info().and_then(|q| q.first_unsent()));
+        first.is_some()
+    }
+
+    /// Pede a quem mostra um quadro que se decodifique sozinho.
+    pub fn refresh(&mut self, now: Instant) {
+        if self.images.sends {
+            return;
+        }
+        if let Some(track) = &self.images.track
+            && let Some(mut writer) = self.rtc.writer(track.mid)
+        {
+            let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+            self.tick(now);
+        }
+    }
+
+    /// Avisa quando o último quadro termina de sair.
+    pub(super) fn check_room(&mut self) {
+        let waits = self.images.track.as_ref().is_some_and(|t| t.full);
+        if !waits || self.is_sending() {
+            return;
+        }
+        if let Some(track) = &mut self.images.track {
+            track.full = false;
+        }
+        self.events.push_back(LinkEvent::Room);
+    }
+
+    /// Trata o que a pilha diz da imagem. O que não é do compartilhamento atual é ignorado.
+    pub(super) fn handle_image(&mut self, event: Event) {
+        let Some(track) = &self.images.track else {
+            return;
+        };
+        let event = match event {
+            Event::MediaData(data) if data.mid == track.mid && data.pt == track.pt => {
+                let contiguous = data.contiguous;
+                LinkEvent::Image(received(data), contiguous)
+            }
+            Event::KeyframeRequest(request) if request.mid == track.mid => LinkEvent::Refresh,
+            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
+                LinkEvent::Budget(u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX))
+            }
+            _ => return,
+        };
+        self.events.push_back(event);
+    }
+}
+
+fn received(data: MediaData) -> Coded {
+    Coded {
+        key: data.is_keyframe(),
+        at: data.network_time,
+        bytes: data.data,
+    }
+}
+
+/// Identificadores dos pacotes de um compartilhamento e das repetições deles, diferentes a cada número.
+fn sources(stream: u16) -> (Ssrc, Ssrc) {
+    let first = 0x4B4B_0000 + u32::from(stream) * 2;
+    (first.into(), (first + 1).into())
+}
