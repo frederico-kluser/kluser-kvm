@@ -127,7 +127,7 @@ jobs:
         timeout-minutes: 12
         run: |
           for i in 1 2 3; do
-            cargo test --locked --release -p kkvm-media-windows --lib -- a_janela_que_some um_decodificador_ --test-threads=1
+            cargo test --locked --release -p kkvm-media-windows --lib -- a_janela_que_some um_decodificador_ abrir_e_fechar_o_seletor --test-threads=1
           done
 
   # Três programas e um processo de entrada por sessão, sobre computadores simulados.

@@ -66,7 +66,7 @@ struct Owner {
 /// Um seletor pedido ao sistema.
 struct Open {
     /// O pedido vive até a resposta.
-    _asked: IAsyncOperation<GraphicsCaptureItem>,
+    asked: IAsyncOperation<GraphicsCaptureItem>,
     /// Janela deste programa que estava na frente, e que volta a ficar.
     front: HWND,
     /// Molduras que já existiam, de outra cópia deste programa.
@@ -127,7 +127,7 @@ impl Owner {
                 let others = frames();
                 let asked = self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
                 open = Some(Open {
-                    _asked: asked,
+                    asked,
                     front,
                     others,
                 });
@@ -144,6 +144,9 @@ impl Owner {
             }
         };
         if let Some(open) = open {
+            // A resposta de `when` já retirou o resultado. Só agora se pode liberar
+            // a operação. Um pedido ainda pendente nunca passa por aqui.
+            let _ = open.asked.Close();
             // Quem encerrou só volta quando não há mais nada à vista.
             while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
                 sleep(Duration::from_millis(5));

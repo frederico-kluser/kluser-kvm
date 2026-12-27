@@ -27,7 +27,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{IInspectable, Interface, Ref, Result};
 
 use super::gpu::{Gpu, Size};
-use super::library::Apartment;
 
 /// Imagens que a captura tem em voo: a que está sendo comprimida, a mais nova e a que o sistema escreve.
 const BUFFERS: i32 = 3;
@@ -202,20 +201,17 @@ impl Handle {
     }
 }
 
-/// O que a pessoa escolheu. O aviso de fechamento chega na thread que o registrou.
-/// Ela cuida só da captura e atende as próprias mensagens mesmo com a imagem parada.
+/// O que a pessoa escolheu. Quem abre o seletor mantém o apartamento e
+/// atende as próprias mensagens mesmo com a imagem parada.
 pub struct Source {
     pub item: GraphicsCaptureItem,
     notice: i64,
     gone: Arc<AtomicBool>,
-    // Manter esta thread e seu apartamento até depois de cancelar a inscrição e devolver o item.
-    _apartment: Apartment,
 }
 
 impl Source {
     pub fn new(item: GraphicsCaptureItem) -> Result<Self> {
         type Item = GraphicsCaptureItem;
-        let apartment = Apartment::enter()?;
         let gone = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&gone);
         let closed = TypedEventHandler::<Item, IInspectable>::new(move |_, _| {
@@ -223,12 +219,7 @@ impl Source {
             Ok(())
         });
         let notice = item.Closed(&closed)?;
-        Ok(Self {
-            item,
-            notice,
-            gone,
-            _apartment: apartment,
-        })
+        Ok(Self { item, notice, gone })
     }
 
     /// Uma janela minimizada ou escondida ainda existe. Consultar nome ou tamanho
