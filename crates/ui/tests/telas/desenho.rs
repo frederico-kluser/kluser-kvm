@@ -558,6 +558,15 @@ fn o_controle_fica_escrito_nos_dois_lados() {
     for expected in ["Sala está usando este computador", "aperte F8", "Encerrar"] {
         assert!(there.contains(expected), "{there}");
     }
+    // Onde a tecla pode não ser vista, como no Wayland, a janela não a promete.
+    let mut unsure = named("controlado");
+    let session = unsure.view.session.as_mut().unwrap();
+    session.limitations.push(Limitation::StopByButton);
+    let there = texts(&open(&unsure, SIZE.into(), 1.0, Theme::Light)).join("\n");
+    assert!(
+        there.contains("use o botão Encerrar") && !there.contains("F8"),
+        "{there}"
+    );
 }
 
 fn named(name: &str) -> Scene {

@@ -29,7 +29,8 @@ O que pesou a favor da str0m:
 - **Nada para vazar.** Destruir uma conexão é soltar um valor. Não há thread, callback atrasado nem
   objeto vivo depois disso.
 
-O que ela não tem, e assumimos: cliente TURN, consulta STUN e lista de interfaces.
+O que ela não tem, e assumimos: lista de interfaces, consulta STUN e cliente TURN. Os dois últimos estão em
+[Pela internet](#pela-internet).
 
 ## Por que a entrega é nossa
 
@@ -65,6 +66,76 @@ Para repetir: `cargo run --release -p kkvm-transport --example perda 3`.
   500 ms, e o SCTP só repete a abertura depois de 3 s. Um ensaio perde cada datagrama da abertura, um por
   vez, e confere que isso só atrasa.
 
+## Prioridade da entrada
+
+A trilha usa o retorno de transporte TWCC da str0m. A cada 25 ms, a ponta que mostra a tela lê a
+estimativa de banda, a perda do último segundo e a última ida e volta nova. O motor também acompanha os
+pulsos da entrada. Eles continuam medindo o caminho enquanto o vídeo está parado.
+
+O controlador em `crates/media/src/adaptation.rs` recebe instantes explícitos. Ele desconta uma margem
+da estimativa e reserva parte da banda para o custo fixo da entrada. Um atraso isolado não determina a
+qualidade. Uma fila súbita suspende os quadros e o reenvio. Uma perda de pelo menos 10% também
+aciona o freio, pois uma fila curta pode descartar antes de o atraso aumentar. O período seguinte de
+um segundo evita contar os mesmos descartes duas vezes. Depois de duas freadas próximas, o controlador
+limita o crescimento da taxa e as sondas enquanto verifica a recuperação.
+
+Na troca de rota, `limit_images` descarta medidas pendentes do caminho anterior. Aplica o teto da
+nova rota à taxa inicial, à procura de banda e às estimativas que o motor recebe, mantendo a intenção
+de pausa. O parâmetro de procura da str0m orienta as sondas. O limite de envio do relay continua
+independente, inclusive para pacotes de controle. A tecla de saída não passa por essas decisões.
+
+O [ensaio com relógio virtual](../../reports/congestionamento.md) compara os mesmos cenários com e
+sem imagem. A referência de 30 ms se aplica ao acréscimo no p95 da entrada durante a parte estável
+de cada fase. Os picos nas transições estão registrados separadamente.
+
+## Pela internet
+
+Uma sessão pela internet junta todos os caminhos antes de se apresentar ao par: os endereços das placas
+físicas, o endereço visto de fora (STUN) e um endereço reservado em um relay (TURN). A descrição é assinada,
+então nada entra nela depois. A pilha recebe os caminhos prontos e escolhe entre eles.
+
+### Cliente TURN
+
+A escolha é a [turn-client-proto](https://github.com/ystreet/turn-proto) 0.8, em Rust, sob MIT ou Apache-2.0.
+Ela cuida das mensagens: assinatura, renovação, autorizações e canais. Como a str0m, não abre soquete, não lê
+relógio e não cria thread. O resto é nosso, em `crates/net/src/relay.rs`: os soquetes, a ordem entre UDP, TCP e
+TLS, o teto de envio, o relay que se cala e a devolução da reserva.
+
+| Opção | Por que não |
+|---|---|
+| `turn`, da webrtc-rs | tem soquetes e tarefas próprias. Perderíamos o ponto único de saída, que é o que prova que o modo só relay não fala direto com o par |
+| `rtc-turn`, da webrtc-rs | também não toca soquetes, mas traz a base de outra pilha WebRTC. Não foi ensaiada |
+| `turn-client-rustls`, dos mesmos autores | já junta o TLS. Na versão 0.2.0, o que passa de 2 kB em uma leitura só é entregue quando chega outro pacote |
+| escrever o nosso | o difícil só aparece depois de minutos: número de uso que vence, renovação e autorização que expira |
+
+Dois cuidados com ela:
+
+- Em TCP, o TURN completa cada pacote até um múltiplo de quatro bytes. Se esse enchimento chega depois do
+  pacote, a versão 0.8.0 entrega o seguinte deslocado. Por isso quem separa as mensagens é o nosso leitor, em
+  `relay/line.rs`, e ela recebe uma inteira por vez.
+- Ela deixa 50 ms entre dois pedidos. A devolução da reserva não espera essa vez.
+
+O TLS é o `rustls`, com o verificador de certificados de cada sistema. O nome conferido é o do endereço
+`turns:`, e não há opção que desligue a conferência. Um ensaio usa uma autoridade própria, passada por
+parâmetro ao lado das do sistema.
+
+### Só relay
+
+Três coisas separadas garantem que nada vai direto ao par, e cada uma basta sozinha:
+
+1. não existe soquete que fale com ele: o único aberto está ligado ao relay;
+2. a descrição leva só o endereço reservado, e os endereços do par que não são de relay são retirados antes de
+   chegar à pilha;
+3. a cerca recusa todo pacote que não saia do endereço reservado para um endereço de relay.
+
+A primeira vale contra um erro nosso, e a segunda contra um par que insista. `tests/e2e/wan-sim` conta zero
+pacotes entre os dois computadores, com um firewall de fora.
+
+### Quando a rede muda
+
+Não há reinício de ICE. Se a placa em uso some ou troca de endereço, a conexão termina, e outra depende de
+confirmação nova. O mesmo vale para um relay que para de responder.
+
 ## Segurança
 
 - Os canais são combinados por fora. Um canal aberto pelo par, uma mensagem de texto ou maior que o
@@ -75,11 +146,12 @@ Para repetir: `cargo run --release -p kkvm-transport --example perda 3`.
 
 ## Manutenção
 
-- Licenças: MIT ou Apache-2.0 na pilha e licenças permissivas no AWS-LC. O CI recusa qualquer outra.
+- Licenças: MIT ou Apache-2.0 na pilha e no cliente TURN, e licenças permissivas no AWS-LC. O CI recusa
+  qualquer outra.
 - As versões ficam fixas no `Cargo.lock`. Atualizar a pilha exige repetir a tabela acima e os testes de
   `crates/transport`.
 - Se a str0m deixar de ser mantida, a troca fica contida em `crates/transport/src/link.rs`: nenhum outro
-  crate conhece os tipos dela.
+  crate conhece os tipos dela. O cliente TURN fica contido em `crates/net/src/relay.rs` e `stun.rs`.
 
 ## Não verificado
 

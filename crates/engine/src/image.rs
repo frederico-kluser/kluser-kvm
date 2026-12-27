@@ -183,6 +183,7 @@ impl Image {
             return false;
         };
         show.adaptation.budget(measure.budget);
+        show.adaptation.loss(Instant::now(), measure.loss);
         if let Some(delay) = measure.delay {
             show.adaptation.delay(Instant::now(), delay);
         }

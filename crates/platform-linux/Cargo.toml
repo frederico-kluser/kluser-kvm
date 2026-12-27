@@ -1,0 +1,46 @@
+[package]
+name = "kkvm-platform-linux"
+description = "Adaptador de Linux: X11 e Wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-input-map.workspace = true
+kkvm-platform.workspace = true
+kkvm-wire.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14", default-features = false, features = [
+    "global_shortcuts",
+    "input_capture",
+    "remote_desktop",
+    "screencast",
+    "tokio",
+] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reis = "0.7"
+rustix = { version = "1.1", features = ["event", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+x11rb = { version = "0.14", features = ["randr", "xinput", "xtest"] }
+zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+kkvm-agent.workspace = true
+kkvm-guard.workspace = true
+kkvm-ipc.workspace = true
+kkvm-session.workspace = true
+serde = { version = "1", default-features = false }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+zbus = { version = "6", default-features = false, features = ["service"] }
+
+[lints]
+workspace = true
+
+# A pilha de acessibilidade e o cofre ainda usam a série 5.
+[target.'cfg(target_os = "linux")'.dev-dependencies.zbus5]
+package = "zbus"
+version = "5.19"

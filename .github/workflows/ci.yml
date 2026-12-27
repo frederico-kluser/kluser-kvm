@@ -69,7 +69,7 @@ jobs:
         if: "!cancelled() && runner.os != 'Linux'"
         run: >-
           cargo clippy --locked --all-targets --keep-going -p kkvm-agent-app -p kkvm-desktop
-          -p kkvm-lab-window -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
+          -p kkvm-lab-window -p kkvm-media-macos -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
       # Lado a lado, como instalados: o processo de entrada nasce, consulta o sistema e responde.
       - name: Diagnóstico pelos programas de verdade
         if: "!cancelled()"
@@ -78,6 +78,10 @@ jobs:
           cargo build --locked -p kkvm-desktop -p kkvm-agent-app
           target/debug/kluser-kvm --version
           target/debug/kluser-kvm diagnostico
+      # No Linux, a resposta depende da sessão: sem nenhuma, como neste runner, e em um servidor X11.
+      - name: Diagnóstico no Linux, sem sessão gráfica e no X11
+        if: "!cancelled() && runner.os == 'Linux'"
+        run: ci/diagnostico-linux.sh
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
@@ -125,9 +129,34 @@ jobs:
           cargo test --locked -p kkvm-lan-sim -- --ignored --nocapture
           cat "$KKVM_RELATORIO" >> "$GITHUB_STEP_SUMMARY"
 
+  # Duas casas com NAT e firewall, e um servidor TURN, em espaços de rede sem saída para a internet.
+  internet:
+    name: Internet simulada
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends coturn nftables
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build --locked -p kkvm-wan-sim
+      - env:
+          KKVM_RELATORIO: ${{ runner.temp }}/internet.md
+        # A sessão longa só espera o relógio. As redes das duas execuções não se veem.
+        run: |
+          sudo KKVM_RELATORIO="$KKVM_RELATORIO.longa" target/debug/kkvm-wan-sim --renovar &
+          sudo --preserve-env=KKVM_RELATORIO target/debug/kkvm-wan-sim --rodar
+          wait $!
+          cat "$KKVM_RELATORIO" "$KKVM_RELATORIO.longa" >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: build
-    needs: [verificar, testes, rede-local]
+    needs: [verificar, testes, rede-local, internet]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

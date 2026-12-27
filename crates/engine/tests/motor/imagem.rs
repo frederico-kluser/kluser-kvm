@@ -286,12 +286,19 @@ fn a_imagem_diminui_para_e_volta_conforme_da() {
         side.wait_image(ImageStage::Stalled);
     }
     click(&a, &b, false);
+    // Volta com uma imagem diferente. Uma indicação Live com o quadro antigo não basta.
+    b.projector.paint(179);
     b.projector.lag(Duration::ZERO);
     for side in [&a, &b] {
         side.wait_image(ImageStage::Live);
     }
+    until("imagem nova depois da pausa", || shade(&a) == Some(179));
+    wait_current(&a);
     click(&a, &b, true);
-    wait_quality(60, Quality::FULL.pixels);
+    // O teste de congestionamento exige a volta a 1080p60 em 20 s com banda conhecida.
+    // Aqui a estimativa do loopback varia, mas têm de continuar chegando quadros.
+    b.projector.paint(63);
+    until("segunda imagem nova", || shade(&a) == Some(63));
 }
 
 /// Uma imagem deitada de um monitor em pé, ou o contrário, não diz onde um clique cairia.

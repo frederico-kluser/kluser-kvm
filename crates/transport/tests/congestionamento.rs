@@ -98,6 +98,8 @@ fn settle(sent: &mut Sent, applied: u32, at: Duration, into: &mut Samples) {
 /// A captura e o codificador, com as regras de [`kkvm_media::Outlet`]: duas vezes, e só se comprime o que tem vez.
 struct Source {
     screen: Screen,
+    /// Atraso do codificador entre a captura e a entrega, além do tempo de compressão.
+    lag: Duration,
     rng: Rng,
     /// `None` é a pausa.
     quality: Option<Quality>,
@@ -119,6 +121,7 @@ impl Source {
     fn new(screen: Screen, seed: u64) -> Self {
         Self {
             screen,
+            lag: Duration::ZERO,
             rng: Rng::new(seed),
             quality: Some(Quality::FULL),
             key: true,
@@ -179,7 +182,12 @@ impl Source {
         self.count += 1;
         self.captured.push(at);
         let key = std::mem::take(&mut self.key);
-        let frame = vp8(start() + at, self.count, key, self.size(quality, key));
+        let frame = vp8(
+            start() + at - self.lag,
+            self.count,
+            key,
+            self.size(quality, key),
+        );
         self.encoding = Some((now + ENCODING, frame));
     }
 
@@ -413,6 +421,7 @@ impl Rig {
                 }
                 LinkEvent::Measure(measure) => {
                     self.policy.budget(measure.budget);
+                    self.policy.loss(at, measure.loss);
                     if let Some(delay) = measure.delay {
                         self.policy.delay(at, delay);
                     }
@@ -788,4 +797,25 @@ fn com_a_tela_parada() {
         ..CABLE
     };
     case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
+}
+
+/// O mesmo atraso introduzido no teste do motor, mas com a capacidade do caminho conhecida.
+/// Uma máquina de CI ocupada não consegue garantir essa vazão no próprio loopback.
+#[test]
+fn o_codificador_que_se_recupera_volta_a_1080p60_em_ate_vinte_segundos() {
+    let mut rig = Rig::new(&CABLE, Screen::Moving);
+    let mut phase = |lag, seconds| {
+        rig.source.lag = lag;
+        let result = rig.run(&CABLE, (20, seconds));
+        assert_eq!(result.ended, None);
+        assert!(!result.keys.is_empty() && !result.motion.is_empty());
+        result
+    };
+    assert_eq!(name(phase(Duration::ZERO, 8).shape), FULL);
+    assert_eq!(name(phase(300 * MS, 8).shape), LEAST);
+    let stalled = phase(800 * MS, 8);
+    assert!(stalled.changes.iter().any(|(_, s)| s.is_none()));
+    let recovered = phase(Duration::ZERO, 20);
+    assert_eq!(name(recovered.shape), FULL, "{:?}", recovered.changes);
+    assert!(recovered.frames >= 30 * STEADY.as_secs() as usize);
 }

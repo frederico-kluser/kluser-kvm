@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::Quality;
+use crate::{Quality, STILL};
 
 /// Uma cadência e um tamanho, com as taxas em que valem a pena, em bits por segundo.
 struct Step {
@@ -56,6 +56,11 @@ const PAUSED: usize = STEPS.len();
 
 /// Parte da estimativa que a imagem usa, em centésimos. O resto é do teclado, do mouse e do erro da estimativa.
 const SHARE: u64 = 85;
+/// A parte fixa da entrada não encolhe com a rede. Reserve até metade nas redes pequenas.
+const INPUT: u32 = 300_000;
+/// Perder um em dez pacotes no último segundo indica que uma fila curta já transbordou.
+const LOST: u16 = 100;
+const LOSS_WINDOW: Duration = Duration::from_secs(1);
 /// Parte do que ela usaria, em centésimos, enquanto há uma fila na rede. Assim a fila acaba logo.
 const DRAIN: u64 = 60;
 /// A estimativa erra para mais, às vezes em um terço, e só a fila mostra isso. A taxa que formou uma fila vira um
@@ -97,6 +102,9 @@ const QUEUED: Duration = Duration::from_millis(25);
 /// Com um atraso a mais destes, o que se digita já espera atrás da imagem. Ela para na hora. Menos do que isto
 /// confundiria: quem assiste junta 50 ms de notícias em cada resposta, e uma delas pode se perder.
 const FLOODED: Duration = Duration::from_millis(120);
+/// Uma fila menor também freia se durar mais de duas respostas de quem assiste.
+const BUILDUP: Duration = Duration::from_millis(95);
+const SUSTAINED: Duration = Duration::from_millis(125);
 /// Uma fila que para de diminuir por este tempo, sem a imagem, não é dela: é de outro programa, ou o caminho ficou
 /// mais longo.
 const DRAINING: Duration = Duration::from_millis(500);
@@ -107,6 +115,8 @@ const NOISE: Duration = Duration::from_millis(5);
 const HICCUP: Duration = Duration::from_millis(100);
 /// Outro tropeço antes disto não é tropeço.
 const AGAIN: Duration = Duration::from_secs(5);
+/// Depois de duas freadas próximas, dê tempo para a rede se estabilizar antes de sondá-la.
+const CAUTION: Duration = Duration::from_secs(20);
 /// Em quantas partes se divide a taxa de antes quando a rede encolhe. Errar para menos custa uns segundos de imagem
 /// pior. Errar para mais custa outra freada.
 const SHRUNK: u32 = 3;
@@ -146,11 +156,15 @@ pub struct Adaptation {
     /// Quando saiu o quadro mais antigo de que ainda não há notícia.
     unheard: Option<Instant>,
     delay: Lowest,
+    urgent: Lowest,
     base: Lowest,
     wait: Option<Wait>,
+    lost: bool,
     /// Quando a imagem voltou de uma espera ou de uma pausa.
     resumed: Option<Instant>,
     restart: Option<u32>,
+    /// Início do período sem sondas agressivas.
+    cautious: Option<Instant>,
     /// Quando começou a última procura por mais.
     sought: Option<Instant>,
     age: Lowest,
@@ -179,12 +193,18 @@ impl Default for Adaptation {
             last: Duration::ZERO,
             unheard: None,
             delay: Lowest::over(RECENT),
+            urgent: Lowest::over(SUSTAINED),
             base: Lowest::over(LONG),
             wait: None,
+            lost: false,
             resumed: None,
             restart: None,
+            cautious: None,
             sought: None,
-            age: Lowest::over(RECENT),
+            // A tela parada só produz uma amostra a cada STILL. Se ela vencer entre dois
+            // quadros, cada intervalo sem novidade apaga o tempo de aperto acumulado.
+            // Menos que PRESSED, para um único quadro lento não custar um degrau.
+            age: Lowest::over(STILL + RECENT),
             leaving: None,
             refreshes: VecDeque::with_capacity(REFRESHES.0),
             tight: Since::default(),
@@ -210,6 +230,7 @@ impl Adaptation {
         self.last = delay;
         self.unheard = None;
         self.delay.add(now, delay);
+        self.urgent.add(now, delay);
         self.base.add(now, delay);
         let base = self.base.get(now).unwrap_or(delay);
         let Some(wait) = &mut self.wait else {
@@ -223,6 +244,19 @@ impl Adaptation {
             self.base.clear();
             self.base.add(now, delay);
             self.release(now);
+        }
+    }
+
+    /// Uma fila curta descarta os pacotes muito antes de o atraso subir.
+    /// A medida inclui o último segundo, inclusive o que ocorreu antes da freada.
+    pub fn loss(&mut self, now: Instant, permille: u16) {
+        if matches!(self.choice, Choice::Show(_))
+            && permille >= LOST
+            && self
+                .resumed
+                .is_none_or(|at| now.saturating_duration_since(at) > LOSS_WINDOW)
+        {
+            self.lost = true;
         }
     }
 
@@ -255,6 +289,11 @@ impl Adaptation {
         self.choice
     }
 
+    fn cautious(&self, now: Instant) -> bool {
+        self.cautious
+            .is_some_and(|at| now.saturating_duration_since(at) < CAUTION)
+    }
+
     /// Até quantos bits por segundo vale a pena procurar na rede: de vez em quando, o bastante para um degrau
     /// melhor, e no resto do tempo o que ela já mostrou que aguenta. Procurar é enviar mais por um instante, e o
     /// teclado espera na mesma fila.
@@ -268,7 +307,22 @@ impl Adaptation {
         let seeks = |at: Instant| now.saturating_duration_since(at) < SEEK_FOR;
         match self.choice {
             Choice::Hold => 0,
-            _ if self.step == 0 || self.sought.is_some_and(seeks) => better,
+            _ if self.step == 0 => better,
+            _ if self.step < LAST
+                && self.cautious(now)
+                && self.budget.is_some_and(|b| b < STEPS[0].least) =>
+            {
+                0
+            }
+            _ if self.sought.is_some_and(seeks) && !self.is_queued => {
+                if self.step >= LAST {
+                    better
+                } else {
+                    // Se a perda ou a tela parada baixaram a estimativa, medir só até o
+                    // mínimo pode não mostrar a folga de que a subida precisa.
+                    better.saturating_mul(2)
+                }
+            }
             _ => better.min(self.budget.unwrap_or(0)),
         }
     }
@@ -281,7 +335,7 @@ impl Adaptation {
     /// Refaz as contas. Devolve a escolha se ela mudou.
     pub fn decide(&mut self, now: Instant) -> Option<Choice> {
         if let Choice::Show(quality) = self.choice
-            && self.is_flooded(now)
+            && (self.lost || self.is_flooded(now))
         {
             self.wait = Some(Wait {
                 since: now,
@@ -300,6 +354,13 @@ impl Adaptation {
         if step != self.step {
             self.enter(now, step, room);
         }
+        // Depois de duas freadas próximas, antes de aumentar a taxa, suba
+        // somente a resolução. Uma fila compartilhada ainda leva a entrada.
+        let room = if step < LAST && self.cautious(now) && room < STEPS[0].least {
+            room.min(STEPS[LAST].most)
+        } else {
+            room
+        };
         let choice = STEPS.get(step).map_or(Choice::Pause, |step| {
             Choice::Show(Quality {
                 bitrate: room.clamp(STEPS[LAST].least, step.most),
@@ -319,9 +380,10 @@ impl Adaptation {
     fn room(&mut self, now: Instant) -> u32 {
         let is_queued = self.queue(now) > QUEUED;
         let was_queued = std::mem::replace(&mut self.is_queued, is_queued);
-        let room = self
-            .budget
-            .map_or(Quality::FULL.bitrate, |b| part(b, SHARE));
+        let room = self.budget.map_or(Quality::FULL.bitrate, |b| {
+            let share = part(b, SHARE);
+            share.min(b.saturating_sub(INPUT).max(b / 2))
+        });
         if is_queued {
             if let Choice::Show(quality) = self.choice
                 && !was_queued
@@ -342,9 +404,10 @@ impl Adaptation {
         let silence = self
             .unheard
             .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
-        self.base
-            .get(now)
-            .is_some_and(|base| self.last.max(silence) > base + FLOODED)
+        self.base.get(now).is_some_and(|base| {
+            self.last.max(silence) > base + FLOODED
+                || self.urgent.get(now).is_some_and(|d| d > base + BUILDUP)
+        })
     }
 
     /// A fila acabou, ou não é da imagem.
@@ -354,16 +417,42 @@ impl Adaptation {
         };
         let again = |at: Instant| wait.since.saturating_duration_since(at) < AGAIN;
         let again = self.resumed.is_some_and(again);
+        if self.step == LAST
+            && again
+            && wait.bitrate < 2 * STEPS[LAST].least
+            && let Some(trial) = &mut self.trial
+        {
+            // Uma retomada que encheu a rede conta como tentativa, mesmo que a
+            // estimativa de pouca imagem varie muito na pausa.
+            trial.room = trial.room.max(4 * STEPS[LAST].least);
+        }
         self.resumed = Some(now);
+        if again {
+            self.cautious = Some(now);
+        }
         // Quem assiste pediu quadros novos enquanto nada chegava. A imagem já recomeça por um.
         self.refreshes.clear();
         self.forget();
-        if !again && now.saturating_duration_since(wait.since) <= HICCUP {
+        self.sought = None;
+        if !std::mem::take(&mut self.lost)
+            && !again
+            && now.saturating_duration_since(wait.since) <= HICCUP
+        {
             return;
         }
         let first = wait.bitrate / SHRUNK;
+        let first = if self.step == LAST && !again {
+            // O desconto para esvaziar a fila já foi aplicado à imagem mínima.
+            // Na primeira freada, reserve um terço da estimativa pequena para a entrada.
+            first.max(self.budget.unwrap_or(0).min(2 * INPUT) * 2 / 3)
+        } else {
+            first
+        };
         self.measure_from(first);
-        self.limit = None;
+        self.limit = Some(Limit {
+            bits: first,
+            at: now,
+        });
         // A fila já provou que a rede encolheu: não é preciso esperar para descer.
         let fits = |step: &Step| part(first, SHARE) >= step.least;
         let step = STEPS.iter().position(fits).unwrap_or(PAUSED);
@@ -454,6 +543,7 @@ impl Adaptation {
                 self.sought = Some(now);
             }
         } else if let Some(trial) = trial {
+            self.sought = None;
             // Descer mais um degrau em seguida não ensina nada sobre ele.
             self.past[self.step].learn(now, &trial);
         }

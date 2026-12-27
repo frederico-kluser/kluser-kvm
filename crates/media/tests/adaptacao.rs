@@ -623,3 +623,55 @@ fn a_taxa_acompanha_a_rede_sem_tremer() {
     assert!(first.is_some_and(|n| (4..=5).contains(&n)), "{first:?}");
     assert_eq!(s.quality().bitrate, 10_200_000);
 }
+
+/// O intervalo entre quadros repetidos é maior do que a janela usada para a fila da rede.
+#[test]
+fn a_tela_parada_tambem_reage_a_um_codificador_lento() {
+    let mut policy = Adaptation::default();
+    let start = Instant::now();
+    for n in 0..160 {
+        let now = start + n * 25 * MS;
+        policy.delay(now, QUIET);
+        policy.budget(20_000_000);
+        if n % 11 == 0 {
+            policy.leaves(now - 300 * MS);
+            policy.left(now);
+        }
+        policy.decide(now);
+    }
+    let Choice::Show(quality) = policy.choice() else {
+        panic!("imagem parada")
+    };
+    assert_eq!(shape(quality), Some((720, 30)));
+}
+
+/// A perda pode ser a única notícia de um transbordamento. O mesmo segundo de
+/// pacotes perdidos não pode causar duas freadas.
+#[test]
+fn a_perda_alta_freia_mesmo_sem_fila_visivel() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    s.policy.loss(s.now, 99);
+    assert_eq!(s.tick(), None);
+    s.policy.loss(s.now, 100);
+    assert_eq!(s.tick(), Some(Choice::Hold));
+    assert!(matches!(s.tick(), Some(Choice::Show(_))));
+    assert_eq!(s.shape, HALF);
+    assert_eq!(s.restarts, [4_000_000]);
+    for _ in 0..9 {
+        s.policy.loss(s.now, 200);
+        assert_ne!(s.tick(), Some(Choice::Hold));
+    }
+    s.run(SECOND);
+    s.policy.loss(s.now, 200);
+    assert_eq!(s.tick(), Some(Choice::Hold));
+}
+
+#[test]
+fn uma_fila_menor_mas_continua_tambem_freia() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    s.delay = QUIET + 100 * MS;
+    assert_ne!(s.tick(), Some(Choice::Hold));
+    assert_eq!(s.tick(), Some(Choice::Hold));
+}

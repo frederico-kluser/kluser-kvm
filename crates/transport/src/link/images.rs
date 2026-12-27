@@ -46,6 +46,8 @@ pub struct Measure {
     pub budget: u32,
     /// Ida e volta do pacote mais novo que se sabe que chegou, se houve notícia desde a última medida.
     pub delay: Option<Duration>,
+    /// Fração dos pacotes perdidos no último segundo, em milésimos.
+    pub loss: u16,
 }
 
 /// Por que uma trilha não foi aberta.
@@ -63,6 +65,8 @@ pub(super) struct Images {
     allowed: bool,
     sends: bool,
     last: u16,
+    /// Teto do caminho, em bits por segundo.
+    limit: u32,
     track: Option<Track>,
     /// A última ida e volta medida.
     delay: Option<Duration>,
@@ -71,6 +75,8 @@ pub(super) struct Images {
 struct Track {
     mid: Mid,
     pt: Pt,
+    /// O que foi pedido por quem mostra, sem contar o teto do caminho. Quem assiste não tem.
+    pace: Option<Pace>,
     start: Instant,
     /// Tempo do último quadro, na unidade do RTP.
     ticks: u64,
@@ -84,6 +90,7 @@ impl Images {
             allowed,
             sends,
             last: 0,
+            limit: u32::MAX,
             track: None,
             delay: None,
         }
@@ -123,7 +130,7 @@ impl Link {
         format: Format,
         pace: Pace,
     ) -> Result<(), TrackError> {
-        let mid = self.open_track(now, stream, format, true)?;
+        let mid = self.open_track(now, stream, format, Some(pace))?;
         let (ssrc, again) = sources(stream);
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Video);
@@ -132,9 +139,39 @@ impl Link {
         Ok(())
     }
 
+    /// Teto de uma rota com relay. Preserva o ritmo pedido, inclusive uma pausa, se o caminho mudar.
+    pub fn limit_images(&mut self, now: Instant, most: Option<u32>) {
+        let limit = most.unwrap_or(u32::MAX);
+        if std::mem::replace(&mut self.images.limit, limit) == limit {
+            return;
+        }
+        self.images.delay = None;
+        // Medidas da rota antiga não devem reabrir a procura por banda na nova.
+        self.events
+            .retain(|event| !matches!(event, LinkEvent::Measure(_)));
+        if let Some(pace) = self.images.track.as_ref().and_then(|track| track.pace) {
+            self.events.push_back(LinkEvent::Measure(Measure {
+                budget: pace.first.min(limit),
+                loss: 0,
+                delay: None,
+            }));
+            self.pace(now, pace);
+        }
+    }
+
     /// Recomeça a medir a rede, sem nada do que se sabia dela. O que ainda não saiu passa a sair no ritmo novo.
     pub fn pace(&mut self, now: Instant, pace: Pace) {
-        self.rtc.bwe().reset(Bitrate::bps(pace.first.into()));
+        let Some(request) = self
+            .images
+            .track
+            .as_mut()
+            .and_then(|track| track.pace.as_mut())
+        else {
+            return;
+        };
+        *request = pace;
+        let first = pace.first.min(self.images.limit);
+        self.rtc.bwe().reset(Bitrate::bps(first.into()));
         self.seek(now, pace.most);
     }
 
@@ -153,14 +190,23 @@ impl Link {
 
     /// Muda quanto procurar na rede, sem recomeçar.
     pub fn seek(&mut self, now: Instant, most: u32) {
-        let most = Bitrate::bps(most.into());
+        let Some(pace) = self
+            .images
+            .track
+            .as_mut()
+            .and_then(|track| track.pace.as_mut())
+        else {
+            return;
+        };
+        pace.most = most;
+        let most = Bitrate::bps(most.min(self.images.limit).into());
         self.rtc.bwe().set_bitrate(Bitrate::ZERO, most);
         self.tick(now);
     }
 
     /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
     pub fn watch(&mut self, now: Instant, stream: u16, format: Format) -> Result<(), TrackError> {
-        let mid = self.open_track(now, stream, format, false)?;
+        let mid = self.open_track(now, stream, format, None)?;
         let (ssrc, again) = sources(stream);
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Video);
@@ -175,9 +221,9 @@ impl Link {
         now: Instant,
         stream: u16,
         format: Format,
-        sends: bool,
+        pace: Option<Pace>,
     ) -> Result<Mid, TrackError> {
-        if !self.images.allowed || self.images.sends != sends {
+        if !self.images.allowed || self.images.sends != pace.is_some() {
             return Err(TrackError::NotAllowed);
         }
         if stream <= self.images.last {
@@ -193,6 +239,7 @@ impl Link {
                 Format::Vp8 => VP8,
             }
             .into(),
+            pace,
             start: now,
             ticks: 0,
             full: false,
@@ -275,7 +322,12 @@ impl Link {
 
     /// Trata o que a pilha diz da imagem. O que não é do compartilhamento atual é ignorado.
     pub(super) fn handle_image(&mut self, event: Event) {
-        let Images { track, delay, .. } = &mut self.images;
+        let Images {
+            track,
+            delay,
+            limit,
+            ..
+        } = &mut self.images;
         let Some(track) = track else {
             return;
         };
@@ -288,10 +340,14 @@ impl Link {
             // encolhe precisa de resposta em um décimo disso.
             Event::PeerStats(PeerStats {
                 bwe_tx: Some(estimate),
+                egress_loss_fraction,
                 rtt,
                 ..
             }) => LinkEvent::Measure(Measure {
-                budget: u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX),
+                loss: (egress_loss_fraction.unwrap_or_default() * 1_000.0) as u16,
+                budget: u32::try_from(estimate.as_u64())
+                    .unwrap_or(u32::MAX)
+                    .min(*limit),
                 // Sem notícia, a pilha repete a última. Duas medidas de verdade nunca são iguais.
                 delay: rtt.filter(|_| std::mem::replace(delay, rtt) != rtt),
             }),
