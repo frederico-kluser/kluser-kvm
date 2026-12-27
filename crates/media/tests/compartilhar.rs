@@ -184,6 +184,33 @@ fn a_cadencia_pedida_e_o_limite() {
 }
 
 #[test]
+fn a_pausa_descarta_o_que_nao_saiu_e_a_volta_comeca_de_novo() {
+    let (sharing, outlet) = Sharing::new();
+    sharing.begin();
+    outlet.turn().expect("vez").give(frame(1, true));
+    let late = outlet.turn().expect("vez");
+    sharing.pause();
+    late.give(frame(2, false));
+    assert_eq!(now(&sharing, true), None);
+    let less = Quality {
+        bitrate: 500_000,
+        rate: 30,
+        pixels: 1_280 * 720,
+    };
+    sharing.tune(less);
+    let turns = [outlet.turn(), outlet.turn()].map(|t| t.expect("vez"));
+    let asked = turns.each_ref().map(|t| (t.key, t.quality));
+    assert_eq!(asked, [(true, less), (false, less)]);
+    drop(turns);
+
+    sharing.pause();
+    assert!(waits(&outlet, 30 * MS));
+    // Quem assiste pedir um quadro novo não acaba com a pausa.
+    sharing.refresh();
+    assert!(waits(&outlet, 30 * MS));
+}
+
+#[test]
 fn encerrar_solta_a_captura_e_descarta_o_que_sobrou() {
     let (sharing, outlet) = Sharing::new();
     sharing.begin();

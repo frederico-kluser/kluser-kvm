@@ -16,7 +16,7 @@ use kkvm_lab::{Conditions, Rng, Samples};
 use kkvm_media::{Adaptation, Choice, Coded, Format, Quality, STILL};
 use kkvm_receiver::{Health, HealthConfig, PeerProgress};
 use kkvm_transport::{LinkEvent, Pace};
-use kkvm_wire::{Body, KeyUsage, Lane, Packet, Phase, PointerMode};
+use kkvm_wire::{Body, KeyUsage, Packet, Phase, PointerMode};
 
 const MS: Duration = Duration::from_millis(1);
 const SECOND: Duration = Duration::from_secs(1);
@@ -24,12 +24,12 @@ const GENERATION: u32 = 7;
 /// O mesmo do motor.
 const PACE: Pace = Pace {
     first: 8_000_000,
-    most: 20_000_000,
+    most: 8_000_000,
 };
-/// O motor confere a imagem, e o processo de entrada conta o atraso, nesta cadência.
+/// O motor também confere a imagem nesta cadência, com ou sem medida nova.
 const TICK: u128 = 100;
 /// Vazão em cada fase, em Mbit/s, e a duração dela.
-const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
+const PHASES: &[(u64, u32)] = &[(20, 20), (4, 20), (1, 20), (20, 40)];
 /// Do fim de cada fase, com tudo já adaptado.
 const STEADY: Duration = Duration::from_secs(8);
 
@@ -136,7 +136,7 @@ impl Source {
     fn choose(&mut self, choice: Choice) {
         self.quality = match choice {
             Choice::Show(quality) => Some(quality),
-            Choice::Pause => {
+            Choice::Hold | Choice::Pause => {
                 self.ready.clear();
                 (self.encoding, self.out, self.key) = (None, 0, true);
                 None
@@ -205,12 +205,24 @@ struct Stretch {
     keys: Samples,
     ages: Samples,
     frames: usize,
+    /// O maior tempo sem um quadro novo.
+    freeze: Duration,
+    /// Quanto quem chegasse à rede esperaria nela.
+    queue: Samples,
     /// Do começo ao fim dela.
     worst: Samples,
+    worst_key: Samples,
+    worst_queue: Samples,
     lost: u64,
+    /// Bytes das vias de dados, na ida e na volta.
+    data: [u64; 2],
+    /// Quando a imagem parou para a rede se esvaziar.
+    holds: Vec<Duration>,
     /// Quando a escolha mudou de cadência ou de tamanho, contado do começo da fase.
-    changes: Vec<(Duration, Choice)>,
-    choice: Choice,
+    changes: Vec<(Duration, Shape)>,
+    shape: Shape,
+    /// O controle acabou, o que não pode acontecer: quando, e por quê.
+    ended: Option<(Duration, String)>,
 }
 
 struct Rig {
@@ -227,14 +239,22 @@ struct Rig {
     rng: Rng,
     source: Source,
     policy: Adaptation,
+    shape: Shape,
+    /// Até quanto a conexão procura.
+    goal: u32,
+    /// A última ida e volta do teclado e do mouse.
+    felt: Duration,
+    /// Quando apareceu o último quadro.
+    seen: Duration,
     /// Quem assiste perdeu um quadro, e quando pediu outro pela última vez.
     broken: bool,
     asked: Duration,
+    ended: Option<String>,
 }
 
 impl Rig {
     fn new(case: &Case, screen: Screen) -> Self {
-        let mut pair = Pair::with_video(case.seed, case.conditions(PHASES[0].0));
+        let mut pair = Pair::with_video(case.seed, case.conditions(case.phases[0].0));
         if case.shared {
             pair.share_air();
         }
@@ -258,17 +278,26 @@ impl Rig {
             rng: Rng::new(case.seed ^ 0xA),
             source: Source::new(screen, case.seed ^ 0xB),
             policy: Adaptation::default(),
+            shape: shape(Quality::FULL),
+            goal: PACE.most,
+            felt: Duration::ZERO,
+            seen: now,
             broken: false,
             asked: Duration::ZERO,
+            ended: None,
             pair,
         }
+    }
+
+    fn end(&mut self, why: impl std::fmt::Debug) {
+        self.ended.get_or_insert_with(|| format!("{why:?}"));
     }
 
     fn is_showing(&self) -> bool {
         self.source.screen != Screen::Off
     }
 
-    /// Uma fase inteira. O controle não pode acabar em nenhuma.
+    /// Uma fase inteira, ou até o controle acabar.
     fn run(&mut self, case: &Case, (mbps, seconds): (u64, u32)) -> Stretch {
         let begin = self.pair.now();
         self.pair.set(case.conditions(mbps));
@@ -280,26 +309,43 @@ impl Rig {
             keys: Samples::default(),
             ages: Samples::default(),
             frames: 0,
+            freeze: Duration::ZERO,
+            queue: Samples::default(),
             worst: Samples::default(),
+            worst_key: Samples::default(),
+            worst_queue: Samples::default(),
             lost: 0,
+            data: [self.pair.a.data_bytes, self.pair.b.data_bytes],
+            holds: Vec::new(),
             changes: Vec::new(),
-            choice: self.policy.choice(),
+            shape: self.shape,
+            ended: None,
         };
         let end = begin + SECOND * seconds;
-        while self.pair.now() < end {
+        while self.pair.now() < end && self.ended.is_none() {
             self.pair.run(MS);
             let steady = self.pair.now() >= end - STEADY;
-            self.hear(&mut all, steady);
+            self.hear(&mut all, steady, begin);
             self.control();
             self.receive(&mut all, begin);
+            let now = self.pair.now();
+            let queue = self.pair.to_a.backlog(now).max(self.pair.to_b.backlog(now));
+            all.worst_queue.add(queue);
+            if steady {
+                all.queue.add(queue);
+            }
         }
         all.lost = lost(&self.pair) - before;
-        all.choice = self.policy.choice();
+        all.data[0] = self.pair.a.data_bytes - all.data[0];
+        all.data[1] = self.pair.b.data_bytes - all.data[1];
+        all.shape = self.shape;
+        let ended = self.ended.clone();
+        all.ended = ended.map(|why| (self.pair.now() - begin, why));
         all
     }
 
     /// O que chegou às duas pontas.
-    fn hear(&mut self, all: &mut Stretch, steady: bool) {
+    fn hear(&mut self, all: &mut Stretch, steady: bool, begin: Duration) {
         let (mut motion, mut keys, mut ages) =
             (Samples::default(), Samples::default(), Samples::default());
         let packets: Vec<_> = self.pair.b.packets().collect();
@@ -308,6 +354,10 @@ impl Rig {
             let result = match packet.body {
                 Body::Pulse(pulse) => {
                     self.b.health.on_pulse(at, &pulse);
+                    let felt = self.b.health.rtt().unwrap_or_default();
+                    if std::mem::replace(&mut self.felt, felt) != felt {
+                        self.policy.delay(start() + at, felt);
+                    }
                     continue;
                 }
                 Body::MotionAbsolute { .. } => self.inbound.motion(at, &packet, &mut |_| {}),
@@ -318,7 +368,9 @@ impl Rig {
                     self.inbound.input(&packet, &mut |_| {})
                 }
             };
-            result.expect("ordem");
+            if let Err(why) = result {
+                self.end(why);
+            }
             let applied = self.inbound.motion_applied();
             settle(&mut self.moves, applied, at, &mut motion);
             let applied = self.inbound.edge_applied();
@@ -330,6 +382,9 @@ impl Rig {
                 Body::Pulse(pulse) => {
                     if let Some(progress) = self.a.health.on_pulse(at, &pulse) {
                         self.a.flow.confirm_motion(progress.motion);
+                        if let Some(rtt) = self.a.health.rtt() {
+                            self.a.flow.pace(at, rtt);
+                        }
                     }
                 }
                 Body::Sync { counter } => self.a.health.on_sync(at, counter),
@@ -346,6 +401,7 @@ impl Rig {
                 continue;
             }
             ages.add(at - self.source.captured[number(&frame) as usize - 1]);
+            all.freeze = all.freeze.max(at - std::mem::replace(&mut self.seen, at));
         }
         let news = std::mem::take(&mut self.pair.b.log);
         for (at, event) in news {
@@ -355,16 +411,26 @@ impl Rig {
                     self.source.room = true;
                     self.policy.left(at);
                 }
-                LinkEvent::Budget(bits) => self.policy.budget(bits),
+                LinkEvent::Measure(measure) => {
+                    self.policy.budget(measure.budget);
+                    if let Some(delay) = measure.delay {
+                        self.policy.delay(at, delay);
+                    }
+                    self.adapt(all, begin);
+                }
                 LinkEvent::Refresh => {
                     self.source.key = true;
                     self.policy.refreshed(at);
                 }
                 LinkEvent::Up => {}
-                event => panic!("{event:?}"),
+                event => self.end(event),
             }
         }
+        if let Some(down) = self.pair.a.down() {
+            self.end(down);
+        }
         all.worst.extend(&motion);
+        all.worst_key.extend(&keys);
         if steady {
             all.motion.extend(&motion);
             all.keys.extend(&keys);
@@ -376,7 +442,9 @@ impl Rig {
     /// Quem controla: um mouse de 1000 Hz sem parar e uma tecla a cada quarenta milissegundos.
     fn control(&mut self) {
         let now = self.pair.now();
-        assert_eq!(self.a.health.stalled(now), None, "A parou em {now:?}");
+        if let Some(stall) = self.a.health.stalled(now) {
+            self.end(("A", stall));
+        }
         let x = (now.as_micros() as u32).wrapping_mul(1_000);
         self.a.flow.move_to(0, 0, x, !x);
         self.fresh.push(now);
@@ -404,7 +472,9 @@ impl Rig {
         out.extend(self.a.due(now, none));
         for packet in out {
             let bytes = packet.encode().expect("pacote").to_vec();
-            self.pair.send_a(packet.body.lane(), &bytes).expect("envia");
+            if let Err(why) = self.pair.send_a(packet.body.lane(), &bytes) {
+                self.end(why);
+            }
         }
     }
 
@@ -413,34 +483,60 @@ impl Rig {
         self.moves.extend(self.fresh.drain(..).map(|at| (seq, at)));
     }
 
+    /// O motor refaz as contas da imagem.
+    fn adapt(&mut self, all: &mut Stretch, begin: Duration) {
+        let now = self.pair.now();
+        let at = start() + now;
+        if let Some(choice) = self.policy.decide(at) {
+            self.source.choose(choice);
+            let shape = match choice {
+                Choice::Show(quality) => shape(quality),
+                Choice::Pause => None,
+                Choice::Hold => {
+                    all.holds.push(now - begin);
+                    self.pair.act(|_, b, now| b.hold(now));
+                    self.shape
+                }
+            };
+            if self.shape != shape {
+                self.shape = shape;
+                all.changes.push((now - begin, shape));
+            }
+        }
+        let most = self.policy.goal(at);
+        if let Some(first) = self.policy.restart() {
+            let pace = Pace { first, most };
+            self.pair.act(|_, b, now| b.pace(now, pace));
+        } else if self.goal != most {
+            self.pair.act(|_, b, now| b.seek(now, most));
+        }
+        self.goal = most;
+    }
+
     /// Quem recebe: responde aos pulsos, mede e mostra a tela.
     fn receive(&mut self, all: &mut Stretch, begin: Duration) {
         let now = self.pair.now();
-        self.inbound.check(now).expect("prazo");
-        assert_eq!(self.b.health.stalled(now), None, "B parou em {now:?}");
+        if let Err(why) = self.inbound.check(now) {
+            self.end(why);
+        }
+        if let Some(stall) = self.b.health.stalled(now) {
+            self.end(("B", stall));
+        }
         let applied = PeerProgress {
             edge: self.inbound.edge_applied(),
             motion: self.inbound.motion_applied(),
         };
         for packet in self.b.due(now, applied) {
             let bytes = packet.encode().expect("pacote").to_vec();
-            self.pair.send_b(packet.body.lane(), &bytes).expect("envia");
+            if let Err(why) = self.pair.send_b(packet.body.lane(), &bytes) {
+                self.end(why);
+            }
         }
         if !self.is_showing() {
             return;
         }
         if now.as_millis().is_multiple_of(TICK) {
-            let at = start() + now;
-            if let Some(rtt) = self.b.health.rtt() {
-                self.policy.delay(at, rtt);
-            }
-            let before = shape(self.policy.choice());
-            if let Some(choice) = self.policy.decide(at) {
-                self.source.choose(choice);
-                if shape(choice) != before {
-                    all.changes.push((now - begin, choice));
-                }
-            }
+            self.adapt(all, begin);
         }
         if let Some(frame) = self.source.turn(now) {
             self.policy.leaves(frame.at);
@@ -452,16 +548,15 @@ impl Rig {
     }
 }
 
-/// Cadência e tamanho, sem a taxa, que muda o tempo todo.
-fn shape(choice: Choice) -> Option<(u32, u32)> {
-    match choice {
-        Choice::Show(quality) => Some((quality.pixels, quality.rate)),
-        Choice::Pause => None,
-    }
+/// Cadência e tamanho, sem a taxa, que muda o tempo todo. Nada, se pausada.
+type Shape = Option<(u32, u32)>;
+
+fn shape(quality: Quality) -> Shape {
+    Some((quality.pixels, quality.rate))
 }
 
-fn name(choice: Choice) -> String {
-    match shape(choice) {
+fn name(shape: Shape) -> String {
+    match shape {
         None => "pausada".into(),
         Some((pixels, rate)) => {
             let height = (f64::from(pixels) * 9.0 / 16.0).sqrt().round();
@@ -476,10 +571,26 @@ struct Case {
     delay: Duration,
     jitter: Duration,
     loss: f64,
+    /// Quanto a rede guarda antes de descartar.
+    queue: Duration,
     /// Os dois sentidos dividem a mesma vazão.
     shared: bool,
     screen: Screen,
+    phases: &'static [(u64, u32)],
 }
+
+/// Um cabo ou uma internet boa, sem perdas.
+const CABLE: Case = Case {
+    name: "Cada sentido com a sua vazão",
+    seed: 1,
+    delay: Duration::from_millis(10),
+    jitter: Duration::from_millis(2),
+    loss: 0.0,
+    queue: Duration::from_millis(200),
+    shared: false,
+    screen: Screen::Moving,
+    phases: PHASES,
+};
 
 impl Case {
     fn conditions(&self, mbps: u64) -> Conditions {
@@ -488,7 +599,7 @@ impl Case {
             jitter: self.jitter,
             loss: self.loss,
             bandwidth: Some(mbps * 1_000_000),
-            queue: 200 * MS,
+            queue: self.queue,
             ..Conditions::default()
         }
     }
@@ -497,7 +608,7 @@ impl Case {
     fn rehearse(&self) -> [Vec<Stretch>; 2] {
         let result = [self.screen, Screen::Off].map(|screen| {
             let mut rig = Rig::new(self, screen);
-            PHASES.map(|phase| rig.run(self, phase)).into()
+            self.phases.iter().map(|p| rig.run(self, *p)).collect()
         });
         let table = self.table(&result);
         println!("{table}");
@@ -507,100 +618,174 @@ impl Case {
             let written = file.and_then(|mut file| file.write_all(table.as_bytes()));
             written.expect("relatório");
         }
+        for stretch in result.iter().flatten() {
+            assert_eq!(stretch.ended, None, "{} Mbit/s", stretch.mbps);
+        }
         result
+    }
+
+    /// O mesmo, conferindo como a imagem termina cada fase.
+    fn ends(&self, expected: &[&[&str]]) {
+        let [with, without] = self.rehearse();
+        let p95 = |samples: &Samples| samples.summary().p95_us / 1e3;
+        for ((with, without), expected) in with.iter().zip(&without).zip(expected) {
+            let (which, shape) = (with.mbps, name(with.shape));
+            assert!(expected.contains(&shape.as_str()), "{which}: {shape}");
+            // Uma imagem que fica subindo e descendo cansa mais do que uma pior.
+            assert!(with.changes.len() <= 9, "{which}: {:?}", with.changes);
+            assert!(with.holds.len() <= 6, "{which}: {:?}", with.holds);
+            for (with, without) in [(&with.motion, &without.motion), (&with.keys, &without.keys)] {
+                let (with, without) = (p95(with), p95(without));
+                assert!(
+                    with <= without + 30.0,
+                    "{which}: {with} ms, e sem imagem {without} ms"
+                );
+            }
+        }
     }
 
     fn table(&self, [with, without]: &[Vec<Stretch>; 2]) -> String {
         let mut text = format!("### {}\n\n", self.name);
-        text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Quadros/s | Idade da imagem | Movimento | \
-                 Movimento sem imagem | Teclas | Teclas sem imagem | Pior movimento | Pacotes perdidos |\n";
-        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+        text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Freadas | Quadros/s | Idade da imagem | \
+                 Fila da rede | Movimento | Movimento sem imagem | Teclas | Teclas sem imagem | Pior fila | \
+                 Pior movimento | Pior tecla | Imagem congelada | Pacotes perdidos | Dados | Dados sem imagem |\n";
+        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
         let p95 = |samples: &Samples| match samples.is_empty() {
             true => "—".into(),
             false => format!("{:.1} ms", samples.summary().p95_us / 1e3),
         };
-        for (with, without) in with.iter().zip(without) {
+        for ((with, without), (_, seconds)) in with.iter().zip(without).zip(self.phases) {
+            let rate = |data: [u64; 2]| {
+                let [there, back] = data.map(|n| n * 8 / 1_000 / u64::from(*seconds));
+                format!("{there} + {back} kbit/s")
+            };
             let last = with.changes.last();
             let last = last.map_or("—".into(), |(at, _)| format!("{:.1} s", at.as_secs_f64()));
             let _ = writeln!(
                 text,
-                "| {} Mbit/s | {} | {last} | {} | {:.0} | {} | {} | {} | {} | {} | {:.0} ms | {} |",
+                "| {} Mbit/s | {} | {last} | {} | {} | {:.0} | {} | {} | {} | {} | {} | {} | {:.0} ms | \
+                 {:.0} ms | {:.0} ms | {:.0} ms | {} | {} | {} |",
                 with.mbps,
-                name(with.choice),
+                name(with.shape),
                 with.changes.len(),
+                with.holds.len(),
                 with.frames as f64 / STEADY.as_secs_f64(),
                 p95(&with.ages),
+                p95(&with.queue),
                 p95(&with.motion),
                 p95(&without.motion),
                 p95(&with.keys),
                 p95(&without.keys),
+                with.worst_queue.summary().max_us / 1e3,
                 with.worst.summary().max_us / 1e3,
+                with.worst_key.summary().max_us / 1e3,
+                with.freeze.as_secs_f64() * 1e3,
                 with.lost,
+                rate(with.data),
+                rate(without.data),
             );
         }
         for stretch in with {
             let steps = stretch.changes.iter();
-            let steps: Vec<_> = steps
-                .map(|(at, choice)| format!("{} em {:.1} s", name(*choice), at.as_secs_f64()))
+            let steps = steps.map(|(at, shape)| (*at, name(*shape)));
+            let holds = stretch.holds.iter().map(|at| (*at, "freada".into()));
+            let mut all: Vec<(Duration, String)> = steps.chain(holds).collect();
+            all.sort();
+            let all: Vec<_> = all
+                .iter()
+                .map(|(at, what)| format!("{what} em {:.2} s", at.as_secs_f64()))
                 .collect();
-            let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, steps.join(", "));
+            let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, all.join(", "));
+        }
+        for (which, stretches) in [("Com", with), ("Sem", without)] {
+            for stretch in stretches {
+                if let Some((at, why)) = &stretch.ended {
+                    let at = at.as_secs_f64();
+                    let _ = writeln!(
+                        text,
+                        "\n**{which} imagem, a {} Mbit/s, o controle acabou em {at:.1} s: {why}**",
+                        stretch.mbps
+                    );
+                }
+            }
         }
         text + "\n"
     }
 }
 
+const FULL: &str = "1080p60";
+const HALF: &str = "1080p30";
+const SMALL: &str = "900p30";
+const LEAST: &str = "720p30";
+const PAUSED: &str = "pausada";
+
 #[test]
 fn em_um_cabo_ou_na_internet() {
-    Case {
-        name: "Cada sentido com a sua vazão",
-        seed: 1,
-        delay: 10 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
-        shared: false,
-        screen: Screen::Moving,
-    }
-    .rehearse();
+    CABLE.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
 }
 
 #[test]
 fn no_wifi_os_dois_sentidos_dividem_o_ar() {
-    Case {
+    let case = Case {
         name: "Os dois sentidos dividem a vazão",
         seed: 2,
         delay: 2 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
         shared: true,
-        screen: Screen::Moving,
-    }
-    .rehearse();
+        ..CABLE
+    };
+    // A 1 Mbit/s, o teclado e o mouse já ocupam um terço, e o resto não basta para a menor imagem em movimento.
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL]]);
 }
 
 #[test]
 fn com_perda() {
-    Case {
-        name: "Com 1% de perda",
-        seed: 3,
-        delay: 20 * MS,
-        jitter: 10 * MS,
-        loss: 0.01,
-        shared: false,
-        screen: Screen::Moving,
+    for (seed, loss, name) in [(3, 0.01, "Com 1% de perda"), (5, 0.03, "Com 3% de perda")] {
+        let case = Case {
+            name,
+            seed,
+            loss,
+            delay: 20 * MS,
+            jitter: 10 * MS,
+            ..CABLE
+        };
+        case.ends(&[
+            &[FULL, HALF],
+            &[HALF, SMALL],
+            &[LEAST, PAUSED],
+            &[FULL, HALF],
+        ]);
     }
-    .rehearse();
+}
+
+#[test]
+fn com_uma_fila_curta() {
+    let case = Case {
+        name: "Fila de 30 ms",
+        seed: 6,
+        queue: 30 * MS,
+        ..CABLE
+    };
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL, HALF]]);
+}
+
+#[test]
+fn a_imagem_comeca_em_uma_rede_ruim() {
+    let case = Case {
+        name: "Começo a 2 Mbit/s",
+        seed: 7,
+        phases: &[(2, 20), (20, 30)],
+        ..CABLE
+    };
+    case.ends(&[&[SMALL, LEAST], &[FULL]]);
 }
 
 #[test]
 fn com_a_tela_parada() {
-    Case {
+    let case = Case {
         name: "Tela parada",
         seed: 4,
-        delay: 10 * MS,
-        jitter: 2 * MS,
-        loss: 0.0,
-        shared: false,
         screen: Screen::Still,
-    }
-    .rehearse();
+        ..CABLE
+    };
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
 }

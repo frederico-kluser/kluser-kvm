@@ -336,7 +336,7 @@ fn a_rede_estreita_segura_a_origem_e_e_medida() {
         }
     }
     let budget = pair.b.log.iter().rev().find_map(|(_, e)| match e {
-        LinkEvent::Budget(bits) => Some(*bits),
+        LinkEvent::Measure(measure) => Some(measure.budget),
         _ => None,
     });
     let budget = budget.expect("medida");

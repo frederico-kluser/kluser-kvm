@@ -7,7 +7,7 @@ use std::time::Duration;
 use comum::{A, B, Pair, lan, settings};
 use kkvm_lab::Conditions;
 use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, SendError, Sent, Settings, Subnet};
-use kkvm_wire::Lane;
+use kkvm_wire::{Lane, MAX_PACKET};
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -38,6 +38,51 @@ fn encerrar_avisa_o_outro_lado_sem_esperar_o_prazo() {
     assert_eq!(pair.b.down(), Some(Down::Remote));
     assert!(pair.now() - start < MS * 100, "{:?}", pair.now() - start);
     assert_eq!(pair.send_a(Lane::Input, b"x"), Err(SendError::NotUp));
+}
+
+/// Quando o SCTP desiste de uma mensagem, ele avisa o par a cada confirmação que chega, e cada aviso pede outra
+/// confirmação na hora. Com uma fila na rede, esse vaivém se sustentava sozinho e tomava a vazão toda.
+#[test]
+fn uma_fila_nao_poe_a_pilha_a_conversar_sozinha() {
+    let slow = |bandwidth| Conditions {
+        bandwidth: Some(bandwidth),
+        queue: MS * 200,
+        ..Conditions::default()
+    };
+    let mut pair = Pair::connected(1, slow(4_000_000));
+    pair.share_air();
+    // Um mouse de 1000 Hz. Devolve os bytes por milissegundo, nos dois sentidos.
+    let moves = |pair: &mut Pair, time: u32| {
+        let before = pair.a.data_bytes + pair.b.data_bytes;
+        for _ in 0..time {
+            let _ = pair.send_a(Lane::Motion, &[0; 48]);
+            pair.run(MS);
+        }
+        (pair.a.data_bytes + pair.b.data_bytes - before) / u64::from(time)
+    };
+    let usual = moves(&mut pair, 2_000);
+    pair.set(slow(100_000));
+    moves(&mut pair, 300);
+    pair.set(slow(4_000_000));
+    let after: Vec<_> = (0..20).map(|_| moves(&mut pair, 100)).collect();
+    let worst = after.iter().max().copied().unwrap_or_default();
+    assert!(worst < usual * 3, "de {usual} para {after:?}");
+}
+
+/// As três vias são da entrada e dos avisos: um quadro da tela não passa por nenhuma, nem por engano.
+#[test]
+fn nenhuma_via_leva_mais_do_que_um_pacote() {
+    for lane in Lane::ALL {
+        let mut pair = Pair::connected(1, Conditions::default());
+        assert_eq!(pair.send_b(lane, &[7; MAX_PACKET]), Ok(Sent::Queued));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 1);
+        let sent = pair.send_b(lane, &[7; MAX_PACKET + 1]);
+        assert_eq!(sent, Err(SendError::TooBig));
+        assert_eq!(pair.b.down(), Some(Down::Malformed));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 0);
+    }
 }
 
 /// Perder qualquer datagrama da abertura só atrasa. Cada lado fala assim que pode, como faz o programa, e o

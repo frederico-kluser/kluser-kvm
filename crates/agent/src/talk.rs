@@ -80,6 +80,9 @@ impl Talk {
         self.meet(now);
         if let Some(progress) = self.health.on_pulse(now, pulse) {
             self.flow.confirm_motion(progress.motion);
+            if let Some(rtt) = self.health.rtt() {
+                self.flow.pace(now, rtt);
+            }
         }
     }
 

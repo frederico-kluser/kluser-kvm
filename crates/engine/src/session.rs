@@ -600,7 +600,11 @@ impl Core {
                         } => session.image.push(frame, time, contiguous),
                         LinkEvent::Refresh => session.image.refresh(),
                         LinkEvent::Room => session.image.make_room(),
-                        LinkEvent::Budget(budget) => session.image.spend(budget),
+                        LinkEvent::Measure(measure) => {
+                            if let Some(wire) = &mut session.wire {
+                                self.dirty |= session.image.measure(measure, wire);
+                            }
+                        }
                         LinkEvent::Up | LinkEvent::Down(_) | LinkEvent::Packet(..) => {}
                     }
                 }
