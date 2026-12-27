@@ -253,7 +253,7 @@ impl Core {
             nickname: session.nickname.clone(),
             stage,
             grants: session.grants,
-            proven: self.machine.view().session.is_some_and(|s| s.exit_proven),
+            proven: self.has_proven(),
             rehearsal: session.rehearsal,
             waiting: session.waiting,
             mode: session.mode,
@@ -263,6 +263,15 @@ impl Core {
             until: self.machine.next_deadline().map(|at| self.clock.at(at)),
             since: session.since,
         })
+    }
+
+    /// Se a tecla de saída foi comprovada e nenhum ensaio começou depois.
+    fn has_proven(&self) -> bool {
+        let last = |s: &Session| {
+            s.role == Role::Receiver || matches!(s.rehearsal, Some(Rehearsal::Proven))
+        };
+        self.machine.view().session.is_some_and(|s| s.exit_proven)
+            && self.session.as_ref().is_some_and(last)
     }
 
     /// Se quem controla este computador pode estar por trás de um clique na janela.
@@ -350,7 +359,7 @@ impl Core {
             let proposing = propose(client, granted, interface, me, epoch.get(), clock);
             session.talk = Talk::Calling {
                 _task: Task::spawn(async move {
-                    let _ = inside.send(Inside::Agreed(epoch, proposing.await));
+                    let _ = inside.send(Inside::Agreed(epoch, Box::new(proposing.await)));
                 }),
             };
         }
@@ -676,16 +685,26 @@ impl Core {
 
     /// Ensaia a tecla de saída.
     pub(crate) fn rehearse(&mut self) {
-        let waiting = |s: &Session| s.open && s.role == Role::Controller;
-        if self.machine.state() == State::Ready && self.session.as_ref().is_some_and(waiting) {
-            self.order_agent(Order::Rehearse);
+        if self.machine.state() != State::Ready {
+            return;
+        }
+        if let Some(session) = &mut self.session
+            && session.open
+            && session.role == Role::Controller
+            && !matches!(
+                session.rehearsal,
+                Some(Rehearsal::Listening | Rehearsal::Pressed)
+            )
+        {
+            session.rehearsal = None;
+            session.order(Order::Rehearse);
         }
     }
 
     /// Começa a controlar. Sem conexão ou sem ensaio, nada acontece.
     pub(crate) fn arm(&mut self, mode: PointerMode) {
         let controls = |s: &Session| s.role == Role::Controller;
-        if !self.session.as_ref().is_some_and(controls) || !self.focused {
+        if !self.session.as_ref().is_some_and(controls) || !self.has_proven() || !self.focused {
             return;
         }
         let effects = self.machine.handle(self.clock.mono(), Step::Arm);

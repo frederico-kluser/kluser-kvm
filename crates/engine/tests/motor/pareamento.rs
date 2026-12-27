@@ -1,8 +1,6 @@
 //! Pareamento entre dois motores completos.
 
-mod bancada;
-
-use bancada::{Side, connect, until};
+use crate::bancada::{Side, connect, until};
 use kkvm_engine::{Command, Failure, Notice, Standing};
 use kkvm_lan_signaling::LanError;
 use kkvm_pairing::PairingError;

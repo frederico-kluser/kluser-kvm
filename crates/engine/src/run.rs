@@ -40,7 +40,7 @@ pub(crate) enum Inside {
     Met(u32, Result<Met, Failure>),
     Decided(u32, SocketAddr, Result<Vec<u8>, LanError>),
     Answered(Epoch, Result<Accepted, Failure>),
-    Agreed(Epoch, Result<(Agreement, Wire), Failure>),
+    Agreed(Epoch, Box<Result<(Agreement, Wire), Failure>>),
     Identified(String, Result<PeerId, LanError>),
     Networks(Vec<Interface>),
     /// Quantas teclas outro processo não conseguiu soltar.
@@ -279,7 +279,7 @@ impl Core {
             Inside::Met(ticket, met) => self.met(ticket, met),
             Inside::Decided(ticket, address, answer) => self.host_decided(ticket, address, answer),
             Inside::Answered(epoch, answer) => self.answered(epoch, answer),
-            Inside::Agreed(epoch, result) => self.agreed(epoch, result),
+            Inside::Agreed(epoch, result) => self.agreed(epoch, *result),
             Inside::Identified(instance, who) => {
                 if let Some(search) = &mut self.search {
                     search.identified(&instance, who);

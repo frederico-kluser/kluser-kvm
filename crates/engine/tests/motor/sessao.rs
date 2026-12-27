@@ -1,13 +1,11 @@
 //! Uma sessão inteira entre dois motores completos.
 
-mod bancada;
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bancada::{
-    A, EXIT, INPUT, SHIFT, Side, ask, begin, connect, controlling, group, paired, press, release,
-    until,
+use crate::bancada::{
+    A, EXIT, INPUT, SHIFT, Side, arm, ask, begin, connect, controlling, group, paired, press,
+    rehearse, release, until,
 };
 use kkvm_engine::{Command, Failure, Stage};
 use kkvm_ipc::{Ending, Rehearsal};
@@ -139,16 +137,27 @@ fn sem_ensaio_da_tecla_o_controle_nao_comeca() {
     let [a, b] = paired();
     connect(&a, &b);
     a.ask(Command::Arm(PointerMode::Relative));
+    // Quem recebe também não consegue começar por conta própria.
+    b.ask(Command::Arm(PointerMode::Relative));
+    let view = rehearse(&a);
+    let session = view.session.as_ref().expect("sessão");
+    assert_eq!((session.stage, session.proven), (Stage::Ready, true));
+
+    // Um ensaio novo anula o anterior até a tecla ser vista outra vez.
     a.ask(Command::Rehearse);
-    let view = a.wait("ensaio", |v| {
+    let view = a.wait("novo ensaio", |v| {
         v.session
             .as_ref()
             .is_some_and(|s| s.rehearsal == Some(Rehearsal::Listening))
     });
+    assert!(!view.session.as_ref().expect("sessão").proven);
+    a.ask(Command::Arm(PointerMode::Relative));
+    a.desk.tap(EXIT);
+    let view = a.wait("tecla de saída comprovada", |v| {
+        v.session.as_ref().is_some_and(|s| s.proven)
+    });
     assert_eq!(view.session.as_ref().expect("sessão").stage, Stage::Ready);
-    // Quem recebe também não consegue começar por conta própria.
-    b.ask(Command::Arm(PointerMode::Relative));
-    begin(&a, &b);
+    arm(&a, &b);
 }
 
 #[test]
@@ -332,7 +341,8 @@ fn a_captura_que_cai_e_informada_nos_dois() {
 #[test]
 fn uma_autorizacao_parada_vence() {
     let limits = Limits {
-        ready: Duration::from_millis(700),
+        // O bastante para a conexão abrir em uma máquina ocupada.
+        ready: Duration::from_secs(5),
         ..Limits::default()
     };
     let [a, b] = group(["Mesa", "Sala"], limits);

@@ -287,8 +287,8 @@ pub fn connect(a: &Side, b: &Side) {
     a.wait_stage(Stage::Ready);
 }
 
-/// Ensaia a tecla de saída e começa.
-pub fn begin(a: &Side, b: &Side) {
+/// Ensaia a tecla de saída.
+pub fn rehearse(a: &Side) -> Arc<Snapshot> {
     a.ask(Command::Rehearse);
     a.wait("ensaio", |v| {
         v.session
@@ -298,7 +298,17 @@ pub fn begin(a: &Side, b: &Side) {
     a.desk.tap(EXIT);
     a.wait("tecla de saída comprovada", |v| {
         v.session.as_ref().is_some_and(|s| s.proven)
-    });
+    })
+}
+
+/// Ensaia a tecla de saída e começa.
+pub fn begin(a: &Side, b: &Side) {
+    rehearse(a);
+    arm(a, b);
+}
+
+/// Começa, com a tecla já comprovada.
+pub fn arm(a: &Side, b: &Side) {
     a.ask(Command::Arm(PointerMode::Relative));
     a.wait_stage(Stage::Active);
     b.wait_stage(Stage::Active);
