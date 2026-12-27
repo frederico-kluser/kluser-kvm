@@ -15,7 +15,7 @@ use crate::Fence;
 use crate::arq::{self, Arq, Broken};
 
 use images::Images;
-pub use images::{Pace, TrackError};
+pub use images::{Measure, Pace, TrackError};
 
 mod images;
 
@@ -116,7 +116,7 @@ pub enum Down {
     PathLost,
     /// O par abriu um canal fora do combinado.
     ExtraChannel,
-    /// Mensagem fora do formato.
+    /// Mensagem fora do formato, daqui ou do par.
     Malformed,
     /// O par parou de confirmar a entrada.
     Stalled,
@@ -149,8 +149,8 @@ pub enum LinkEvent {
     Refresh,
     /// O último quadro terminou de sair, e cabe outro.
     Room,
-    /// Quanto a rede parece aguentar, em bits por segundo.
-    Budget(u32),
+    /// Como está o caminho dos quadros. Vem o tempo todo, enquanto este lado pode mostrar a tela.
+    Measure(Measure),
     /// A conexão terminou. Nada mais chega depois disto.
     Down(Down),
 }
@@ -171,6 +171,9 @@ pub enum SendError {
     NotUp,
     /// A via confiável acumulou mais do que o limite. A conexão foi encerrada.
     Overload,
+    /// Maior do que um pacote. As vias só levam entrada e avisos, e um quadro da tela não passa por elas nem por
+    /// engano. A conexão foi encerrada.
+    TooBig,
 }
 
 /// Contagens da conexão. Nenhuma identifica conteúdo.
@@ -224,12 +227,18 @@ pub struct Offered {
 /// Canais combinados por fora: os dois lados os criam com o mesmo número, e nenhum é negociado
 /// depois. Assim, qualquer abertura vinda do par é uma violação.
 ///
-/// Nenhum usa a retransmissão do SCTP. A via de entrada tem a sua, em [`crate::arq`].
+/// Nenhum depende da retransmissão do SCTP: a via de entrada tem a sua, em [`crate::arq`], e nas outras cada mensagem
+/// substitui a anterior. Mas a escolha dele importa. Se ele desistisse na primeira falta, uma fila na rede o faria
+/// trocar avisos de desistência e confirmações sem parar, até tomar toda a vazão. Se não desistisse nunca, uma
+/// mensagem perdida duas vezes seguraria as outras por um segundo ou mais. Com o prazo em que a sessão acabaria de
+/// qualquer jeito, nenhum dos dois acontece.
 fn channel(lane: Lane) -> ChannelConfig {
     ChannelConfig {
         label: lane.label().into(),
         ordered: false,
-        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        reliability: Reliability::MaxPacketLifetime {
+            lifetime: arq::PATIENCE.as_millis() as u16,
+        },
         negotiated: Some(lane as u16),
         protocol: String::new(),
     }
@@ -486,6 +495,10 @@ impl Link {
         }
         if !self.up {
             return Err(SendError::NotUp);
+        }
+        if bytes.len() > MAX_PACKET {
+            self.end(Down::Malformed);
+            return Err(SendError::TooBig);
         }
         if lane == Lane::Input {
             let Some(message) = self.arq.push(now, bytes).map(<[u8]>::to_vec) else {

@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kkvm_ipc::{Order, Sight, View};
-use kkvm_media::{Closer, Coded, End, Quality, Shared, Sharing, Watched, Watching};
+use kkvm_media::{Adaptation, Choice, Closer, Coded, End, Shared, Sharing, Watched, Watching};
 use kkvm_net::Wire;
 use kkvm_platform::Monitor;
 use kkvm_session::{Cause, Event as Step, Role, State, Video};
-use kkvm_transport::Pace;
+use kkvm_transport::{Measure, Pace};
 use kkvm_wire::{Area, Body, Format, Formats, PointerMode, Showing, VideoEnd, VideoStep};
 
 use crate::run::Core;
@@ -25,10 +25,10 @@ const FIRST: Duration = Duration::from_secs(10);
 /// Quem mostra repete uma tela parada quatro vezes por segundo. Depois deste silêncio, o que está na janela
 /// pode não ser mais o que acontece lá.
 const STALE: Duration = Duration::from_secs(1);
-/// Quanto a imagem pode ocupar da rede.
+/// O que se supõe da rede até medir. A procura por mais começa daí.
 const PACE: Pace = Pace {
     first: 8_000_000,
-    most: 20_000_000,
+    most: 8_000_000,
 };
 /// Quando os monitores de quem recebe mudam, a captura e o processo de entrada de lá notam cada um a seu tempo.
 /// Até os dois concordarem, o lugar da imagem pode ser o de outro monitor.
@@ -50,6 +50,7 @@ pub(crate) struct Image {
 }
 
 #[derive(Default)]
+#[expect(clippy::large_enum_variant, reason = "só existe um por sessão")]
 enum Work {
     #[default]
     Nothing,
@@ -65,6 +66,8 @@ enum Work {
 
 struct Show {
     sharing: Sharing,
+    /// Quanto pedir ao codificador.
+    adaptation: Adaptation,
     closer: Closer,
     format: Format,
     stage: ImageStage,
@@ -73,6 +76,10 @@ struct Show {
     unanswered: u32,
     /// Cabe mais um quadro na conexão.
     room: bool,
+    /// Até quantos bits por segundo a conexão procura.
+    goal: u32,
+    /// A última ida e volta do teclado e do mouse.
+    felt: Duration,
 }
 
 struct Watch {
@@ -154,9 +161,10 @@ impl Image {
     }
 
     /// Quem assiste perdeu um quadro.
-    pub fn refresh(&self) {
-        if let Work::Showing(show) = &self.work {
+    pub fn refresh(&mut self) {
+        if let Work::Showing(show) = &mut self.work {
             show.sharing.refresh();
+            show.adaptation.refreshed(Instant::now());
         }
     }
 
@@ -164,17 +172,78 @@ impl Image {
     pub fn make_room(&mut self) {
         if let Work::Showing(show) = &mut self.work {
             show.room = true;
+            show.adaptation.left(Instant::now());
         }
     }
 
-    /// A rede parece aguentar esta quantidade de bits por segundo.
-    pub fn spend(&self, budget: u32) {
-        if let Work::Showing(show) = &self.work {
-            show.sharing.tune(Quality {
-                bitrate: budget.min(Quality::FULL.bitrate),
-                ..Quality::FULL
-            });
+    /// Como está o caminho até quem assiste. Se ele se encheu, a imagem para agora. Devolve se a pessoa vê
+    /// diferença.
+    pub fn measure(&mut self, measure: Measure, wire: &mut Wire) -> bool {
+        let Work::Showing(show) = &mut self.work else {
+            return false;
+        };
+        show.adaptation.budget(measure.budget);
+        show.adaptation.loss(Instant::now(), measure.loss);
+        if let Some(delay) = measure.delay {
+            show.adaptation.delay(Instant::now(), delay);
         }
+        show.adapt(wire)
+    }
+
+    /// Ida e volta do teclado e do mouse. Enquanto nenhuma imagem sai, é a única notícia do caminho.
+    pub fn feel(&mut self, delay: Duration) {
+        if let Work::Showing(show) = &mut self.work
+            // Sem resposta nova, a última vem de novo.
+            && std::mem::replace(&mut show.felt, delay) != delay
+        {
+            show.adaptation.delay(Instant::now(), delay);
+        }
+    }
+}
+
+impl Show {
+    /// Põe um quadro na conexão.
+    fn send(&mut self, frame: &Coded, wire: &mut Wire) {
+        self.adaptation.leaves(frame.at);
+        self.room = wire.show(frame);
+        if self.room {
+            self.adaptation.left(Instant::now());
+        }
+    }
+
+    /// Refaz as contas do que a rede e este computador aguentam. Devolve se a pessoa vê diferença.
+    fn adapt(&mut self, wire: &mut Wire) -> bool {
+        // Antes de a imagem começar não há o que medir, e depois de uma pausa ela só volta por aqui.
+        if !matches!(self.stage, ImageStage::Live | ImageStage::Stalled) {
+            return false;
+        }
+        let now = Instant::now();
+        let choice = self.adaptation.decide(now);
+        let stage = match choice {
+            None => self.stage,
+            Some(Choice::Show(quality)) => {
+                self.sharing.tune(quality);
+                ImageStage::Live
+            }
+            Some(Choice::Hold) => {
+                self.sharing.pause();
+                wire.hold();
+                // Dura tão pouco que avisar só assustaria.
+                self.stage
+            }
+            Some(Choice::Pause) => {
+                self.sharing.pause();
+                ImageStage::Stalled
+            }
+        };
+        let goal = self.adaptation.goal(now);
+        if let Some(first) = self.adaptation.restart() {
+            wire.pace(Pace { first, most: goal });
+        } else if self.goal != goal {
+            wire.seek(goal);
+        }
+        self.goal = goal;
+        std::mem::replace(&mut self.stage, stage) != stage
     }
 }
 
@@ -366,12 +435,15 @@ impl Core {
         let (sharing, outlet) = Sharing::new();
         session.image.work = Work::Showing(Show {
             sharing,
+            adaptation: Adaptation::default(),
             closer: studio.share(format, outlet),
             format,
             stage: ImageStage::Choosing,
             area: None,
             unanswered: 0,
             room: true,
+            goal: PACE.most,
+            felt: Duration::ZERO,
         });
     }
 
@@ -384,7 +456,7 @@ impl Core {
                     && let Some(wire) = &mut session.wire
                     && let Work::Showing(show) = &mut session.image.work
                 {
-                    show.room = wire.show(&frame);
+                    show.send(&frame, wire);
                 }
             }
             Shared::Chosen(area) => self.show_image(area),
@@ -502,13 +574,21 @@ impl Core {
         }
     }
 
-    /// Confere se a imagem apareceu e continua em dia.
+    /// Confere se a imagem apareceu e continua em dia, e se dá para mostrá-la assim.
     pub(crate) fn check_image(&mut self) {
         let Some(session) = &mut self.session else {
             return;
         };
-        let Work::Watching(watch) = &mut session.image.work else {
-            return;
+        let watch = match &mut session.image.work {
+            Work::Watching(watch) => watch,
+            Work::Showing(show) => {
+                // Um quadro que não termina de sair não traz medida nova nenhuma.
+                if let Some(wire) = &mut session.wire {
+                    self.dirty |= show.adapt(wire);
+                }
+                return;
+            }
+            Work::Nothing | Work::Asked | Work::Queued(_) => return,
         };
         let stage = match watch.watching.last() {
             None if watch.since.elapsed() > FIRST => return self.image_over(ImageEnd::Late),

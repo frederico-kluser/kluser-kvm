@@ -27,6 +27,11 @@ impl Samples {
         self.0.push(sample);
     }
 
+    /// Acrescenta todas as de outra coleção.
+    pub fn extend(&mut self, other: &Self) {
+        self.0.extend(&other.0);
+    }
+
     /// Quantidade de amostras.
     pub fn len(&self) -> usize {
         self.0.len()

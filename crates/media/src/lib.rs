@@ -9,14 +9,18 @@
 //!   seguintes são descartados até o próximo que se decodifica sozinho.
 //!
 //! O que a pessoa vê fica em um [`Screen`], com uma única imagem. Encerrado, ele a apaga e não aceita outra.
+//!
+//! Quanto pedir ao codificador é decidido por [`Adaptation`], a partir do que se mede na rede e na saída.
 
 #![forbid(unsafe_code)]
 
+mod adaptation;
 mod frame;
 mod picture;
 mod share;
 mod watch;
 
+pub use adaptation::{Adaptation, Choice};
 pub use frame::{Coded, Quality, fit};
 pub use kkvm_wire::{Area, Format, Formats};
 pub use picture::{Colors, Layout, Matrix, Picture, Plane, Planes};
