@@ -13,9 +13,12 @@ use std::time::{Duration, Instant};
 use apoio::desktop::Bus;
 use apoio::logind::{LEAVING, Logind};
 use apoio::x::{
-    App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Saboteur, Server, WIDTH,
+    App, CODE_A, CODE_B, CODE_BACKSPACE, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Saboteur, Server,
+    WIDTH,
 };
-use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, libraries, recorder, report, until, witness};
+use apoio::{
+    A, B, BACKSPACE, F8, Local, PATIENCE, SHIFT, Seen, libraries, recorder, report, until, witness,
+};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
 use kkvm_platform::{
     Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, Held,
@@ -23,8 +26,9 @@ use kkvm_platform::{
     SessionKind, Tap, TapState, Verdict,
 };
 use kkvm_platform_linux::detect::Environment;
+use tokio::runtime::Runtime;
 use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
-use x11rb::protocol::xproto::{ConnectionExt as _, GrabMode, GrabStatus, ModMask};
+use x11rb::protocol::xproto::{ConnectionExt as _, GrabStatus, ModMask};
 
 const NEW: Option<bool> = Some(false);
 const CONTROL: CaptureOptions = CaptureOptions {
@@ -374,6 +378,145 @@ fn saida_mantida_so_custa_a_primeira_outra_tecla() {
     until("fim da cauda", || gate.tail_finished());
 }
 
+/// A pessoa segura uma tecla, e o controle acaba por outro motivo. O servidor continua a repeti-la,
+/// agora para a janela em foco, que nunca a viu descer.
+#[test]
+fn tecla_mantida_no_fim_nao_repete_aqui() {
+    let Some(server) = Server::repeating() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    // Um atalho de outro programa com a mesma tecla não desfaz a proteção.
+    let other = server.client();
+    other.shortcut(ModMask::CONTROL, CODE_BACKSPACE);
+    let (mut capture, gate, mut reader) = controlling(&server);
+    app.received();
+    hands.press(CODE_BACKSPACE);
+    until("tecla enviada", || {
+        let mut sent = 0;
+        reader.drain(&mut |_| sent += 1);
+        sent > 0
+    });
+    // O outro computador encerra, na ordem em que o processo faz.
+    assert!(gate.disengage(ExitCause::Requested));
+    capture.release();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(app.received(), [], "o aplicativo não vê nenhuma repetição");
+    // Outra tecla interrompe a repetição e só ela se perde. O uso local já voltou.
+    hands.tap(CODE_B);
+    until("teclado livre", || {
+        other.try_keyboard() == GrabStatus::SUCCESS
+    });
+    other.ungrab();
+    app.received();
+    hands.tap(CODE_B);
+    assert_eq!(app.until(Got::Release(CODE_B))[0], Got::Press(CODE_B));
+
+    hands.release(CODE_BACKSPACE);
+    until("fim da cauda", || gate.tail_finished());
+    until("tecla local de novo", || {
+        hands.tap(CODE_BACKSPACE);
+        app.received().contains(&Got::Press(CODE_BACKSPACE))
+    });
+    capture.stop();
+}
+
+/// A tecla desce com o teclado ainda preso, e a devolução vem de outra thread antes de a captura
+/// notar.
+#[test]
+fn tecla_apertada_no_instante_do_fim_nao_repete_aqui() {
+    let Some(server) = Server::repeating() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap.clone()).unwrap();
+    log.engaged();
+    let busy = tap.busy();
+    hands.button(1, true);
+    log.until(Seen::Button(1, Phase::Down));
+    hands.button(1, false);
+    hands.press(CODE_BACKSPACE);
+    capture.release();
+    drop(busy);
+    app.assert_quiet(CODE_BACKSPACE);
+    hands.release(CODE_BACKSPACE);
+    until("tecla local de novo", || {
+        hands.tap(CODE_BACKSPACE);
+        app.received().contains(&Got::Press(CODE_BACKSPACE))
+    });
+}
+
+#[test]
+fn tecla_mantida_quando_a_captura_cai_para_de_repetir() {
+    let Some(server) = Server::repeating() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    hands.press(CODE_BACKSPACE);
+    log.until(down(BACKSPACE));
+    hide_capture(&server);
+    assert_eq!(log.lost(), DeviceError::Lost);
+    app.assert_quiet(CODE_BACKSPACE);
+    // A soltura ainda chega: é por ela que o processo sabe que a cauda acabou.
+    hands.release(CODE_BACKSPACE);
+    assert_eq!(log.until(up(BACKSPACE)), [up(BACKSPACE)]);
+    capture.stop();
+    assert!(log.rest().is_empty(), "nada retoma sozinho");
+}
+
+/// Um teclado e um mouse no mesmo cabo saem juntos. Quando a soltura é lida, o teclado já não existe
+/// para o servidor.
+#[test]
+fn soltura_de_um_teclado_desligado_ainda_chega() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let hands = Hands::on(&server);
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap.clone()).unwrap();
+    log.engaged();
+    let busy = tap.busy();
+    hands.press(CODE_A);
+    log.until(down(A));
+    hands.button(1, true);
+    hands.unplug();
+    drop(busy);
+    let button = |phase| Seen::Button(1, phase);
+    assert_eq!(
+        log.until(up(A)),
+        [button(Phase::Down), button(Phase::Up), up(A)]
+    );
+}
+
+/// O servidor desfaz só o grab do ponteiro quando a nossa janela fica fora da tela.
+#[test]
+fn tela_que_muda_de_tamanho_encerra() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    hands.motion(WIDTH, HEIGHT);
+    until("canto", || other.pointer() == (WIDTH - 1, HEIGHT - 1));
+    let mut capture = server.platform().capture().unwrap();
+    for (width, height) in [(WIDTH / 2, HEIGHT / 2), (WIDTH, HEIGHT)] {
+        let (tap, log) = recorder();
+        capture.start(CONTROL, tap).unwrap();
+        log.engaged();
+        if !server.resize(width, height) {
+            return;
+        }
+        assert_eq!(log.lost(), DeviceError::Lost, "{width}x{height}");
+        server.client().assert_free();
+    }
+}
+
 #[test]
 fn saida_por_tecla_fabricada_nao_tranca_ninguem() {
     let Some(server) = Server::start() else {
@@ -517,25 +660,14 @@ fn tecla_de_saida_de_outro_programa_e_recusada() {
         return;
     };
     let other = server.client();
-    let grab = |modifiers| {
-        let asked = other.conn.grab_key(
-            false,
-            other.root,
-            modifiers,
-            CODE_F8,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        );
-        asked.unwrap().check().unwrap();
-    };
     let (tap, log) = recorder();
     let mut capture = server.platform().capture().unwrap();
     // Um atalho com modificador, comum em desktops, não atrapalha.
-    grab(ModMask::CONTROL);
+    other.shortcut(ModMask::CONTROL, CODE_F8);
     capture.start(REHEARSAL, tap.clone()).unwrap();
     log.engaged();
     capture.stop();
-    grab(ModMask::from(0u16));
+    other.shortcut(ModMask::from(0u16), CODE_F8);
     assert_eq!(
         capture.start(REHEARSAL, tap.clone()),
         Err(DeviceError::Busy)
@@ -544,21 +676,26 @@ fn tecla_de_saida_de_outro_programa_e_recusada() {
     server.client().assert_free();
 }
 
+/// Esconde a janela que prende a entrada, o que também desfaz os grabs dela.
+fn hide_capture(server: &Server) {
+    let other = server.client();
+    let windows = other.windows();
+    let (window, _) = windows.iter().find(|(_, width)| *width == 1).unwrap();
+    other.conn.unmap_window(*window).unwrap().check().unwrap();
+}
+
 #[test]
 fn janela_escondida_por_outro_programa_encerra() {
     let Some(server) = Server::start() else {
         return;
     };
-    let other = server.client();
     let (tap, log) = recorder();
     let mut capture = server.platform().capture().unwrap();
     capture.start(CONTROL, tap).unwrap();
     log.engaged();
-    let windows = other.windows();
-    let (window, _) = windows.iter().find(|(_, width)| *width == 1).unwrap();
-    other.conn.unmap_window(*window).unwrap().check().unwrap();
+    hide_capture(&server);
     assert_eq!(log.lost(), DeviceError::Lost);
-    other.assert_free();
+    server.client().assert_free();
     capture.release();
     capture.stop();
     assert!(log.rest().is_empty(), "nada retoma sozinho");
@@ -595,38 +732,71 @@ fn queda_do_servidor_encerra_sem_prender_ninguem() {
     drop(injector);
 }
 
-/// O servidor X11 é de verdade, e o logind é simulado.
+/// Captura e observação em curso, até `end` tirar a sessão da pessoa. O servidor X11 é de verdade, e
+/// o logind é simulado. Uma tecla fica mantida o tempo todo.
+fn session_ends(name: &str, held: u8, end: impl FnOnce(&Runtime, &Logind, &mut Bus)) {
+    let (Some(server), Some(mut bus)) = (Server::repeating(), Bus::start()) else {
+        return;
+    };
+    let runtime = Runtime::new().unwrap();
+    let logind = Logind::start(&runtime, &bus.address, true, false);
+    let platform = kkvm_platform_linux::open(Environment {
+        system_bus: Some(bus.address.clone()),
+        ..server.environment()
+    });
+    let (tap, log) = recorder();
+    let mut capture = platform.capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    logind.watched();
+    let mut watch = platform.local_watch().unwrap();
+    let (sink, seen) = witness();
+    watch.start(sink).unwrap();
+    logind.watched();
+    let hands = Hands::on(&server);
+    hands.press(held);
+    assert!(matches!(
+        seen.recv_timeout(PATIENCE),
+        Ok(Local::Key(_, Phase::Down))
+    ));
+    log.until(match held {
+        CODE_F8 => Seen::State(TapState::Disengaged),
+        _ => down(A),
+    });
+    // Tempo para a repetição começar.
+    std::thread::sleep(Duration::from_millis(100));
+
+    end(&runtime, &logind, &mut bus);
+    assert_eq!(log.lost(), DeviceError::SessionChanged, "{name}");
+    // Quem vai desbloquear a tela já tem o teclado quando o aviso chega.
+    server.client().assert_free();
+    assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::SessionChanged));
+    capture.stop();
+    watch.stop();
+    assert!(log.rest().is_empty() && seen.try_iter().next().is_none());
+}
+
 #[test]
 fn bloqueio_troca_e_suspensao_devolvem_o_teclado_e_encerram() {
     for event in LEAVING {
-        let (Some(server), Some(bus)) = (Server::start(), Bus::start()) else {
-            return;
-        };
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let logind = Logind::start(&runtime, &bus.address, true, false);
-        let platform = kkvm_platform_linux::open(Environment {
-            system_bus: Some(bus.address.clone()),
-            ..server.environment()
+        session_ends(&format!("{event:?}"), CODE_A, |runtime, logind, _| {
+            logind.emit(runtime, event);
         });
-        let (tap, log) = recorder();
-        let mut capture = platform.capture().unwrap();
-        capture.start(CONTROL, tap).unwrap();
-        log.engaged();
-        logind.watched();
-        let mut watch = platform.local_watch().unwrap();
-        let (sink, seen) = witness();
-        watch.start(sink).unwrap();
-        logind.watched();
-
-        logind.emit(&runtime, event);
-        assert_eq!(log.lost(), DeviceError::SessionChanged, "{event:?}");
-        // Quem vai desbloquear a tela já tem o teclado quando o aviso chega.
-        server.client().assert_free();
-        assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::SessionChanged));
-        capture.stop();
-        watch.stop();
-        assert!(log.rest().is_empty() && seen.try_iter().next().is_none());
     }
+}
+
+/// Mantida, a tecla de saída continua reservada, e cada repetição prenderia o teclado de novo.
+#[test]
+fn bloqueio_logo_depois_da_saida_tambem_devolve_o_teclado() {
+    session_ends("bloqueio", CODE_F8, |runtime, logind, _| {
+        logind.emit(runtime, LEAVING[0]);
+    });
+}
+
+/// Sem ele, ninguém mais avisaria de um bloqueio.
+#[test]
+fn queda_do_barramento_do_sistema_encerra() {
+    session_ends("queda", CODE_A, |_, _, bus| bus.kill());
 }
 
 #[test]
@@ -634,7 +804,7 @@ fn com_a_sessao_ja_bloqueada_o_teclado_volta_logo() {
     let (Some(server), Some(bus)) = (Server::start(), Bus::start()) else {
         return;
     };
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let runtime = Runtime::new().unwrap();
     let _logind = Logind::start(&runtime, &bus.address, true, true);
     let platform = kkvm_platform_linux::open(Environment {
         system_bus: Some(bus.address.clone()),
@@ -756,8 +926,16 @@ fn move_o_ponteiro_com_fracao_e_por_monitor() {
         injector.move_by(100, 25).unwrap();
     }
     until("fração acumulada", || other.pointer() == (100, 25));
+    // Um total enorme custa um pedido, e o que ele não anda é esquecido.
+    other.watch_motion();
     injector.move_by(-1_000_000 * 256, 40_000 * 256).unwrap();
     until("deslocamento enorme", || other.pointer() == (0, HEIGHT - 1));
+    assert_eq!(other.motions(), 1);
+    injector.move_by(i64::MAX - 255, i64::MIN).unwrap();
+    until("deslocamento máximo", || other.pointer() == (WIDTH - 1, 0));
+    assert_eq!(other.motions(), 1);
+    injector.move_by(-256, 256).unwrap();
+    until("um pixel", || other.pointer() == (WIDTH - 2, 1));
 
     // Dois monitores declarados sobre a mesma tela, o principal à direita.
     let name = |text: &[u8]| {
@@ -968,29 +1146,50 @@ fn observacao_continua_com_o_teclado_preso_por_outro_programa() {
     assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::Key(F8, Phase::Down)));
 }
 
-/// Da pressão física da tecla de saída até outro programa conseguir o teclado.
+/// Da pressão física da tecla de saída até outro programa conseguir o teclado, sozinha e com outras
+/// mantidas, que são reservadas antes.
 #[test]
 fn saida_e_rapida() {
     let Some(server) = Server::start() else {
         return;
     };
     let (other, hands) = (server.client(), Hands::on(&server));
-    let mut spent = Vec::new();
-    for _ in 0..200 {
-        let (mut capture, gate, _reader) = controlling(&server);
-        let start = Instant::now();
-        hands.press(CODE_F8);
-        until("teclado livre", || {
-            other.try_keyboard() == GrabStatus::SUCCESS
-        });
-        spent.push(start.elapsed());
-        other.ungrab();
-        hands.release(CODE_F8);
-        until("fim da cauda", || gate.tail_finished());
-        capture.stop();
+    // Os atalhos de um desktop, que o servidor confere a cada reserva.
+    for code in 100..=200 {
+        for modifiers in [0x04u16, 0x08, 0x0C, 0x40, 0x41] {
+            other.shortcut(modifiers.into(), code);
+        }
     }
-    let p99 = report("X11, saída física até o teclado livre", spent).p99;
-    assert!(p99 < Duration::from_millis(50), "{p99:?}");
+    let alone = "X11, saída física até o teclado livre";
+    let along = "X11, o mesmo com três teclas mantidas";
+    for (what, held) in [
+        (alone, &[][..]),
+        (along, &[CODE_SHIFT, CODE_A, CODE_BACKSPACE]),
+    ] {
+        let mut spent = Vec::new();
+        for _ in 0..200 {
+            let (mut capture, gate, mut reader) = controlling(&server);
+            held.iter().for_each(|code| hands.press(*code));
+            let mut sent = 0;
+            until("teclas mantidas", || {
+                reader.drain(&mut |_| sent += 1);
+                sent == held.len()
+            });
+            let start = Instant::now();
+            hands.press(CODE_F8);
+            until("teclado livre", || {
+                other.try_keyboard() == GrabStatus::SUCCESS
+            });
+            spent.push(start.elapsed());
+            other.ungrab();
+            hands.release(CODE_F8);
+            held.iter().for_each(|code| hands.release(*code));
+            until("fim da cauda", || gate.tail_finished());
+            capture.stop();
+        }
+        let p99 = report(what, spent).p99;
+        assert!(p99 < Duration::from_millis(50), "{p99:?}");
+    }
 }
 
 /// Quanto a guarda ocupa a thread que lê os eventos.

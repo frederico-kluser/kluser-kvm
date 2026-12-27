@@ -15,17 +15,18 @@ use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{
     self, ConnectionExt as _, DEVICE_BUTTON_PRESS_EVENT, DEVICE_BUTTON_RELEASE_EVENT,
     DEVICE_KEY_PRESS_EVENT, DEVICE_KEY_RELEASE_EVENT, DEVICE_MOTION_NOTIFY_EVENT,
+    XIChangePropertyAux, XIEventMask,
 };
 use x11rb::protocol::xproto::{
-    BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, CreateWindowAux, EventMask,
-    GrabMode, GrabStatus, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
-    Window, WindowClass,
+    AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, CreateWindowAux,
+    EventMask, GrabMode, GrabStatus, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+    MOTION_NOTIFY_EVENT, ModMask, PropMode, Window, WindowClass,
 };
 use x11rb::protocol::xtest::{self, ConnectionExt as _};
 use x11rb::rust_connection::RustConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME};
 
-use super::{PATIENCE, missing};
+use super::{PATIENCE, missing, until};
 
 pub const WIDTH: i32 = 1_280;
 pub const HEIGHT: i32 = 720;
@@ -34,7 +35,9 @@ pub const HEIGHT: i32 = 720;
 pub const CODE_A: u8 = 38;
 pub const CODE_B: u8 = 56;
 pub const CODE_SHIFT: u8 = 50;
+pub const CODE_BACKSPACE: u8 = 22;
 pub const CODE_F8: u8 = 74;
+pub const CODE_F9: u8 = 75;
 
 pub struct Server {
     child: Child,
@@ -98,6 +101,19 @@ impl Server {
 
     pub fn client(&self) -> Client {
         Client::connect(&self.display)
+    }
+
+    /// Muda o tamanho da tela com o `xrandr`, como faz quem troca de monitor. Falso sem ele.
+    pub fn resize(&self, width: i32, height: i32) -> bool {
+        let size = format!("{width}x{height}");
+        let mut xrandr = Command::new("xrandr");
+        // O Xvfb só tem o modo com que nasceu. Desligada a saída, a tela aceita qualquer tamanho.
+        xrandr.args(["--display", &self.display, "--output", "screen", "--off"]);
+        match xrandr.args(["--fb", &size]).status() {
+            Ok(status) => assert!(status.success(), "o xrandr recusou"),
+            Err(_) => return !missing("xrandr"),
+        }
+        true
     }
 
     /// Queda abrupta.
@@ -282,6 +298,34 @@ impl Client {
         self.ungrab();
     }
 
+    /// Reserva um atalho global, como um gerenciador de janelas.
+    pub fn shortcut(&self, modifiers: ModMask, code: u8) {
+        let (root, mode) = (self.root, GrabMode::ASYNC);
+        let asked = self.conn.grab_key(false, root, modifiers, code, mode, mode);
+        asked.unwrap().check().unwrap();
+    }
+
+    /// Passa a contar os movimentos que o servidor processa.
+    pub fn watch_motion(&self) {
+        let version = self.conn.xinput_xi_query_version(2, 2).unwrap();
+        version.reply().unwrap();
+        let mask = xinput::EventMask {
+            deviceid: xinput::Device::ALL_MASTER.into(),
+            mask: vec![XIEventMask::RAW_MOTION],
+        };
+        let asked = self.conn.xinput_xi_select_events(self.root, &[mask]);
+        asked.unwrap().check().unwrap();
+    }
+
+    /// Quantos vieram desde a última pergunta.
+    pub fn motions(&self) -> usize {
+        self.sync();
+        let events = std::iter::from_fn(|| self.conn.poll_for_event().unwrap());
+        events
+            .filter(|event| matches!(event, Event::XinputRawMotion(_)))
+            .count()
+    }
+
     /// Entrada fabricada pelo XTEST, como a de outros programas de automação.
     fn synthetic(&self, kind: u8, detail: u8, x: i16, y: i16) {
         self.conn
@@ -394,6 +438,20 @@ impl Hands {
         self.release(code);
     }
 
+    /// Desliga o mouse e, em seguida, o teclado, como quando os dois saem no mesmo cabo. O servidor
+    /// solta sozinho o que eles seguravam.
+    pub fn unplug(&self) {
+        let conn = &self.client.conn;
+        let enabled = conn.intern_atom(true, b"Device Enabled").unwrap();
+        let enabled = enabled.reply().unwrap().atom;
+        for device in [self.mouse, self.keyboard] {
+            let off = XIChangePropertyAux::Data8(vec![0]);
+            let (mode, kind) = (PropMode::REPLACE, AtomEnum::INTEGER.into());
+            let asked = conn.xinput_xi_change_property(device, mode, enabled, kind, 1, &off);
+            asked.unwrap().check().unwrap();
+        }
+    }
+
     pub fn button(&self, button: u8, down: bool) {
         let kind = if down {
             DEVICE_BUTTON_PRESS_EVENT
@@ -504,6 +562,19 @@ impl App {
             got.extend(Self::convert(event));
         }
         got
+    }
+
+    /// Uma tecla mantida deixa de repetir aqui, e não volta. O que já estava a caminho pode chegar.
+    pub fn assert_quiet(&self, code: u8) {
+        let repeats = |during| {
+            self.received();
+            std::thread::sleep(during);
+            self.received().contains(&Got::Press(code))
+        };
+        until("fim das repetições", || {
+            !repeats(Duration::from_millis(50))
+        });
+        assert!(!repeats(Duration::from_millis(300)), "voltou a repetir");
     }
 
     /// Espera até `last`, e devolve tudo o que veio antes dele também.

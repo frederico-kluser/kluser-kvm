@@ -567,7 +567,7 @@ fn connection(session: &SessionView) -> String {
     parts.join(" · ")
 }
 
-/// Como quem é controlado retoma o computador. Não promete a tecla onde ela não é vista.
+/// Como quem é controlado retoma o computador. Não promete a tecla onde ela pode não ser vista.
 fn how_to_stop(view: &Snapshot, session: &SessionView) -> String {
     if limitations(view, session).contains(&Limitation::StopByButton) {
         return "Para encerrar, use o botão Encerrar desta janela.".into();

@@ -233,15 +233,17 @@ impl Injector for X11Injector {
     }
 
     fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {
-        let mut left = [
-            self.motion[0].take(dx, SUBPIXEL),
-            self.motion[1].take(dy, SUBPIXEL),
-        ];
-        // O pedido leva 16 bits por eixo.
-        while left != [0, 0] {
-            let step = left.map(|v| v.clamp(-i64::from(i16::MAX), i64::from(i16::MAX)) as i16);
-            self.fake(MOTION_NOTIFY_EVENT, 1, step[0], step[1])?;
-            left = [left[0] - i64::from(step[0]), left[1] - i64::from(step[1])];
+        // Um pedido leva 16 bits por eixo, mais que qualquer tela. O que passa disso é esquecido: o
+        // ponteiro já parou na borda.
+        let limit = i64::from(i16::MAX);
+        let pixels = |left: &mut Steps, amount| {
+            let whole = left.take(amount, SUBPIXEL);
+            whole.clamp(-limit, limit) as i16
+        };
+        let [x, y] = &mut self.motion;
+        let (dx, dy) = (pixels(x, dx), pixels(y, dy));
+        if (dx, dy) != (0, 0) {
+            self.fake(MOTION_NOTIFY_EVENT, 1, dx, dy)?;
         }
         Ok(self.send()?)
     }

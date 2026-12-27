@@ -14,6 +14,8 @@ pub struct Environment {
     pub wayland: Option<PathBuf>,
     /// Tipo declarado em `XDG_SESSION_TYPE`.
     pub session_type: Option<String>,
+    /// Desktop declarado em `XDG_CURRENT_DESKTOP`, com um nome ou vários, como em `ubuntu:GNOME`.
+    pub desktop: Option<String>,
     /// Barramento D-Bus da sessão, onde ficam os portais.
     pub session_bus: Option<String>,
     /// Barramento D-Bus do sistema, onde o logind avisa bloqueio e suspensão.
@@ -34,6 +36,7 @@ impl Environment {
                 None => None,
             }),
             session_type: get("XDG_SESSION_TYPE"),
+            desktop: get("XDG_CURRENT_DESKTOP"),
             session_bus: get("DBUS_SESSION_BUS_ADDRESS").or_else(|| {
                 let dir = runtime.as_ref()?;
                 Some(format!("unix:path={}", dir.join("bus").display()))
@@ -42,6 +45,21 @@ impl Environment {
                 .or_else(|| Some("unix:path=/run/dbus/system_bus_socket".into())),
         }
     }
+}
+
+impl Environment {
+    /// Se o desktop se declara GNOME.
+    pub fn declares_gnome(&self) -> bool {
+        let names = self.desktop.as_deref().unwrap_or_default();
+        names.split(':').any(|name| name == "GNOME")
+    }
+}
+
+/// Se o GNOME desta versão devolve a entrada quando o fluxo da captura acaba. Até o 48, quem a devolve
+/// é só um pedido ao portal, que pode não responder. Uma versão ilegível conta como antiga.
+pub fn gnome_gives_back(version: &str) -> bool {
+    let major = version.split('.').next().unwrap_or_default();
+    major.parse::<u32>().is_ok_and(|major| major >= 49)
 }
 
 /// Servidor que atende em `DISPLAY`.
@@ -154,6 +172,30 @@ mod tests {
             explicit.session_bus.as_deref(),
             Some("unix:path=/tmp/outro")
         );
+    }
+
+    #[test]
+    fn gnome_e_reconhecido_entre_os_nomes_do_desktop() {
+        let declares = |desktop| environment(&[("XDG_CURRENT_DESKTOP", desktop)]).declares_gnome();
+        for desktop in ["GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME"] {
+            assert!(declares(desktop), "{desktop}");
+        }
+        for desktop in ["", "KDE", "sway:wlroots", "GNOME-Flashback:Unity"] {
+            assert!(!declares(desktop), "{desktop}");
+        }
+        assert!(!environment(&[]).declares_gnome());
+    }
+
+    #[test]
+    fn gnome_so_devolve_sozinho_desde_o_49() {
+        for version in ["49", "49.0", "50.1", "51.alpha", "100.2"] {
+            assert!(gnome_gives_back(version), "{version}");
+        }
+        for version in [
+            "48.7", "45.0", "48.rc", "3.38.4", "", "?", "-49", "4.9", "quarenta",
+        ] {
+            assert!(!gnome_gives_back(version), "{version}");
+        }
     }
 
     #[test]

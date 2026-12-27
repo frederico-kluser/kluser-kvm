@@ -53,6 +53,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | Controlando, o processo só carrega as bibliotecas de qualquer programa em Rust, como a `libc` | `nenhuma_biblioteca_do_sistema_e_carregada` |
 | Um portal que não responde atrasa o diagnóstico em 10 s, uma vez só | `portal_mudo_so_e_esperado_uma_vez` |
 | Sem portal que sirva, a função fica indisponível com explicação, e nada cai para o X11 | `sem_portal_que_sirva_a_funcao_nao_existe_e_isso_e_explicado`, `sem_barramento_nada_cai_para_o_x11` |
+| Em um GNOME anterior ao 49, ou que não diz a versão, controlar é recusado com o motivo. Receber continua permitido | `gnome_que_nao_devolve_sozinho_so_recebe` |
 | `Engaged` só depois do aviso do portal e do começo do teclado e do ponteiro no fluxo, todos da mesma ativação | `so_comeca_quando_portal_e_fluxo_falam_da_mesma_ativacao`, `ativacao_pela_metade_nao_vale` |
 | A tecla de saída já vale antes de a captura ficar ativa, e vence uma ativação que chega junto | `tecla_de_saida_vale_antes_de_a_captura_ficar_ativa`, `saida_vence_uma_ativacao_que_chega_junto` |
 | `Deactivated`, `Disabled`, troca de monitores, sessão fechada, portal ou fluxo perdidos e dispositivo pausado ou removido encerram, sem retomar | `qualquer_fim_devolve_o_uso_local_e_nada_retoma`, `fim_enquanto_armada_tambem_e_avisado` |
@@ -64,7 +65,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | Nenhuma tela é pedida, e posição absoluta só é aceita dentro de uma região | `aplica_teclado_e_mouse_sem_pedir_tela`, `posicao_absoluta_so_dentro_de_uma_regiao`, `sem_posicao_absoluta_o_movimento_e_so_relativo` |
 | Dispositivo que o compositor troca é esperado por 250 ms. Se levava uma tecla nossa, tudo termina | `dispositivo_que_volta_continua`, `dispositivo_que_leva_uma_tecla_encerra`, `dispositivo_que_some_de_vez_recusa_e_encerra` |
 | Nenhum evento sai depois do fim, e uma soltura pedida ali devolve erro | `fim_do_outro_lado_interrompe_a_aplicacao`, `descartar_solta_tudo_e_se_despede` |
-| O atalho global para quem recebe. Sem ele, a parada é pelo botão, e isso é dito | `atalho_global_para_o_controle`, `perder_o_atalho_encerra_o_controle`, `quem_recebe_para_pelo_atalho_global`, `sem_atalho_nao_ha_parada_fisica`, `sem_atalho_a_parada_e_pelo_botao` |
+| O atalho global encerra em quem recebe, seja qual for a tecla de saída escolhida ali. Perdê-lo também encerra. Com ou sem ele, a parada garantida é o botão, e isso é dito | `atalho_global_para_o_controle`, `perder_o_atalho_encerra_o_controle`, `quem_recebe_para_pelo_atalho_global`, `sem_atalho_nao_ha_parada_fisica`, `sem_atalho_a_parada_e_pelo_botao` |
 
 ## Medidas
 
@@ -110,10 +111,15 @@ do X11, nada fica para outro processo soltar.
   saída já vale nesse intervalo.
 - **Uma tecla que já estava pressionada ao cruzar a borda não é percebida.** O diagnóstico informa
   `LocalStateUnknown`.
-- **A parada física em quem recebe depende de um atalho global**, que os desktops só dão a um programa
-  instalado, com arquivo `.desktop` e aberto pelo menu. O KDE sem tela confirmou a recusa para um
-  processo solto. O atalho aparece sempre como F8 para o programa, mesmo que a pessoa escolha outro.
-- **O atalho global também dispara com a tecla que vem do outro computador.**
+- **Em quem recebe, a parada garantida é o botão da janela.** O diagnóstico informa sempre
+  `StopByButton`. O Wayland não deixa observar o teclado, e o que existe é um atalho global, que ajuda
+  sem prometer. Pelas fontes do KWin 6.6.7 e do Mutter 50.1, os dois juntam todos os teclados em um só
+  estado, com duas consequências:
+  - Enquanto quem controla segura um modificador, o atalho não dispara: F8 daqui vira Shift+F8.
+  - Se a tecla de saída de quem controla não é F8, um F8 dele chega aqui, dispara o atalho e encerra.
+- **O atalho global só existe para um programa instalado**, com arquivo `.desktop` e aberto pelo menu. O
+  KDE sem tela confirmou a recusa para um processo solto. A tecla sugerida é F8, e a pessoa pode
+  trocá-la no pedido: o programa fica sabendo que o atalho disparou, não por qual tecla.
 - **O KDE só oferece captura e controle remoto quando `XDG_CURRENT_DESKTOP` é `KDE`.**
 - **O KDE não percebe quando o fluxo apenas fecha.** Pelas fontes, o compositor guarda uma cópia da
   ponta que entrega ao programa. O adaptador se despede pelo próprio fluxo, e é isso que devolve a
@@ -127,11 +133,13 @@ do X11, nada fica para outro processo soltar.
 
 ## Lido nas fontes, sem execução
 
-- Versões mínimas para controlar e receber: GNOME 45 e KDE Plasma 6.1. O atalho global existe desde o
-  GNOME 48 e, no KDE, desde antes do Plasma 6.1.
+- Os portais de controlar e de receber existem desde o GNOME 45 e o KDE Plasma 6.1. O atalho global
+  existe desde o GNOME 48 e, no KDE, desde antes do Plasma 6.1.
 - No GNOME, sem compartilhar a tela, não há posição absoluta. O diagnóstico informaria `RelativeOnly`.
 - Do GNOME 45 ao 48, a despedida pelo fluxo não devolve a entrada; o pedido ao portal e o fim da
-  sessão, sim. Desde o GNOME 49, a despedida também devolve.
+  sessão, sim. Se o portal travasse, a tecla de saída não devolveria o teclado e o mouse. Desde o GNOME
+  49, a despedida também devolve. Por isso o adaptador só controla a partir dele, e a versão vem de
+  `ShellVersion`, em `org.gnome.Shell`.
 - A versão 2 da captura, que chega com o KDE Plasma 6.7 e o GNOME 51. O simulador a exercita.
 - Outros desktops, nas versões de desenvolvimento de dezembro de 2026: o Hyprland publica a captura e o
   atalho global, sem controle remoto. O COSMIC publica o controle remoto com o fluxo, sem captura. O
@@ -151,7 +159,7 @@ Para verificar em um KDE Plasma ou GNOME de verdade, com o programa instalado, a
 pessoa por perto:
 
 1. Abra o diagnóstico. Controlar e receber devem aparecer como “o sistema não confirma”, com o portal
-   e a versão dele.
+   e a versão dele. Em um GNOME anterior ao 49, controlar aparece como indisponível, com o motivo.
 2. Controle outro computador: aceite o pedido e leve o ponteiro até a borda direita. No GNOME, ligue
    antes a chave que aparece no pedido. Digite, role com o mouse e com o touchpad e aperte a tecla de
    saída. O teclado e o ponteiro precisam voltar na hora.
@@ -163,5 +171,6 @@ pessoa por perto:
 6. Encerre o processo da entrada pelo monitor do sistema, controlando e depois recebendo. O teclado
    precisa continuar normal, sem tecla presa.
 7. Receba de outro computador, aceite o atalho da parada e aperte-o no teclado daqui. Repita recusando o
-   atalho: o programa precisa dizer que a parada é pelo botão.
+   atalho, e com Shift mantido no outro computador. Nos três casos a janela diz que a parada é pelo
+   botão, e o botão encerra.
 8. No GNOME, confira também se o ponteiro se move só de forma relativa e se as teclas aplicadas repetem.

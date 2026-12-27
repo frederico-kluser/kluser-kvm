@@ -32,7 +32,10 @@ use crate::detect::Environment;
 use crate::session;
 use crate::worker::{Quit, Worker};
 
-pub(super) const LIMITATIONS: &[Limitation] = &[Limitation::LocalStateUnknown];
+/// O atalho global que para o controle pode falhar, e isso não aparece para nós: ver
+/// [`super::watch`].
+pub(super) const LIMITATIONS: &[Limitation] =
+    &[Limitation::LocalStateUnknown, Limitation::StopByButton];
 
 const KEYBOARD: &[DeviceCapability] = &[DeviceCapability::Keyboard];
 const POINTER: &[DeviceCapability] = &[

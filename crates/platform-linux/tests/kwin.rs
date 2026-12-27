@@ -95,7 +95,10 @@ fn entrada_aplicada_chega_ao_aplicativo() {
     let _others = plasma.hands();
     let window = plasma.window();
     let mut injector = plasma.platform().injector(&Cancel::default()).unwrap();
-    assert_eq!(injector.limitations(), [Limitation::LocalStateUnknown]);
+    assert_eq!(
+        injector.limitations(),
+        [Limitation::LocalStateUnknown, Limitation::StopByButton]
+    );
     let monitors = injector.monitors();
     assert_eq!(monitors.len(), 1);
     assert_eq!(

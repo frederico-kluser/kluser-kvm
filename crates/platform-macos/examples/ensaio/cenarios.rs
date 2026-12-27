@@ -872,6 +872,9 @@ impl LocalSink for Stop {
             Verdict::Pass
         }
     }
+    fn stop(&self) {
+        unreachable!("o macOS sempre diz a tecla");
+    }
     fn session_changed(&self) {
         *self.changed.lock().unwrap() += 1;
     }

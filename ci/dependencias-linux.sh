@@ -3,7 +3,7 @@
 set -euo pipefail
 sudo apt-get update -qq
 # Para os testes do adaptador de Linux.
-desktop=(libx11-xcb1 libxcursor1 libxkbcommon-x11-0 dbus-daemon)
+desktop=(libx11-xcb1 libxcursor1 libxkbcommon-x11-0 dbus-daemon x11-xserver-utils)
 if [ "${GITHUB_JOB:-}" = testes ]; then
   # Um KDE Plasma, que roda sem tela, com os portais de verdade.
   desktop+=(

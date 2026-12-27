@@ -4,6 +4,7 @@
 //! processo morreu, o portal encerra a sessão, e o compositor devolve ou solta tudo.
 
 mod capture;
+mod gnome;
 mod inject;
 mod portal;
 mod stream;
@@ -16,12 +17,12 @@ pub(crate) use watch::PortalWatch;
 use std::cell::Cell;
 use std::time::Duration;
 
-use kkvm_platform::{Availability, Backend, Capability, Function, Limitation, Missing};
+use kkvm_platform::{Availability, Backend, Capability, Function, Missing};
 
 use crate::detect::Environment;
 use crate::linux::unavailable;
 use crate::worker::ask;
-use portal::{GLOBAL_SHORTCUTS, INPUT_CAPTURE, REMOTE_DESKTOP};
+use portal::{INPUT_CAPTURE, REMOTE_DESKTOP};
 
 /// O barramento pode precisar iniciar o portal.
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
@@ -37,14 +38,15 @@ pub(crate) fn check(
     function: Function,
     mute: &Cell<bool>,
 ) -> Capability {
-    let (needs, limitations, ready, missing) = if function == Function::Control {
+    let control = function == Function::Control;
+    let (needs, limitations, ready, missing) = if control {
         (
             &INPUT_CAPTURE,
             capture::LIMITATIONS,
             "O sistema vai pedir sua permissão. Depois, leve o ponteiro até a borda direita da \
              tela para começar.",
             "Este desktop não deixa controlar outro computador. O recurso existe a partir do GNOME \
-             45 e do KDE Plasma 6.1.",
+             49 e do KDE Plasma 6.1.",
         )
     } else {
         (
@@ -59,28 +61,29 @@ pub(crate) fn check(
     let question = move || async move {
         let bus = portal::connect(&environment).await.ok()?;
         let offered = needs.offered(&bus).await;
-        Some((offered, GLOBAL_SHORTCUTS.offered(&bus).await.is_ok()))
+        if control && offered.is_ok() && !gnome::gives_back(&environment, &bus).await {
+            return Some(Err(Missing::SystemVersion));
+        }
+        Some(offered)
     };
     let answer = match mute.get() {
         true => None,
         false => ask(ANSWER_LIMIT, question),
     };
     mute.set(answer.is_none());
-    let (offered, shortcuts) = answer.unwrap_or((Err(Missing::PortalInterface), false));
-    let version = match offered {
+    let version = match answer.unwrap_or(Err(Missing::PortalInterface)) {
         Ok(version) => version,
+        Err(Missing::SystemVersion) => {
+            return unavailable(function, Missing::SystemVersion, gnome::TOO_OLD);
+        }
         Err(reason) => return unavailable(function, reason, missing),
     };
-    let mut limitations = limitations.to_vec();
-    if function == Function::Receive && !shortcuts {
-        limitations.push(Limitation::StopByButton);
-    }
     Capability {
         function,
         // O portal pergunta a cada uso. Não há o que pedir antes, e só o uso responde.
         availability: Availability::Unverified,
         backend: Some(Backend::Portal { version }),
-        limitations,
+        limitations: limitations.to_vec(),
         help: Some(ready),
     }
 }

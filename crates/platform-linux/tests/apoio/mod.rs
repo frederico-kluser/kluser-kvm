@@ -11,9 +11,9 @@ pub mod processo;
 pub mod x;
 
 use std::io::Write;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use kkvm_platform::{DeviceError, KeyUsage, LocalSink, Phase, ScrollUnit, Tap, TapState, Verdict};
@@ -21,7 +21,9 @@ use kkvm_platform::{DeviceError, KeyUsage, LocalSink, Phase, ScrollUnit, Tap, Ta
 pub const A: KeyUsage = KeyUsage::keyboard(0x04);
 pub const B: KeyUsage = KeyUsage::keyboard(0x05);
 pub const SHIFT: KeyUsage = KeyUsage::keyboard(0xE1);
+pub const BACKSPACE: KeyUsage = KeyUsage::keyboard(0x2A);
 pub const F8: KeyUsage = KeyUsage::keyboard(0x41);
+pub const F9: KeyUsage = KeyUsage::keyboard(0x42);
 
 /// Folga para uma máquina de CI ocupada. Nenhum teste passa por esperar menos.
 pub const PATIENCE: Duration = Duration::from_secs(20);
@@ -78,7 +80,8 @@ pub enum Seen {
 pub struct Recorder {
     sender: Sender<Seen>,
     refusing: AtomicBool,
-    thread: std::sync::Mutex<Option<std::thread::ThreadId>>,
+    busy: Mutex<()>,
+    thread: Mutex<Option<std::thread::ThreadId>>,
 }
 
 pub struct Log(Receiver<Seen>);
@@ -88,7 +91,8 @@ pub fn recorder() -> (Arc<Recorder>, Log) {
     let recorder = Recorder {
         sender,
         refusing: AtomicBool::new(false),
-        thread: Default::default(),
+        busy: Mutex::default(),
+        thread: Mutex::default(),
     };
     (Arc::new(recorder), Log(receiver))
 }
@@ -97,6 +101,11 @@ impl Recorder {
     /// Passa a recusar tudo, ou volta a consumir.
     pub fn refuse(&self, refusing: bool) {
         self.refusing.store(refusing, Ordering::SeqCst);
+    }
+
+    /// Prende a captura dentro do próximo evento, já contado, até descartar a guarda.
+    pub fn busy(&self) -> MutexGuard<'_, ()> {
+        self.busy.lock().unwrap()
     }
 
     fn note(&self, seen: Seen) -> Verdict {
@@ -109,6 +118,7 @@ impl Recorder {
             Verdict::Swallow
         };
         let _ = self.sender.send(seen);
+        drop(self.busy.lock());
         verdict
     }
 }
@@ -187,6 +197,7 @@ impl Log {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Local {
     Key(KeyUsage, Phase),
+    Stop,
     SessionChanged,
 }
 
@@ -201,6 +212,9 @@ impl LocalSink for Witness {
     fn key(&self, key: KeyUsage, phase: Phase) -> Verdict {
         let _ = self.0.send(Local::Key(key, phase));
         Verdict::Pass
+    }
+    fn stop(&self) {
+        let _ = self.0.send(Local::Stop);
     }
     fn session_changed(&self) {
         let _ = self.0.send(Local::SessionChanged);
