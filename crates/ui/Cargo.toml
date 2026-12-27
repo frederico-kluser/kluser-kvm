@@ -22,7 +22,7 @@ kkvm-wire.workspace = true
 egui_kittest = { version = "0.38.1", features = ["snapshot", "wgpu"] }
 kkvm-identity.workspace = true
 kkvm-lab.workspace = true
-kkvm-workbench.workspace = true
+kkvm-workbench = { workspace = true, features = ["window"] }
 
 [lints]
 workspace = true

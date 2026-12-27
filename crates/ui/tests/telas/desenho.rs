@@ -21,8 +21,7 @@ use kkvm_session::{Cause, Grants, PeerId, Role};
 use kkvm_ui::{MIN_SIZE, SIZE, Screens, apply_theme};
 use kkvm_wire::PointerMode;
 use kkvm_workbench::EXIT;
-
-use crate::bancada::{control, texts};
+use kkvm_workbench::window::{control, texts};
 
 /// Uma tela, com a aba a abrir.
 struct Scene {

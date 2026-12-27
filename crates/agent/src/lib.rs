@@ -81,6 +81,26 @@ pub fn serve(
     written.wait(LAST_WORDS);
 }
 
+/// Como [`serve`], pela entrada e pela saída padrão deste processo.
+pub fn serve_stdio(
+    platform: Box<dyn Platform>,
+    abort: impl Fn() + Send + 'static,
+) -> std::io::Result<()> {
+    let output = std::io::stdout();
+    // A saída da biblioteca padrão espera o fim da linha. Aqui cada mensagem sai inteira e na hora.
+    #[cfg(unix)]
+    let output = std::os::fd::AsFd::as_fd(&output).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let output = std::os::windows::io::AsHandle::as_handle(&output).try_clone_to_owned()?;
+    serve(
+        platform,
+        std::io::stdin(),
+        std::fs::File::from(output),
+        abort,
+    );
+    Ok(())
+}
+
 fn report(platform: &dyn Platform) -> Event {
     let diagnosis = platform.diagnosis();
     let list = Function::ALL.map(|f| diagnosis.check(f).into());

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*"]
+members = ["crates/*", "apps/*", "tests/e2e/*"]
 
 [workspace.package]
 # A versão do produto está em version.txt, mantida pela automação de versões.

@@ -2575,6 +2575,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-lan-sim"
+version = "0.0.0"
+dependencies = [
+ "kkvm-agent",
+ "kkvm-engine",
+ "kkvm-lab",
+ "kkvm-platform",
+ "kkvm-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kkvm-net"
 version = "0.0.0"
 dependencies = [
@@ -2670,6 +2683,8 @@ dependencies = [
 name = "kkvm-workbench"
 version = "0.0.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "kkvm-agent",
  "kkvm-engine",
  "kkvm-identity",
@@ -2678,6 +2693,7 @@ dependencies = [
  "kkvm-pairing",
  "kkvm-platform",
  "kkvm-session",
+ "kkvm-ui",
 ]
 
 [[package]]

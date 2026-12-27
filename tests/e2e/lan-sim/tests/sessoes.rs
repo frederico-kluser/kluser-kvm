@@ -1,0 +1,399 @@
+//! Três computadores que se revezam: em cada sessão um controla, outro recebe e o terceiro só está por perto.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::{BufReader, ErrorKind};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use kkvm_lan_sim::{BENCH, Edge, FromHands, FromWindow, ToHands, ToWindow, hear, say, script};
+
+/// F8, a tecla de saída.
+const EXIT: u16 = 0x41;
+/// Mais do que a janela espera, para a queixa vir dela, com o que estava escrito.
+const PATIENCE: Duration = Duration::from_secs(40);
+
+/// Um computador: a janela e quem está diante dela.
+struct Side {
+    name: &'static str,
+    child: Child,
+    asks: ChildStdin,
+    answers: BufReader<ChildStdout>,
+    processes: Receiver<TcpStream>,
+}
+
+/// Teclado, mouse e aplicativos enquanto um processo de entrada vive.
+struct Hands {
+    asks: TcpStream,
+    answers: BufReader<TcpStream>,
+}
+
+impl Side {
+    fn open(name: &'static str) -> Self {
+        let bench = TcpListener::bind(("127.0.0.1", 0)).expect("bancada");
+        let address = bench.local_addr().expect("endereço");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_lan-sim-janela"))
+            .args([name, env!("CARGO_BIN_EXE_lan-sim-agente")])
+            .env(BENCH, address.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("janela");
+        let (send, processes) = channel();
+        std::thread::spawn(move || {
+            for process in bench.incoming().flatten() {
+                if send.send(process).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            name,
+            asks: child.stdin.take().expect("entrada"),
+            answers: BufReader::new(child.stdout.take().expect("saída")),
+            child,
+            processes,
+        }
+    }
+
+    fn ask(&mut self, ask: ToWindow) -> Vec<String> {
+        say(&self.asks, &ask).expect("janela");
+        match hear(&mut self.answers).expect("janela") {
+            Some(FromWindow::Done) => Vec::new(),
+            Some(FromWindow::Texts(texts)) => texts,
+            Some(FromWindow::Late(texts)) => panic!("{}: {ask:?} em {texts:#?}", self.name),
+            None => panic!("{}: a janela fechou em {ask:?}", self.name),
+        }
+    }
+
+    fn see(&mut self, text: impl Into<String>) {
+        self.ask(ToWindow::See(text.into()));
+    }
+
+    fn click(&mut self, name: impl Into<String>) {
+        self.ask(ToWindow::Click(name.into()));
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.ask(ToWindow::Read).iter().any(|t| t.contains(text))
+    }
+
+    /// O processo de entrada mais recente. O anterior é o do diagnóstico ou o da outra sessão.
+    fn hands(&mut self) -> Hands {
+        let mut last = self
+            .processes
+            .recv_timeout(PATIENCE)
+            .expect("processo de entrada");
+        while let Ok(newer) = self.processes.try_recv() {
+            last = newer;
+        }
+        last.set_read_timeout(Some(PATIENCE)).expect("prazo");
+        Hands {
+            answers: BufReader::new(last.try_clone().expect("conversa")),
+            asks: last,
+        }
+    }
+
+    /// Fecha o aviso de como a sessão terminou.
+    fn acknowledge(&mut self) {
+        self.click("Fechar");
+        self.ask(ToWindow::Miss("Fechar".into()));
+    }
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        // Só as janelas que este ensaio abriu.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Hands {
+    fn ask(&mut self, ask: ToHands) {
+        say(&self.asks, &ask).expect("processo de entrada");
+        match hear(&mut self.answers).expect("processo de entrada") {
+            Some(FromHands::Done) => {}
+            other => panic!("{ask:?}: {other:?}"),
+        }
+    }
+
+    fn tap(&mut self, key: u16) {
+        self.ask(ToHands::Tap(key));
+    }
+
+    /// Espera o processo terminar e devolve o que os aplicativos receberam. Nada pode ficar pressionado.
+    fn over(mut self) -> Vec<Edge> {
+        loop {
+            match hear(&mut self.answers).expect("processo de entrada") {
+                Some(FromHands::Done) => {}
+                Some(FromHands::Over { edges, pressed }) => {
+                    assert_eq!(pressed, 0, "ficou algo pressionado: {edges:?}");
+                    return edges;
+                }
+                None => panic!("o processo de entrada terminou sem contar o que viu"),
+            }
+        }
+    }
+}
+
+/// Como a sessão termina.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Plot {
+    /// Pela tecla de saída, com a imagem da tela pedida e recusada antes.
+    ExitKey,
+    /// Pela tecla de saída, com um botão do mouse pressionado.
+    ExitWhileDragging,
+    /// Pelo botão de quem recebe.
+    ReceiverStops,
+    /// O computador que controla sai da rede com uma tecla pressionada.
+    NetworkLost,
+    /// Quem recebe não permite.
+    Refused,
+}
+
+impl Plot {
+    fn of(n: usize) -> Self {
+        match n % 10 {
+            6 => Self::Refused,
+            7 => Self::ExitWhileDragging,
+            8 => Self::ReceiverStops,
+            9 => Self::NetworkLost,
+            _ => Self::ExitKey,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Self::ExitKey => "tecla de saída",
+            Self::ExitWhileDragging => "tecla de saída no meio de um arraste",
+            Self::ReceiverStops => "botão de quem recebe",
+            Self::NetworkLost => "queda da rede com uma tecla pressionada",
+            Self::Refused => "pedido recusado",
+        }
+    }
+}
+
+/// Quem controla, quem recebe e quem só olha. A cada duas sessões os papéis se invertem, e a cada seis todos os
+/// pares passaram pelos dois.
+fn roles(n: usize) -> [usize; 3] {
+    [
+        [0, 1, 2],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 1, 0],
+        [2, 0, 1],
+        [0, 2, 1],
+    ][n % 6]
+}
+
+/// Um computador compara o número com o outro, como duas pessoas fariam.
+fn pair(a: &mut Side, b: &mut Side) {
+    let address = find_by_address(a, b, true);
+    a.click(format!("Parear: {address}"));
+    a.see("Compare estes números");
+    b.see("Compare estes números");
+    let number = |side: &mut Side| -> Vec<String> {
+        let is_group = |t: &String| t.len() == 5 && t.bytes().all(|b| b.is_ascii_digit());
+        let texts = side.ask(ToWindow::Read);
+        texts.into_iter().filter(is_group).collect()
+    };
+    let here = number(a);
+    assert_eq!(here.len(), 12);
+    assert_eq!(here, number(b));
+    a.click("É igual");
+    b.click("É igual");
+    a.see(format!("{} está pareado com este computador.", b.name));
+    b.see(format!("{} está pareado com este computador.", a.name));
+    a.acknowledge();
+    b.acknowledge();
+}
+
+/// `b` fica visível.
+fn appear(b: &mut Side, newcomers: bool) {
+    b.click("Receber");
+    if newcomers && b.shows("Aceitar um computador novo") {
+        b.click("Aceitar um computador novo");
+    }
+    b.click("Ficar visível por 2 minutos");
+    b.see(format!("Visível como {}", b.name));
+}
+
+/// `a` digita o endereço que aparece em `b`. Devolve o endereço.
+fn find_by_address(a: &mut Side, b: &mut Side, newcomers: bool) -> String {
+    appear(b, newcomers);
+    let texts = b.ask(ToWindow::Read);
+    let address = texts.into_iter().find(|t| t.starts_with("127.0.0.1:"));
+    let address = address.expect("endereço na tela");
+    a.click("Controlar");
+    let field = "Ou digite o endereço que aparece no outro computador";
+    a.ask(ToWindow::Write(field.into(), address.clone()));
+    a.click("Procurar endereço");
+    address
+}
+
+/// Uma sessão inteira. Devolve quantas descidas e subidas foram conferidas.
+fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
+    let plot = Plot::of(n);
+    let Ok([a, b, other]) = sides.get_disjoint_mut(roles(n)) else {
+        unreachable!("três computadores diferentes");
+    };
+    // Metade procura na rede, metade digita o endereço.
+    let search = n % 4 < 2;
+    if search {
+        appear(b, false);
+        a.click("Controlar");
+        a.click("Procurar na rede");
+    } else {
+        find_by_address(a, b, false);
+    }
+    let with_video = plot == Plot::ExitKey;
+    if with_video {
+        a.click("Pedir também a imagem da tela");
+    }
+    a.click(format!("Controlar: {}", b.name));
+    b.see(format!("{} quer usar este computador", a.name));
+    assert_eq!(b.shows("Imagem da tela"), with_video);
+    assert!(!other.shows("quer usar este computador"));
+    if plot == Plot::Refused {
+        b.click("Recusar");
+        b.see(format!("Você recusou o pedido de {}.", a.name));
+        a.see("O pedido foi recusado no outro computador.");
+        b.click("Parar");
+        finish(a, b, search, with_video);
+        return 0;
+    }
+
+    b.click("Permitir");
+    a.see(format!("Conectado com {}", b.name));
+    a.see("Teclado e mouse permitidos.");
+    let (mut hands, there) = (a.hands(), b.hands());
+    a.click("Testar a tecla");
+    a.see("Aperte e solte F8.");
+    hands.tap(EXIT);
+    a.see("F8 funciona neste teclado.");
+    a.click("Começar a controlar");
+    a.see(format!("Controlando {}", b.name));
+    b.see(format!("{} está usando este computador", a.name));
+
+    let seed = n as u64;
+    let mut expected = Edge::done(&script(seed, edges));
+    hands.ask(ToHands::Play { seed, edges });
+    let by_a = || {
+        let there = format!("{} encerrou o controle.", a.name);
+        ("Você encerrou o controle.".to_owned(), there)
+    };
+    let (held, (here, away)) = match plot {
+        Plot::ExitWhileDragging => {
+            hands.ask(ToHands::Button(1, true));
+            hands.tap(EXIT);
+            hands.ask(ToHands::Button(1, false));
+            (Some(1), by_a())
+        }
+        Plot::ReceiverStops => {
+            b.click("Encerrar");
+            let here = format!("{} encerrou o controle.", b.name);
+            (None, (here, "Você encerrou o controle.".into()))
+        }
+        Plot::NetworkLost => {
+            hands.ask(ToHands::Button(3, true));
+            a.ask(ToWindow::Network(false));
+            (
+                Some(3),
+                ("A rede escolhida saiu do ar".into(), "Fechar".into()),
+            )
+        }
+        Plot::ExitKey | Plot::Refused => {
+            hands.tap(EXIT);
+            (None, by_a())
+        }
+    };
+    // Quem recebe solta o que ficou pressionado.
+    if let Some(button) = held {
+        expected.extend([Edge::Button(button, true), Edge::Button(button, false)]);
+    }
+    a.see(here);
+    b.see(away);
+    let received = there.over();
+    if received != expected {
+        let place = received.iter().zip(&expected).position(|(a, b)| a != b);
+        panic!(
+            "{plot:?}: {} recebidas e {} feitas, primeira diferença em {place:?}\nfinal recebido: {:?}\nfinal \
+             feito: {:?}",
+            received.len(),
+            expected.len(),
+            &received[received.len().saturating_sub(6)..],
+            &expected[expected.len().saturating_sub(6)..]
+        );
+    }
+    // Aqui os aplicativos só viram o ensaio da tecla de saída e o que foi solto depois de voltar.
+    let local = hands.over();
+    let own = |edge: &Edge| matches!(edge, Edge::Key(EXIT, _) | Edge::Button(1 | 3, false));
+    assert!(local.iter().all(own), "{plot:?}: {local:?}");
+    if plot == Plot::NetworkLost {
+        a.ask(ToWindow::Network(true));
+    }
+    finish(a, b, search, with_video);
+    received.len()
+}
+
+/// Deixa as duas janelas como estavam.
+fn finish(a: &mut Side, b: &mut Side, search: bool, with_video: bool) {
+    a.acknowledge();
+    b.acknowledge();
+    if search && a.shows("Parar de procurar") {
+        a.click("Parar de procurar");
+    }
+    if with_video {
+        a.click("Pedir também a imagem da tela");
+    }
+}
+
+fn run(sessions: usize, edges: usize) {
+    let mut sides = ["Mesa", "Sala", "Visita"].map(Side::open);
+    for [a, b] in [[0, 1], [1, 2], [2, 0]] {
+        let Ok([a, b]) = sides.get_disjoint_mut([a, b]) else {
+            unreachable!("dois computadores diferentes");
+        };
+        pair(a, b);
+    }
+    let started = Instant::now();
+    let mut done: BTreeMap<Plot, (usize, usize)> = BTreeMap::new();
+    for n in 0..sessions {
+        let count = session(&mut sides, n, edges);
+        let row = done.entry(Plot::of(n)).or_default();
+        row.0 += 1;
+        row.1 += count;
+    }
+    let mut report = String::from(
+        "| Como terminou | Sessões | Descidas e subidas conferidas |\n|---|---:|---:|\n",
+    );
+    for (plot, (sessions, edges)) in &done {
+        let _ = writeln!(report, "| {} | {sessions} | {edges} |", plot.describe());
+    }
+    let edges: usize = done.values().map(|(_, edges)| edges).sum();
+    let _ = writeln!(report, "| **Total** | **{sessions}** | **{edges}** |");
+    println!("{report}\n{:.0} s", started.elapsed().as_secs_f32());
+    if let Some(path) = std::env::var_os("KKVM_RELATORIO") {
+        match std::fs::write(&path, &report) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => panic!("pasta de {path:?}"),
+            Err(error) => panic!("{path:?}: {error}"),
+        }
+    }
+}
+
+/// Todos os pares nos dois papéis e todos os fins.
+#[test]
+fn dez_sessoes_alternando_os_papeis() {
+    run(10, 200);
+}
+
+/// O critério completo, com cem mil descidas e subidas. Leva alguns minutos.
+#[test]
+#[ignore = "leva alguns minutos"]
+fn cem_sessoes_alternando_os_papeis() {
+    run(100, 1_200);
+}
