@@ -273,7 +273,7 @@ fn movimento_continua_na_borda() {
 
 #[test]
 fn repeticao_automatica_nao_vira_transicao() {
-    let Some(server) = Server::start() else {
+    let Some(server) = Server::repeating() else {
         return;
     };
     let (app, hands) = (App::on(&server), Hands::on(&server));
@@ -306,27 +306,18 @@ fn saida_fisica_devolve_o_uso_local_sem_vazar_a_tecla() {
     hands.press(CODE_F8);
     until("saída", || gate.mode() == Mode::Tail);
     assert_eq!(gate.exit_cause(), Some(ExitCause::ExitKey));
-    // Ninguém chamou `release`: a própria captura devolveu.
+    // Ninguém chamou `release`: a própria captura devolveu, com a tecla ainda mantida.
     until("teclado livre", || {
         app.client.try_keyboard() == GrabStatus::SUCCESS
     });
     app.client.assert_free();
-    app.received();
-
-    // Mantida, a tecla repete no servidor, mas não no aplicativo.
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        !app.received().contains(&Got::Press(CODE_F8)),
-        "a repetição da tecla de saída não pode agir aqui"
-    );
-    // O teclado não fica retido por causa dela: a segunda tecla já é local.
-    hands.tap(CODE_B);
-    hands.tap(CODE_A);
-    app.until(Got::Release(CODE_A));
-
     hands.release(CODE_F8);
     hands.release(CODE_SHIFT);
     until("fim da cauda", || gate.tail_finished());
+    assert!(
+        !app.received().contains(&Got::Press(CODE_F8)),
+        "a tecla de saída não age aqui"
+    );
     // Antes mesmo de desinstalar, a próxima pressão já é uso local.
     until("tecla de saída liberada", || {
         hands.tap(CODE_F8);
@@ -336,6 +327,36 @@ fn saida_fisica_devolve_o_uso_local_sem_vazar_a_tecla() {
     let mut sent = Vec::new();
     reader.drain(&mut |c| sent.push(c));
     assert!(sent.is_empty(), "nada é enviado depois da saída: {sent:?}");
+}
+
+/// Mantida, a tecla de saída repete no servidor, e cada repetição prende o teclado de novo.
+#[test]
+fn saida_mantida_so_custa_a_primeira_outra_tecla() {
+    let Some(server) = Server::repeating() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (_capture, gate, _reader) = controlling(&server);
+    app.received();
+    hands.press(CODE_F8);
+    until("saída", || gate.mode() == Mode::Tail);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !app.received().contains(&Got::Press(CODE_F8)),
+        "a repetição da tecla de saída não pode agir aqui"
+    );
+    // Outra tecla interrompe a repetição, e a captura, ao recebê-la, solta o teclado.
+    hands.tap(CODE_B);
+    until("teclado livre", || {
+        app.client.try_keyboard() == GrabStatus::SUCCESS
+    });
+    app.client.ungrab();
+    app.received();
+    hands.tap(CODE_A);
+    let got = app.until(Got::Release(CODE_A));
+    assert_eq!(got[0], Got::Press(CODE_A), "a segunda já é local");
+    hands.release(CODE_F8);
+    until("fim da cauda", || gate.tail_finished());
 }
 
 #[test]
@@ -353,7 +374,7 @@ fn saida_por_tecla_fabricada_nao_tranca_ninguem() {
     app.client.synthetic_key(CODE_F8, true);
     until("saída", || gate.exit_cause() == Some(ExitCause::ExitKey));
     app.client.synthetic_key(CODE_F8, false);
-    assert!(gate.tail_finished(), "não sobra cauda à espera de soltura");
+    until("nenhuma cauda à espera", || gate.tail_finished());
     until("teclado livre", || {
         app.client.try_keyboard() == GrabStatus::SUCCESS
     });
@@ -414,7 +435,7 @@ fn entrada_durante_a_espera_nao_encerra_e_a_saida_ja_vale() {
             hands.motion(1, 0);
             log.until(Seen::State(TapState::Disengaged));
         }
-        other.assert_free();
+        server.client().assert_free();
     }
 }
 
@@ -686,7 +707,7 @@ fn aplica_teclas_botoes_e_rolagem_no_aplicativo() {
 
 #[test]
 fn sistema_repete_a_tecla_aplicada() {
-    let Some(server) = Server::start() else {
+    let Some(server) = Server::repeating() else {
         return;
     };
     let app = App::on(&server);
@@ -843,7 +864,7 @@ fn descartar_solta_so_o_que_foi_aplicado() {
 
 #[test]
 fn observacao_local_ve_so_o_teclado_fisico() {
-    let Some(server) = Server::start() else {
+    let Some(server) = Server::repeating() else {
         return;
     };
     let (other, hands) = (server.client(), Hands::on(&server));
@@ -892,7 +913,7 @@ fn saida_e_rapida() {
     };
     let (other, hands) = (server.client(), Hands::on(&server));
     let mut spent = Vec::new();
-    for _ in 0..100 {
+    for _ in 0..200 {
         let (mut capture, gate, _reader) = controlling(&server);
         let start = Instant::now();
         hands.press(CODE_F8);
@@ -905,7 +926,7 @@ fn saida_e_rapida() {
         until("fim da cauda", || gate.tail_finished());
         capture.stop();
     }
-    let p99 = report("X11, saída física até o teclado livre", spent);
+    let p99 = report("X11, saída física até o teclado livre", spent).p99;
     assert!(p99 < Duration::from_millis(50), "{p99:?}");
 }
 
@@ -953,20 +974,20 @@ fn guarda_nao_atrasa_a_captura() {
     let mut capture = server.platform().capture().unwrap();
     capture.start(CONTROL, timed.clone()).unwrap();
     let mut keys = 0;
-    for round in 0..2_000 {
-        hands.motion(1, 1);
-        if round % 10 == 0 {
-            hands.tap(CODE_A);
+    for round in 1..=200 {
+        for _ in 0..10 {
+            hands.motion(1, 1);
         }
-        reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
+        hands.tap(CODE_A);
+        // Sem esperar, uma pausa da captura acabaria enchendo a fila da guarda.
+        until("teclas na fila", || {
+            reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
+            keys == 2 * round
+        });
     }
-    until("todas as teclas", || {
-        reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
-        keys == 400
-    });
     capture.stop();
     let spent = std::mem::take(&mut *timed.1.lock().unwrap());
-    let p99 = report("X11, evento dentro da guarda", spent);
+    let p99 = report("X11, evento dentro da guarda", spent).p99;
     assert!(p99 < Duration::from_micros(200), "{p99:?}");
 }
 

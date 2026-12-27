@@ -46,6 +46,14 @@ fn begin(hands: &mut Hands, log: &Log) {
     hands.begin(|within| log.next(within) == Some(Seen::State(TapState::Engaged)));
 }
 
+/// Digita até o aplicativo daqui receber: ele pode ainda não ter o foco de volta do diálogo.
+fn types(hands: &mut Hands, window: &LabWindow) {
+    until("teclado no aplicativo daqui", || {
+        hands.tap(B);
+        window.sees("tecla KeyB desce", Duration::from_millis(20))
+    });
+}
+
 #[test]
 fn portais_de_verdade_sao_reconhecidos() {
     let _machine = shared();
@@ -205,8 +213,7 @@ fn a_borda_entre_monitores_nao_captura() {
     for _ in 0..3 {
         hands.motion(5, 0);
     }
-    hands.tap(B);
-    window.until("tecla KeyB sobe");
+    types(&mut hands, &window);
     assert!(log.rest().is_empty());
     begin(&mut hands, &log);
 }
@@ -231,8 +238,7 @@ fn o_atalho_do_sistema_encerra() {
     for key in [ESCAPE, SHIFT, META] {
         hands.release(key);
     }
-    hands.tap(B);
-    window.until("tecla KeyB sobe");
+    types(&mut hands, &window);
 }
 
 #[test]
@@ -272,9 +278,8 @@ fn um_computador_controla_o_outro() {
     hands.release(B);
     a.exits();
     b.exits();
-    hands.tap(ESCAPE);
-    let seen = local.until("tecla Escape sobe");
-    assert!(!seen.iter().any(|line| line.contains("KeyA")), "{seen:?}");
+    types(&mut hands, &local);
+    assert!(!local.saw("KeyA"), "o que foi capturado não aparece aqui");
 }
 
 /// Da tecla de saída até o aplicativo daqui voltar a receber o teclado. O caminho de uma tecla sem
@@ -314,7 +319,9 @@ fn a_saida_e_rapida() {
         hands.release(F8);
     }
     report("KDE, tecla de saída até a devolução ser pedida", told);
-    report("KDE, tecla de saída até o aplicativo daqui", whole);
+    // Com tão poucas amostras, uma pausa da máquina virtual já estragaria o p99.
+    let p50 = report("KDE, tecla de saída até o aplicativo daqui", whole).p50;
+    assert!(p50 < Duration::from_millis(50), "{p50:?}");
 }
 
 /// Quanto o aplicativo daqui, já com o foco, demora a receber teclas depois de `free`.

@@ -194,8 +194,14 @@ impl LocalSink for Witness {
     }
 }
 
-/// Mostra uma medida no registro do CI, mesmo quando o teste passa, e devolve o percentil 99.
-pub fn report(what: &str, mut spent: Vec<Duration>) -> Duration {
+pub struct Percentiles {
+    pub p50: Duration,
+    /// Com até cem amostras, é a pior delas.
+    pub p99: Duration,
+}
+
+/// Mostra uma medida no registro do CI, mesmo quando o teste passa.
+pub fn report(what: &str, mut spent: Vec<Duration>) -> Percentiles {
     spent.sort_unstable();
     let at = |percent: usize| spent[(spent.len() * percent / 100).min(spent.len() - 1)];
     // A captura de saída dos testes só vale para as macros.
@@ -207,5 +213,8 @@ pub fn report(what: &str, mut spent: Vec<Duration>) -> Duration {
         at(99),
         spent[spent.len() - 1],
     );
-    at(99)
+    Percentiles {
+        p50: at(50),
+        p99: at(99),
+    }
 }

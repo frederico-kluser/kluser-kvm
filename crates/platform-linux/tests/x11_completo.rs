@@ -35,7 +35,7 @@ fn session(near: &Server, far: &Server) -> (Agent, Agent) {
 
 #[test]
 fn um_computador_controla_o_outro() {
-    let (Some(near), Some(far)) = (Server::start(), Server::start()) else {
+    let (Some(near), Some(far)) = (Server::start(), Server::repeating()) else {
         return;
     };
     let window = LabWindow::open(&[("DISPLAY", &far.display)], &["--sem-moldura"]);

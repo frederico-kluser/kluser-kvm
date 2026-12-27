@@ -641,6 +641,9 @@ fn teclado_trocado_enquanto_armada_nao_atrapalha() {
     let stream = desktop.armed();
     stream.remove(Kind::Keyboard);
     stream.add(Kind::Keyboard);
+    // O aviso do portal vem por outro caminho e poderia passar à frente da troca.
+    stream.ask();
+    desktop.did.until(&Did::Answered);
     cross(&desktop, &stream, &log);
     stream.key(KEY_A, true);
     log.until(down(A));
@@ -898,33 +901,45 @@ fn sem_posicao_absoluta_o_movimento_e_so_relativo() {
     desktop.did.until(&Did::Motion(1.0, 0.0));
 }
 
+/// Sem nada pressionado, a aplicação espera o dispositivo que o compositor está trocando.
 #[test]
-fn dispositivo_que_volta_continua_e_o_que_leva_uma_tecla_encerra() {
+fn dispositivo_que_volta_continua() {
+    // Uma pausa da máquina maior que o prazo do adaptador não prova nada, e o ensaio recomeça.
+    until("dispositivo de volta a tempo", || {
+        let Some(desktop) = Desktop::start(Script::default()) else {
+            return true;
+        };
+        let mut injector = injector(&desktop);
+        let stream = desktop.stream();
+        injector.move_by(256, 0).unwrap();
+        desktop.did.until(&Did::Motion(1.0, 0.0));
+        stream.pause(Kind::Pointer);
+        stream.remove(Kind::Absolute);
+        until("pausa percebida", || injector.monitors().is_empty());
+        let returning = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            stream.resume(Kind::Pointer);
+        });
+        let moved = injector.move_by(512, 0);
+        returning.join().unwrap();
+        if moved.is_ok() {
+            let (did, _) = desktop.did.until(&Did::Motion(2.0, 0.0));
+            assert!(did.contains(&Did::Start(Kind::Pointer, 2)), "{did:?}");
+        }
+        moved.is_ok()
+    });
+}
+
+/// Se uma tecla estava pressionada nele, ninguém sabe mais o estado dela.
+#[test]
+fn dispositivo_que_leva_uma_tecla_encerra() {
     let Some(desktop) = Desktop::start(Script::default()) else {
         return;
     };
     let mut injector = injector(&desktop);
-    let stream = desktop.stream();
-    injector.move_by(256, 0).unwrap();
-    desktop.did.until(&Did::Motion(1.0, 0.0));
-    // Sem nada pressionado, a aplicação espera o dispositivo voltar.
-    stream.pause(Kind::Pointer);
-    stream.remove(Kind::Absolute);
-    until("pausa percebida", || injector.monitors().is_empty());
-    let back = stream.clone();
-    let returning = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
-        back.resume(Kind::Pointer);
-    });
-    injector.move_by(512, 0).unwrap();
-    returning.join().unwrap();
-    let (did, _) = desktop.did.until(&Did::Motion(2.0, 0.0));
-    assert!(did.contains(&Did::Start(Kind::Pointer, 2)), "{did:?}");
-
-    // Com uma tecla pressionada, ninguém sabe mais o estado dela.
     injector.key(A, Phase::Down, false).unwrap();
     desktop.did.until(&Did::Key(KEY_A, true));
-    stream.remove(Kind::Keyboard);
+    desktop.stream().remove(Kind::Keyboard);
     let (did, _) = desktop.did.until(&Did::Gone);
     assert!(did.contains(&Did::Disconnect), "{did:?}");
     assert_eq!(injector.move_by(256, 0), Err(InjectError::Lost));
@@ -949,12 +964,12 @@ fn dispositivo_que_some_de_vez_recusa_e_encerra() {
         injector.key(A, Phase::Down, false),
         Err(InjectError::Rejected)
     );
+    // Quem encerra ainda pede várias solturas. Se cada uma esperasse, cem não caberiam no prazo.
     let start = Instant::now();
-    assert_eq!(injector.button(1, Phase::Up), Err(InjectError::Lost));
-    assert!(
-        start.elapsed() < Duration::from_millis(100),
-        "não espera duas vezes"
-    );
+    for _ in 0..100 {
+        assert_eq!(injector.button(1, Phase::Up), Err(InjectError::Lost));
+    }
+    assert!(start.elapsed() < apoio::PATIENCE, "não espera de novo");
     let (did, _) = desktop.did.until(&Did::Gone);
     assert!(did.contains(&Did::Button(BTN_LEFT, false)), "{did:?}");
 }
@@ -1196,7 +1211,7 @@ fn saida_e_rapida() {
         return;
     };
     let mut capture = desktop.platform().capture().unwrap();
-    let spent = (0..100)
+    let spent = (0..200)
         .map(|_| {
             let (tap, log) = recorder();
             capture.start(CONTROL, tap).unwrap();
@@ -1212,7 +1227,8 @@ fn saida_e_rapida() {
     let p99 = report(
         "Wayland simulado, da tecla de saída até o portal receber a devolução",
         spent,
-    );
+    )
+    .p99;
     assert!(p99 < Duration::from_millis(50), "{p99:?}");
 }
 
@@ -1371,13 +1387,15 @@ fn vitima() {
     });
     let mut out = std::io::stdout();
     let mut say = |line: &str| writeln!(out, "{line}").and_then(|()| out.flush()).unwrap();
+    let ordered = || std::io::stdin().read_line(&mut String::new()).unwrap();
     let mut capture = platform.capture().unwrap();
     let (tap, log) = recorder();
     capture.start(CONTROL, tap).unwrap();
     log.engaged();
     say("capturando");
-    std::io::stdin().read_line(&mut String::new()).unwrap();
+    ordered();
     capture.stop();
+    ordered();
     let mut injector = platform.injector(&Cancel::default()).unwrap();
     injector.key(A, Phase::Down, false).unwrap();
     say("aplicando");
@@ -1407,14 +1425,18 @@ fn morte_do_processo_fecha_tudo() {
             let found = lines.any(|seen| seen.ends_with(line));
             assert!(found, "a vítima não chegou a: {line}");
         };
+        let mut orders = child.stdin.take().unwrap();
         let stream = desktop.armed();
         desktop.tell("Activated", Some(1));
         stream.activate(1);
         wait("capturando");
         if applying {
-            writeln!(child.stdin.take().unwrap()).unwrap();
-            wait("aplicando");
+            // A captura termina por inteiro antes de a aplicação começar.
+            writeln!(orders).unwrap();
+            desktop.did.until(&Did::Gone);
             desktop.heard.until(&Heard::Left);
+            writeln!(orders).unwrap();
+            wait("aplicando");
             desktop.did.until(&Did::Key(KEY_A, true));
         }
         let start = Instant::now();

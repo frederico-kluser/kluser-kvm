@@ -67,6 +67,8 @@ pub enum Did {
     Notches(i32, i32),
     Scroll(f32, f32),
     Disconnect,
+    /// Respondeu a [`Stream::ask`].
+    Answered,
     /// O soquete fechou.
     Gone,
 }
@@ -111,6 +113,12 @@ impl Stream {
     pub fn flush(&self) {
         // Um cliente que já saiu não é erro do teste.
         let _ = self.connection.flush();
+    }
+
+    /// Pergunta algo que o cliente só responde depois de tratar tudo o que já recebeu.
+    pub fn ask(&self) {
+        self.connection.connection().ping(1);
+        self.flush();
     }
 
     pub fn resume(&self, kind: Kind) {
@@ -265,6 +273,10 @@ pub fn serve(
                 client = Some((converter, stream));
                 continue;
             };
+            if matches!(request, eis::Request::Pingpong(..)) {
+                note(Did::Answered);
+                continue;
+            }
             converter.handle_request(request).unwrap();
             while let Some(request) = converter.next_request() {
                 match request {

@@ -37,8 +37,15 @@ pub struct Server {
 }
 
 impl Server {
+    /// Uma tecla mantida não repete antes de o teste acabar: a repetição não pode aparecer só
+    /// porque a máquina demorou.
     pub fn start() -> Option<Self> {
         Self::with(&[])
+    }
+
+    /// Com repetição automática, e rápida, para os testes que esperam por ela.
+    pub fn repeating() -> Option<Self> {
+        Self::with(&["-ardelay", "60", "-arinterval", "10"])
     }
 
     /// O servidor escolhe um display livre e o informa quando já aceita conexões.
@@ -47,8 +54,7 @@ impl Server {
             .args(["-displayfd", "1", "-screen", "0"])
             .arg(format!("{WIDTH}x{HEIGHT}x24"))
             .args(["-nolisten", "tcp", "-noreset", "-ac"])
-            // Repetição automática rápida: os testes esperam por ela.
-            .args(["-ardelay", "60", "-arinterval", "10"])
+            .args(["-ardelay", "60000"])
             .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -168,7 +174,8 @@ impl Client {
         self.sync();
     }
 
-    /// Prova que ninguém prende a entrada, e não prende nada depois.
+    /// Prova que ninguém prende a entrada, e não prende nada depois. O servidor pode atender uma
+    /// conexão antiga antes de quem acabou de soltar: logo depois de um aviso, use uma nova.
     pub fn assert_free(&self) {
         assert_eq!(self.try_keyboard(), GrabStatus::SUCCESS, "teclado preso");
         assert_eq!(self.try_pointer(), GrabStatus::SUCCESS, "ponteiro preso");
