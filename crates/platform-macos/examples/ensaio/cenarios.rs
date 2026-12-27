@@ -30,7 +30,8 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 16] = [
+const OTHERS: [(&str, Scenario); 17] = [
+    ("x-caps", crate::provisorio::caps),
     ("x-janelas", crate::provisorio::janelas),
     ("x-dedos", crate::provisorio::dedos),
     ("x-atalhos-fisicos", crate::provisorio::atalhos_fisicos),
@@ -125,9 +126,10 @@ const fn key(usage: u16) -> KeyUsage {
 const A: (KeyUsage, u16) = (key(0x04), 0x00);
 const B: (KeyUsage, u16) = (key(0x05), 0x0B);
 pub const D: (KeyUsage, u16) = (key(0x07), 0x02);
-const F8: (KeyUsage, u16) = (key(0x41), 0x64);
+pub const F8: (KeyUsage, u16) = (key(0x41), 0x64);
 const F9: (KeyUsage, u16) = (key(0x42), 0x65);
 const SHIFT: (KeyUsage, u16) = (key(0xE1), 0x38);
+pub const CAPS: KeyUsage = key(0x39);
 pub const COMMAND: (KeyUsage, u16) = (key(0xE3), 0x37);
 pub const TAB: (KeyUsage, u16) = (key(0x2B), 0x30);
 pub const SPACE: (KeyUsage, u16) = (key(0x2C), 0x31);
@@ -166,7 +168,7 @@ pub fn until(what: &str, done: impl FnMut() -> bool) -> f64 {
 
 /// A guarda de verdade, com o aviso do que o adaptador informou.
 pub struct Guard {
-    gate: Arc<Gate>,
+    pub gate: Arc<Gate>,
     states: Mutex<Vec<(Instant, TapState)>>,
 }
 
@@ -415,10 +417,10 @@ fn pessoa(platform: Box<dyn Platform>) {
     let (mut keys, mut buttons, mut wheels, mut moved) = (0, 0, 0, Totals::default());
     let left = within(Duration::from_secs(10), || {
         reader.drain(&mut |c| match c {
-            Captured::Key { .. } => keys += 1,
-            Captured::Button { .. } => buttons += 1,
-            Captured::Scroll { .. } => wheels += 1,
-            Captured::Motion(totals) => moved = totals,
+            Captured::Key { at, .. } => (keys, moved) = (keys + 1, at),
+            Captured::Button { at, .. } => (buttons, moved) = (buttons + 1, at),
+            Captured::Scroll { at, .. } => (wheels, moved) = (wheels + 1, at),
+            Captured::Motion(at) => moved = at,
             Captured::Engaged => {}
         });
         guard.gate.exit_cause().is_some()
@@ -454,8 +456,8 @@ fn describe(captured: &Captured) -> String {
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
-    safe fn EnableSecureEventInput() -> i32;
-    safe fn DisableSecureEventInput() -> i32;
+    pub safe fn EnableSecureEventInput() -> i32;
+    pub safe fn DisableSecureEventInput() -> i32;
 }
 
 /// Um campo de senha esconde o teclado do tap: a saída continua funcionando e o controle acaba.
@@ -739,6 +741,14 @@ fn aplicacao(platform: Box<dyn Platform>) {
         ]
     );
     println!("teclas: maiúscula, repetição e solturas observadas; o estado físico não mudou");
+    let mark = lab.mark();
+    for key in [CAPS, A.0, CAPS, B.0] {
+        keys(&mut *inject, &[(key, Down, false), (key, Up, false)]);
+    }
+    lab.expect(mark, "tecla KeyB sobe");
+    lab.expect(mark, r#"tecla KeyA desce 0 "A""#);
+    lab.expect(mark, r#"tecla KeyB desce 0 "b""#);
+    println!("Caps Lock: a trava ligou e desligou");
 
     lab.check_front();
     let monitors = inject.monitors();
@@ -868,7 +878,14 @@ fn parada(platform: Box<dyn Platform>) {
     watch.start(Arc::clone(&sink) as _).expect("observação");
     let mark = lab.mark();
     lab.check_front();
-    hardware.tap(D.1);
+    hardware.key(D.1, true);
+    lab.expect(mark, "tecla KeyD desce");
+    assert_eq!(
+        inject.held_locally(D.0),
+        Some(true),
+        "não viu a tecla daqui"
+    );
+    hardware.key(D.1, false);
     hardware.tap(F9.1);
     for phase in [Phase::Down, Phase::Up] {
         inject.key(B.0, phase, false).expect("tecla");

@@ -1,7 +1,8 @@
 //! PROVISÓRIO: fatos que só dá para medir em uma máquina descartável. Sai antes da revisão.
 
 use crate::cenarios::{
-    COMMAND, Guard, SPACE, Stop, TAB, control, cursor, go, injector, leave, until,
+    CAPS, COMMAND, DisableSecureEventInput, EnableSecureEventInput, F8, Guard, SPACE, Stop, TAB,
+    control, cursor, go, injector, leave, until, within,
 };
 use crate::fisico::Hardware;
 use crate::janela::{Lab, front};
@@ -96,6 +97,38 @@ pub fn custo(_: Box<dyn Platform>) {
         std::hint::black_box(CGSessionCopyCurrentDictionary());
     }
     println!("sessão: {:?}", start.elapsed() / 2_000);
+}
+
+/// O segundo caminho da tecla de saída com Caps Lock ligado.
+pub fn caps(platform: Box<dyn Platform>) {
+    let hardware = Hardware::open();
+    let _lab = Lab::open();
+    let mut inject = injector(&*platform);
+    let mut toggle = || {
+        for phase in [Phase::Down, Phase::Up] {
+            inject.key(CAPS, phase, false).expect("trava");
+        }
+    };
+    let state = || CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0;
+    println!("flags físicas antes: {:#x}", state());
+    toggle();
+    println!("com a trava: {:#x}", state());
+    let mut capture = platform.capture().expect("captura");
+    let (guard, _reader) = Guard::new();
+    control(&mut *capture, &guard);
+    EnableSecureEventInput();
+    hardware.tap(F8.1);
+    let left = within(Duration::from_millis(90), || {
+        guard.gate.exit_cause().is_some()
+    });
+    println!(
+        "saída com Caps Lock e entrada segura: {left} {:?}",
+        guard.gate.exit_cause()
+    );
+    DisableSecureEventInput();
+    capture.stop();
+    toggle();
+    println!("depois: {:#x}", state());
 }
 
 /// Os dedos de quem faria o ensaio `pessoa`.
