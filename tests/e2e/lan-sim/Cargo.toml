@@ -1,0 +1,21 @@
+[package]
+name = "kkvm-lan-sim"
+description = "Ensaio do modo somente LAN com processos separados e computadores simulados"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-agent.workspace = true
+kkvm-engine.workspace = true
+kkvm-lab.workspace = true
+kkvm-platform.workspace = true
+kkvm-workbench = { workspace = true, features = ["window"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[lints]
+workspace = true

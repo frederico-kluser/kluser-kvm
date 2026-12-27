@@ -314,8 +314,13 @@ impl Core {
         let nickname = peer.nickname.clone();
         match self.peers.add(peer) {
             Ok(()) => {
-                if let Some(reception) = &self.reception {
+                if let Some(reception) = &mut self.reception {
                     reception.trust(&self.peers);
+                    // Cada computador novo depende de outro gesto da pessoa daqui.
+                    if reception.pairing {
+                        reception.close_to_strangers();
+                        self.announce();
+                    }
                 }
                 self.notice = Some(Notice::Paired(nickname));
             }

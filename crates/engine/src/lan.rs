@@ -2,7 +2,7 @@
 
 use std::future::pending;
 use std::net::{IpAddr, SocketAddr};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kkvm_discovery::{Announcement, Browser, Found, LIFETIME, Sighting};
 use kkvm_identity::Identity;
@@ -51,6 +51,12 @@ impl Reception {
         self.admission.set_pairing(pairing);
         self.pairing = pairing;
         self.until = Instant::now() + LIFETIME;
+    }
+
+    /// Continua valendo só para quem já foi pareado.
+    pub fn close_to_strangers(&mut self) {
+        self.admission.set_pairing(false);
+        self.pairing = false;
     }
 
     /// Anuncia, no lugar do anúncio anterior.
@@ -125,26 +131,7 @@ pub(crate) struct Spotted {
 }
 
 impl Spotted {
-    /// Procurado pelo endereço. Sem anúncio, só tentando se sabe se ele aceita parear.
-    pub fn typed(address: SocketAddr, asking: Task) -> Self {
-        Self {
-            found: Found {
-                instance: String::new(),
-                name: address.to_string(),
-                pairing: true,
-                compatible: true,
-                addresses: vec![address],
-            },
-            who: Who::Asking,
-            _asking: Some(asking),
-        }
-    }
-
-    pub fn is_at(&self, address: SocketAddr) -> bool {
-        self.found.addresses == [address]
-    }
-
-    pub fn identified(&mut self, who: Result<PeerId, LanError>) {
+    fn identified(&mut self, who: Result<PeerId, LanError>) {
         self.who = match who {
             Ok(peer) => Who::Proved(peer),
             Err(error) => Who::Silent(error),
@@ -153,6 +140,68 @@ impl Spotted {
 
     fn is(&self, peer: &PeerId) -> bool {
         matches!(&self.who, Who::Proved(id) if id == peer)
+    }
+}
+
+/// Intervalo entre perguntas a um endereço digitado.
+const RECHECK: Duration = Duration::from_secs(3);
+
+/// Computador procurado pelo endereço. Sem um anúncio que avise quando ele para de receber, só perguntando de
+/// novo se sabe.
+pub(crate) struct Typed {
+    address: SocketAddr,
+    spotted: Spotted,
+    /// Quando perguntar de novo. Nunca, enquanto ele não provar quem é.
+    again: Option<Instant>,
+}
+
+impl Typed {
+    pub fn new(address: SocketAddr, asking: Task) -> Self {
+        Self {
+            address,
+            spotted: Spotted {
+                found: Found {
+                    instance: String::new(),
+                    name: address.to_string(),
+                    // Só tentando se sabe.
+                    pairing: true,
+                    compatible: true,
+                    addresses: vec![address],
+                },
+                who: Who::Asking,
+                _asking: Some(asking),
+            },
+            again: None,
+        }
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub fn spotted(&self) -> &Spotted {
+        &self.spotted
+    }
+
+    /// Se já é hora de conferir se continua lá.
+    pub fn is_due(&self) -> bool {
+        self.again.is_some_and(|again| Instant::now() >= again)
+    }
+
+    /// Confere sem mudar o que está na tela.
+    pub fn recheck(&mut self, asking: Task) {
+        self.again = None;
+        self.spotted._asking = Some(asking);
+    }
+
+    /// Anota a resposta. Devolve falso se quem estava lá não está mais.
+    pub fn answered(&mut self, who: Result<PeerId, LanError>) -> bool {
+        if who.is_err() && matches!(self.spotted.who, Who::Proved(_)) {
+            return false;
+        }
+        self.again = who.is_ok().then(|| Instant::now() + RECHECK);
+        self.spotted.identified(who);
+        true
     }
 }
 
@@ -244,10 +293,18 @@ pub(crate) fn addresses_of(
     peers: &TrustStore,
     spotted: &[&Spotted],
 ) -> Vec<SocketAddr> {
-    match spotted.iter().find(|s| s.is(peer)) {
-        Some(spotted) => spotted.found.addresses.clone(),
-        None => peers.get(peer).and_then(|p| p.hint).into_iter().collect(),
+    let mut addresses = Vec::new();
+    let seen = spotted.iter().filter(|s| s.is(peer));
+    for address in seen.flat_map(|s| &s.found.addresses) {
+        // Procurado pelo endereço e também anunciado.
+        if !addresses.contains(address) {
+            addresses.push(*address);
+        }
     }
+    if addresses.is_empty() {
+        addresses.extend(peers.get(peer).and_then(|p| p.hint));
+    }
+    addresses
 }
 
 /// Lista para a tela: primeiro os pareados, depois quem mais apareceu.

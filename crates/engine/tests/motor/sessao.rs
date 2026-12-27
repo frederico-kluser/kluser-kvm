@@ -7,7 +7,7 @@ use crate::bancada::{
     A, EXIT, INPUT, SHIFT, Side, arm, ask, begin, connect, controlling, group, paired, press,
     rehearse, release, until,
 };
-use kkvm_engine::{Command, Failure, Notice, Stage, Standing};
+use kkvm_engine::{Command, Failure, Notice, Snapshot, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
 use kkvm_lan_signaling::LanError;
 use kkvm_platform::{DeviceError, Function, Held, Phase};
@@ -221,6 +221,10 @@ fn quem_controla_nao_opera_o_programa_do_outro() {
     b.ask(Command::Dismiss);
     b.wait("aviso fechado", |v| v.outcome.is_none());
     assert!(b.view().receiving.is_none());
+    // Quando a tela volta a oferecer, vale.
+    b.wait("fim da espera", |v| !v.locked);
+    b.ask(Command::Receive { pairing: true });
+    b.wait("recepção", |v| v.receiving.is_some());
 }
 
 #[test]
@@ -405,6 +409,23 @@ fn o_endereco_digitado_vale_como_encontrado() {
     let own = Failure::OwnAddress;
     b.wait("aviso", |v| v.notice == Some(Notice::Problem(own.clone())));
     assert_eq!(b.view().computers.len(), 1);
+}
+
+#[test]
+fn o_endereco_digitado_sai_da_lista_quando_o_outro_para_de_receber() {
+    let [a, b] = paired();
+    let ready = |v: &Snapshot| v.computers[0].standing == Standing::Available;
+    a.ask(Command::Look(b.receive(false)));
+    a.wait("o computador", ready);
+    // Continua enquanto alguém recebe ali.
+    std::thread::sleep(Duration::from_millis(3_500));
+    assert!(ready(&a.view()));
+    b.ask(Command::StopReceiving);
+    let view = a.wait("sumir", |v| !ready(v));
+    assert_eq!(
+        (view.computers.len(), view.computers[0].standing),
+        (1, Standing::Known)
+    );
 }
 
 #[test]

@@ -37,6 +37,9 @@ pub struct Snapshot {
     pub abilities: Option<Abilities>,
     /// Aviso para a pessoa.
     pub notice: Option<Notice>,
+    /// Quem controla ou controlava este computador ainda pode estar por trás de um clique. Só encerrar e fechar
+    /// avisos funciona.
+    pub locked: bool,
     /// Se este programa sabe pedir e compartilhar a imagem da tela.
     pub video: bool,
 }

@@ -24,6 +24,10 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.9
+exceptions = [
+  # Fontes embutidas na interface.
+  { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
+]
 
 [bans]
 multiple-versions = "allow"
