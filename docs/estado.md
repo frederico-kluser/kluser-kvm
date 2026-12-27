@@ -20,7 +20,8 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Descoberta e negociação direta, sem internet | comprovado em um só computador | `crates/{discovery,lan-signaling}/tests` |
 | Motor do aplicativo, do pareamento ao fim da sessão, com rede real e teclado e mouse simulados | comprovado em um só computador | `crates/engine/tests` |
 | Descoberta e modo somente LAN entre computadores | pendente | |
-| Interface | pendente | |
+| Telas, do pareamento à troca de papéis, operadas pelos nomes dos botões | comprovado em um só computador, com teclado e mouse simulados | `crates/ui/tests` |
+| Janela em cada sistema | pendente | |
 | Sinalizador e modo online | pendente | |
 | Retorno de tela | pendente | |
 | Instaladores | pendente | |

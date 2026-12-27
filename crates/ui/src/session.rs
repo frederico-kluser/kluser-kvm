@@ -159,7 +159,7 @@ impl Screens {
             }
         });
         exceptions(ui, view, session);
-        connection(ui, session);
+        weak(ui, connection(session));
     }
 
     /// Se a tecla desceu e subiu com esta janela na frente.
@@ -221,7 +221,9 @@ fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut A
             let back = format!("{} para voltar", text::key_name(key));
             ui.label(RichText::new(back).size(20.0));
             ui.add_space(12.0);
-            ui.label(RichText::new(numbers(session)).color(theme::WEAK_ON_NEUTRAL));
+            let quiet = |text: String| RichText::new(text).color(theme::WEAK_ON_NEUTRAL);
+            ui.label(quiet(connection(session)));
+            ui.label(quiet("Sem imagem da tela de lá.".into()));
             ui.add_space(24.0);
             if button(ui, Look::Danger, true, "Encerrar") {
                 asks.push(Command::Stop);
@@ -244,21 +246,20 @@ fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
         ui.label(RichText::new(title).size(20.0).strong());
         ui.label(how_to_stop(view, session));
     });
-    weak(ui, numbers(session));
+    ui.label(match session.grants.video {
+        true => "A imagem da tela também foi permitida.",
+        false => "A imagem da tela não é compartilhada.",
+    });
+    weak(ui, connection(session));
 }
 
-/// Tempo de controle e medida da conexão.
-fn numbers(session: &SessionView) -> String {
+/// Por onde passa, há quanto tempo e com que atraso.
+fn connection(session: &SessionView) -> String {
     let time = session.since.map(|since| text::clock(since.elapsed()));
     let trip = session.rtt.map(text::round_trip);
-    let parts: Vec<_> = time.into_iter().chain(trip).collect();
+    let route = Some("Rede local".into());
+    let parts: Vec<_> = [route, time, trip].into_iter().flatten().collect();
     parts.join(" · ")
-}
-
-fn connection(ui: &mut Ui, session: &SessionView) {
-    if let Some(rtt) = session.rtt {
-        weak(ui, format!("Rede local, {}.", text::round_trip(rtt)));
-    }
 }
 
 /// Como quem é controlado retoma o computador. Não promete a tecla onde ela não é vista.

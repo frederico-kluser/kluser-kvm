@@ -58,6 +58,10 @@ fn controlar_voltar_e_trocar_os_papeis() {
     connect(&mut room, A, B);
     begin(&mut room, A, B);
     room.sees(A, "F8 para voltar");
+    for who in [A, B] {
+        room.sees(who, "Rede local · 0:0");
+    }
+    room.sees(B, "A imagem da tela não é compartilhada.");
     types(&mut room, A, B);
     // Quem controla volta pela tecla.
     room[A].computer.desk.tap(EXIT);
@@ -268,4 +272,5 @@ fn o_prazo_do_pedido_aparece_e_vence() {
     ask(&mut room, A, B);
     room.sees(B, "Restam 0:0");
     room.sees(A, "Ninguém respondeu ao pedido no outro computador.");
+    room.sees(B, "O pedido venceu sem resposta.");
 }

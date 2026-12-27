@@ -750,7 +750,7 @@ impl Core {
             .as_ref()
             .is_some_and(|a| matches!(a.session, SessionKind::Wayland | SessionKind::X11));
         if controlling && (!visible || (!focused && !expected)) {
-            self.stop(Cause::DesktopChanged, Some(Failure::WindowLost));
+            self.stop(Cause::LocalStop, Some(Failure::WindowLost));
         }
     }
 
@@ -820,7 +820,15 @@ impl Core {
         let Some(session) = self.session.as_mut().filter(|s| !s.open) else {
             return;
         };
-        match std::mem::replace(&mut session.talk, Talk::Settled) {
+        let talk = std::mem::replace(&mut session.talk, Talk::Settled);
+        if cause == Cause::Expired {
+            session.failure = match talk {
+                Talk::Calling { .. } => Some(Failure::Refused(RefusalReason::TimedOut)),
+                Talk::Deciding(..) => Some(Failure::Unanswered),
+                Talk::Awaiting(_) | Talk::Settled => session.failure.take(),
+            };
+        }
+        match talk {
             Talk::Deciding(invited, reply) => {
                 let reason = match cause {
                     Cause::Expired => RefusalReason::TimedOut,

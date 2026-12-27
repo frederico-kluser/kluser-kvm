@@ -27,6 +27,8 @@ pub enum Failure {
     NotFound,
     /// O sistema não deixa este programa operar o teclado e o mouse daqui.
     CannotReceive,
+    /// Ninguém daqui respondeu a um pedido.
+    Unanswered,
     /// A janela saiu da frente durante o controle.
     WindowLost,
     /// Este computador estava sendo controlado sem que o aviso aparecesse.
@@ -64,6 +66,7 @@ impl std::fmt::Display for Failure {
             Self::CannotReceive => {
                 "Falta a permissão do sistema para receber teclado e mouse neste computador. Confira em Ajustes."
             }
+            Self::Unanswered => "O pedido venceu sem resposta.",
             Self::WindowLost => {
                 "A janela saiu da frente, e o teclado e o mouse voltaram para este computador."
             }
