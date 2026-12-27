@@ -44,6 +44,26 @@ fn owners() -> Vec<String> {
     all
 }
 
+/// O que está na tela do runner, inclusive avisos do sistema.
+pub fn janelas(_: Box<dyn Platform>) {
+    println!("{:?}", owners());
+    for name in ["UserNotificationCenter", "universalAccessAuthWarn"] {
+        let script = format!(
+            "tell application \"System Events\" to tell process \"{name}\" to get {{position, size}} \
+             of window 1 & (value of static texts of window 1) & (name of buttons of window 1)"
+        );
+        println!("{name}: {}", shell("osascript", &["-e", &script]));
+    }
+    println!(
+        "layout: {}",
+        shell(
+            "defaults",
+            &["read", "com.apple.HIToolbox", "AppleSelectedInputSources"]
+        )
+    );
+    println!("sessão: {}", session());
+}
+
 fn press(inject: &mut dyn Injector, held: &[u16], usage: u16) {
     let mut key = |usage, phase| {
         let result = inject.key(KeyUsage::keyboard(usage), phase, false);
@@ -76,6 +96,21 @@ pub fn custo(_: Box<dyn Platform>) {
         std::hint::black_box(CGSessionCopyCurrentDictionary());
     }
     println!("sessão: {:?}", start.elapsed() / 2_000);
+}
+
+/// Os dedos de quem faria o ensaio `pessoa`.
+pub fn dedos(_: Box<dyn Platform>) {
+    let hardware = Hardware::open();
+    for _ in 0..18 {
+        hardware.tap(0x00);
+        hardware.motion(5, -5);
+        hardware.button(0, true);
+        hardware.button(0, false);
+        hardware.wheel(1);
+        sleep(Duration::from_millis(400));
+        hardware.tap(0x64);
+        sleep(Duration::from_millis(600));
+    }
 }
 
 /// Uma segunda tela, virtual, à esquerda da principal e com o dobro de pixels por ponto.
@@ -170,6 +205,7 @@ pub fn telas(platform: Box<dyn Platform>) {
     }
     drop(lab);
     let _ = helper.kill();
+    let _ = helper.wait();
 }
 
 /// O mesmo atalho simulado no nível físico, solto e capturado.
@@ -312,8 +348,16 @@ pub fn sem_permissao(_: Box<dyn Platform>) {
 pub fn tela_apagada(platform: Box<dyn Platform>) {
     let _lab = Lab::open();
     let mut inject = injector(&*platform);
+    let mut watch = platform.local_watch().expect("observação");
+    let sink = Arc::new(Stop::default());
+    watch.start(Arc::clone(&sink) as _).expect("observação");
+    let mut capture = platform.capture().expect("captura");
+    let (guard, _reader) = Guard::new();
+    control(&mut *capture, &guard);
+    let shift = KeyUsage::keyboard(0xE1);
+    println!("segura: {:?}", inject.key(shift, Phase::Down, false));
     let asleep = || CGDisplayIsAsleep(CGMainDisplayID());
-    println!("apagada antes: {}", asleep());
+    println!("apagada antes: {}; sessão: {}", asleep(), session());
     println!("pmset: {}", shell("pmset", &["displaysleepnow"]));
     let start = Instant::now();
     while !asleep() && start.elapsed() < Duration::from_secs(8) {
@@ -321,6 +365,17 @@ pub fn tela_apagada(platform: Box<dyn Platform>) {
     }
     println!("apagada: {} em {:?}", asleep(), start.elapsed());
     sleep(Duration::from_secs(1));
+    println!("sessão: {}", session());
+    println!(
+        "captura: {:?}; observação avisou: {}",
+        guard.lost(),
+        *sink.changed.lock().unwrap()
+    );
+    println!("solta: {:?}", inject.key(shift, Phase::Up, false));
+    println!(
+        "mantida depois: {}",
+        CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, 0x38)
+    );
     println!("mover: {:?}", inject.move_by(2_560, 0));
     let start = Instant::now();
     while asleep() && start.elapsed() < Duration::from_secs(5) {
@@ -338,6 +393,12 @@ pub fn tela_apagada(platform: Box<dyn Platform>) {
     let _ = inject.key(KeyUsage::keyboard(0xE1), Phase::Up, false);
     sleep(Duration::from_secs(2));
     println!("apagada depois da tecla: {}", asleep());
+    println!("acorda: {}", shell("caffeinate", &["-u", "-t", "2"]));
+    println!("apagada: {}; sessão: {}", asleep(), session());
+    println!(
+        "aplica de novo: {:?}",
+        platform.injector(&Cancel::default()).err()
+    );
 }
 
 /// Troca a resolução só enquanto este processo existir.
@@ -388,7 +449,7 @@ fn session() -> String {
 pub fn bloqueio(platform: Box<dyn Platform>) {
     let lab = Lab::open();
     let mut inject = injector(&*platform);
-    go(&mut *inject, lab.center());
+    go(&mut *inject, lab.spot());
     let mut watch = platform.local_watch().expect("observação");
     let sink = Arc::new(Stop::default());
     watch.start(Arc::clone(&sink) as _).expect("observação");

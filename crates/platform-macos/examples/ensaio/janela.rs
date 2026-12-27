@@ -7,6 +7,7 @@ use objc2_core_foundation::{
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::ptr::{NonNull, null};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,20 +20,50 @@ pub struct Lab {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXUIElementCreateApplication(pid: i32) -> Option<std::ptr::NonNull<CFType>>;
+    fn AXUIElementCreateApplication(pid: i32) -> *const CFType;
+    fn AXUIElementCreateSystemWide() -> *const CFType;
     fn AXUIElementSetAttributeValue(element: &CFType, name: &CFString, value: &CFType) -> i32;
+    fn AXUIElementCopyElementAtPosition(
+        element: &CFType,
+        x: f32,
+        y: f32,
+        out: *mut *const CFType,
+    ) -> i32;
+    fn AXUIElementGetPid(element: &CFType, out: *mut i32) -> i32;
+}
+
+/// Assume a posse de um objeto recém-criado ou copiado pelo sistema.
+pub fn own(value: *const CFType) -> Option<CFRetained<CFType>> {
+    // SAFETY: só recebe o que funções de cópia e criação devolvem, e elas entregam a posse.
+    NonNull::new(value.cast_mut()).map(|v| unsafe { CFRetained::from_raw(v) })
+}
+
+/// Um aplicativo, visto pela acessibilidade.
+pub fn application(pid: i32) -> Option<CFRetained<CFType>> {
+    // SAFETY: criação simples, sem nada emprestado.
+    own(unsafe { AXUIElementCreateApplication(pid) })
 }
 
 /// Traz um aplicativo para a frente.
 pub fn bring_forward(pid: i32) {
-    // SAFETY: segue a regra de criação do CoreFoundation, e os tipos são os documentados.
-    unsafe {
-        if let Some(app) = AXUIElementCreateApplication(pid) {
-            let app = CFRetained::from_raw(app);
-            let name = CFString::from_static_str("AXFrontmost");
-            AXUIElementSetAttributeValue(&app, &name, CFBoolean::new(true));
-        }
+    if let Some(app) = application(pid) {
+        let name = CFString::from_static_str("AXFrontmost");
+        // SAFETY: os tipos são os documentados.
+        unsafe { AXUIElementSetAttributeValue(&app, &name, CFBoolean::new(true)) };
     }
+}
+
+/// De quem é o que está em um ponto da tela.
+fn owner_at(x: f64, y: f64) -> Option<i32> {
+    let mut out = null();
+    let mut pid = 0;
+    // SAFETY: os tipos são os documentados e os destinos são nossos.
+    let status = unsafe {
+        let screen = own(AXUIElementCreateSystemWide())?;
+        AXUIElementCopyElementAtPosition(&screen, x as f32, y as f32, &mut out);
+        AXUIElementGetPid(&*own(out)?, &mut pid)
+    };
+    (status == 0).then_some(pid)
 }
 
 /// Dono e área da janela comum que está na frente.
@@ -118,13 +149,34 @@ impl Lab {
         );
     }
 
-    /// Meio da janela na tela, em pontos.
-    pub fn center(&self) -> (f64, f64) {
+    /// Um ponto da janela, longe das bordas, que nada cobre: um aviso do sistema pode estar por cima
+    /// dela, e o clique iria para ele.
+    pub fn spot(&self) -> (f64, f64) {
         let area = front().expect("janela").1;
-        (
-            area.origin.x + area.size.width / 2.0,
-            area.origin.y + area.size.height / 2.0,
-        )
+        let places = [0.5, 0.25, 0.75];
+        let points = places.iter().flat_map(|v| places.map(|h| (h, *v)));
+        points
+            .map(|(h, v)| {
+                (
+                    (area.origin.x + area.size.width * h).round(),
+                    (area.origin.y + area.size.height * v).round(),
+                )
+            })
+            .find(|(x, y)| owner_at(*x, *y) == Some(self.pid()))
+            .expect("a janela de ensaio está coberta")
+    }
+
+    /// Espera a janela contar tudo o que já recebeu.
+    pub fn settle(&self) {
+        let mut seen = self.mark();
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let now = self.mark();
+            if now == seen {
+                return;
+            }
+            seen = now;
+        }
     }
 
     pub fn mark(&self) -> usize {

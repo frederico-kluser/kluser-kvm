@@ -30,7 +30,9 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 13] = [
+const OTHERS: [(&str, Scenario); 16] = [
+    ("x-janelas", crate::provisorio::janelas),
+    ("x-dedos", crate::provisorio::dedos),
     ("x-atalhos-fisicos", crate::provisorio::atalhos_fisicos),
     ("x-telas", crate::provisorio::telas),
     ("x-geometria", crate::provisorio::geometria),
@@ -46,6 +48,8 @@ const OTHERS: [(&str, Scenario); 13] = [
     ),
     // Abre o TextEdit.
     ("editor", editor),
+    // Precisa de alguém no teclado.
+    ("pessoa", pessoa),
     // Usados pelos de cima, em outro processo.
     ("filho-controla", filho_controla),
     ("filho-segura", filho_segura),
@@ -57,7 +61,7 @@ const AGAIN: &str = "KKVM_ENSAIO_SEGUIDO";
 pub fn main() {
     let name = std::env::args().nth(1).unwrap_or_default();
     let child = name.starts_with("filho");
-    if !child && in_use() {
+    if !child && name != "pessoa" && in_use() {
         println!("alguém está usando este computador; nada foi feito");
         std::process::exit(3);
     }
@@ -66,7 +70,10 @@ pub fn main() {
     }
     let mut known = SCENARIOS.iter().chain(&OTHERS);
     let Some(&(_, scenario)) = known.find(|(n, _)| *n == name) else {
-        println!("ensaios: todos {:?} editor", SCENARIOS.map(|(n, _)| n));
+        println!(
+            "ensaios: todos {:?} editor pessoa",
+            SCENARIOS.map(|(n, _)| n)
+        );
         std::process::exit(2);
     };
     std::thread::spawn(|| {
@@ -135,16 +142,25 @@ fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1_000.0
 }
 
-/// Espera uma condição, com limite largo: quem falha é a condição, não a pressa.
-pub fn until(what: &str, mut done: impl FnMut() -> bool) -> f64 {
+/// Se uma condição se cumpre a tempo.
+pub fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while !done() {
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "não aconteceu: {what}"
-        );
+        if start.elapsed() > limit {
+            return false;
+        }
         sleep(Duration::from_millis(1));
     }
+    true
+}
+
+/// Espera uma condição, com limite largo: quem falha é a condição, não a pressa.
+pub fn until(what: &str, done: impl FnMut() -> bool) -> f64 {
+    let start = Instant::now();
+    assert!(
+        within(Duration::from_secs(5), done),
+        "não aconteceu: {what}"
+    );
     ms(start)
 }
 
@@ -274,7 +290,8 @@ fn captura(platform: Box<dyn Platform>) {
 
     let (guard, mut reader) = Guard::new();
     // Longe das bordas: ali o primeiro passo é cortado.
-    go(&mut *injector(&*platform), lab.center());
+    go(&mut *injector(&*platform), lab.spot());
+    lab.settle();
     let before = cursor();
     control(&mut *capture, &guard);
     let mark = lab.mark();
@@ -370,6 +387,56 @@ fn captura(platform: Box<dyn Platform>) {
         "salto ao voltar: {start:?} {end:?}"
     );
     println!("cursor: parado no controle e sem salto ao voltar");
+}
+
+/// O que nenhum ensaio simula: teclado e mouse de verdade. A pessoa comprova a tecla de saída, usa
+/// o controle por alguns segundos e sai. Só aparecem contagens.
+fn pessoa(platform: Box<dyn Platform>) {
+    let lab = Lab::open();
+    let mut capture = platform.capture().expect("captura");
+    let (guard, _reader) = Guard::new();
+    assert!(guard.gate.rehearse());
+    capture
+        .start(options(Purpose::Rehearsal), Arc::clone(&guard) as _)
+        .expect("ensaio da saída");
+    println!("1. Aperte e solte F8 (em teclado Apple, Fn+F8).");
+    let proven = within(Duration::from_secs(8), || {
+        guard.gate.rehearsal() == Rehearsal::Proven
+    });
+    assert!(proven, "a tecla não chegou: {:?}", guard.gate.rehearsal());
+    assert!(guard.gate.finish_rehearsal());
+    capture.stop();
+
+    let (guard, mut reader) = Guard::new();
+    control(&mut *capture, &guard);
+    let mark = lab.mark();
+    println!("2. Digite, clique, role e leve o mouse além da borda. Nada deve acontecer aqui.");
+    println!("   Depois aperte F8 de novo. O controle acaba sozinho em 10 s.");
+    let left = within(Duration::from_secs(10), || {
+        guard.gate.exit_cause().is_some()
+    });
+    capture.release();
+    let seen = lab.since(mark).len();
+    let (mut keys, mut buttons, mut wheels, mut moved) = (0, 0, 0, Totals::default());
+    reader.drain(&mut |c| match c {
+        Captured::Key { .. } => keys += 1,
+        Captured::Button { .. } => buttons += 1,
+        Captured::Scroll { .. } => wheels += 1,
+        Captured::Motion(totals) => moved = totals,
+        Captured::Engaged => {}
+    });
+    println!(
+        "capturados: {keys} de teclado, {buttons} de botão, {wheels} de rolagem, até {} por {} pontos",
+        moved.x / 256,
+        moved.y / 256
+    );
+    println!(
+        "a janela viu {seen} eventos; saída: {:?}",
+        guard.gate.exit_cause()
+    );
+    assert!(left, "F8 não encerrou");
+    assert_eq!(seen, 0, "vazou para este computador");
+    println!("3. Confira: o cursor não saiu do lugar, e o teclado e o mouse voltaram.");
 }
 
 fn describe(captured: &Captured) -> String {
@@ -680,7 +747,7 @@ fn aplicacao(platform: Box<dyn Platform>) {
     let normal = |at: f64, origin: i32, size: u32| {
         ((at - f64::from(origin)) / f64::from(size - 1) * f64::from(u32::MAX)) as u32
     };
-    let (x, y) = lab.center();
+    let (x, y) = lab.spot();
     let mark = lab.mark();
     inject
         .move_to(

@@ -3,21 +3,20 @@
 //! Abre uma cópia do TextEdit com um arquivo temporário e usa a área de transferência. Supõe o
 //! layout US, em que Option+C é ç e Option com N ou E espera a letra do acento.
 
-use crate::cenarios::{COMMAND, D, Guard, control, go, injector, leave, until};
+use crate::cenarios::{COMMAND, D, Guard, control, go, injector, leave, until, within};
 use crate::fisico::Hardware;
-use crate::janela::{bring_forward, front};
+use crate::janela::{application, bring_forward, front, own};
 use kkvm_guard::Captured;
 use kkvm_platform::{Injector, KeyUsage, Phase, Platform};
 use objc2_core_foundation::{CFRange, CFRetained, CFString, CFType, CGRect};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::process::Command;
-use std::ptr::{NonNull, null};
+use std::ptr::null;
 use std::time::{Duration, Instant};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    fn AXUIElementCreateApplication(pid: i32) -> Option<NonNull<CFType>>;
     fn AXUIElementCopyAttributeValue(
         element: &CFType,
         name: &CFString,
@@ -29,17 +28,12 @@ unsafe extern "C" {
         parameter: &CFType,
         out: *mut *const CFType,
     ) -> i32;
-    fn AXValueCreate(kind: u32, value: *const c_void) -> Option<NonNull<CFType>>;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> *const CFType;
     fn AXValueGetValue(value: &CFType, kind: u32, out: *mut c_void) -> u8;
 }
 
 const RECT: u32 = 3;
 const RANGE: u32 = 4;
-
-fn own(value: *const CFType) -> Option<CFRetained<CFType>> {
-    // SAFETY: as funções de cópia e criação entregam a posse de quem as chamou.
-    NonNull::new(value.cast_mut()).map(|v| unsafe { CFRetained::from_raw(v) })
-}
 
 fn attribute(element: &CFType, name: &'static str) -> Option<CFRetained<CFType>> {
     let mut out = null();
@@ -76,9 +70,7 @@ impl Editor {
                 bring_forward(pid);
                 continue;
             }
-            // SAFETY: criação simples, com a posse entregue a nós.
-            let app = unsafe { AXUIElementCreateApplication(pid) }.expect("editor");
-            let app = own(app.as_ptr()).expect("editor");
+            let app = application(pid).expect("editor");
             let focused = attribute(&app, "AXFocusedUIElement");
             if let Some(text) = focused.filter(|e| attribute(e, "AXValue").is_some()) {
                 return Self { pid, file, text };
@@ -95,7 +87,12 @@ impl Editor {
 
     /// Espera o texto ou a seleção ficar assim, com o editor na frente.
     fn expect(&self, name: &'static str, wanted: &str) {
-        until(&format!("{name} = {wanted}"), || self.read(name) == wanted);
+        let arrived = within(Duration::from_secs(5), || self.read(name) == wanted);
+        assert!(
+            arrived,
+            "{name}: “{}” em vez de “{wanted}”",
+            self.read(name)
+        );
         let owner = front().map(|(pid, _)| pid);
         assert_eq!(owner, Some(self.pid), "o editor perdeu o primeiro plano");
         println!("{name}: “{wanted}”");
@@ -111,8 +108,8 @@ impl Editor {
         let mut out = null();
         // SAFETY: os tipos são os documentados para cada código, e os destinos são nossos.
         let known = unsafe {
-            let parameter = AXValueCreate(RANGE, (&raw const range).cast()).expect("intervalo");
-            let parameter = own(parameter.as_ptr()).expect("intervalo");
+            let parameter = AXValueCreate(RANGE, (&raw const range).cast());
+            let parameter = own(parameter).expect("intervalo");
             let name = CFString::from_static_str("AXBoundsForRange");
             AXUIElementCopyParameterizedAttributeValue(&self.text, &name, &parameter, &mut out);
             let value = own(out).expect("posição do texto");
