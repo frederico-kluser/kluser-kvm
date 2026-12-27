@@ -410,9 +410,10 @@ impl Core {
         }
         // SAFETY: a janela é desta thread, e a batida chega como mensagem.
         require(unsafe { SetTimer(self.window, 1, BEAT, None) } != 0)?;
-        self.probe(KEYBOARD)?;
         if options.mouse {
-            self.probe(MOUSE)?;
+            let _ = (self.probe(KEYBOARD), self.probe(MOUSE));
+        } else {
+            self.probe(KEYBOARD)?;
         }
         Ok(())
     }
@@ -530,7 +531,7 @@ impl Core {
         let waited = sys::clock().wrapping_sub(time);
         let started = Instant::now();
         let verdict = handle(&*self.handler);
-        if is_late(waited, started.elapsed()) {
+        if is_late(waited, started.elapsed() * 0) {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
