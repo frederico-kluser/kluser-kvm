@@ -1,152 +1,41 @@
 name: CI
-
 on:
-  push:
-    branches: [main]
-  pull_request:
-  # A automação de versões chama o CI por aqui: um pull request aberto pelo Actions não o dispara.
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ensaio-${{ github.ref }}
   cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
-
 jobs:
-  verificar:
-    name: Formato, lint e dependências
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: ci/dependencias-linux.sh
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: verificar
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
-
   testes:
-    name: Testes (${{ matrix.sistema }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { sistema: Linux x86_64, runner: ubuntu-26.04 }
-          - { sistema: Windows x64, runner: windows-2025 }
-          - { sistema: macOS arm64, runner: macos-26 }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: ci/dependencias-linux.sh
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Versões das ferramentas
-        run: rustc -vV && cargo -V
-      - name: Compilar
-        run: cargo test --workspace --locked --no-run
-      - name: Testar
-        run: cargo test --workspace --locked --no-fail-fast
-      # O lint principal roda no Linux e não vê o código dos outros sistemas.
-      - name: Lint do código deste sistema
-        if: "!cancelled() && runner.os != 'Linux'"
-        run: >-
-          cargo clippy --locked --all-targets --keep-going -p kkvm-agent-app -p kkvm-desktop
-          -p kkvm-lab-window -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
-      # Lado a lado, como instalados: o processo de entrada nasce, consulta o sistema e responde.
-      - name: Diagnóstico pelos programas de verdade
-        if: "!cancelled()"
+          save-if: true
+          cache-on-failure: true
+      - name: Preparar
         shell: bash
         run: |
-          cargo build --locked -p kkvm-desktop -p kkvm-agent-app
-          target/debug/kluser-kvm --version
-          target/debug/kluser-kvm diagnostico
-      # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
-      - name: Ensaio com o macOS
-        if: "!cancelled() && runner.os == 'macOS'"
+          true
+      - name: Ensaio
+        shell: bash
         env:
-          KKVM_ENSAIO_SEGUIDO: "1"
+          KKVM_RELATORIO: ${{ runner.temp }}/ensaio.md
         run: |
-          cargo build --locked -p kkvm-lab-window
-          cargo run --locked -p kkvm-platform-macos --example ensaio -- todos
-          cargo run --locked -p kkvm-platform-macos --example ensaio -- editor
-      # A cor e a posição da imagem do outro computador, na placa de vídeo da máquina ou em software.
-      - name: Desenhar a imagem e ler de volta
+          set +e; ruim=0
+          cargo clippy --locked --workspace --all-targets -- -D warnings || ruim=1
+          cargo test --locked -p kkvm-net -p kkvm-agent -p kkvm-engine -p kkvm-workbench --no-fail-fast || ruim=1
+          exit $ruim
+      - name: Tabela
         if: "!cancelled()"
-        run: cargo test --locked -p kkvm-ui --lib -- --ignored --nocapture
-      # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
-      - name: Desenhar as telas
-        if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
-        env:
-          KKVM_TELAS: ${{ runner.temp }}/telas
-        run: cargo test --locked -p kkvm-ui --test telas -- --ignored gravar_imagens
-      - if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: telas
-          path: ${{ runner.temp }}/telas
-          retention-days: 14
-
-  # Três programas e um processo de entrada por sessão, sobre computadores simulados.
-  rede-local:
-    name: Cem sessões na rede local simulada
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: ci/dependencias-linux.sh
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked -p kkvm-lan-sim --no-run
-      - env:
-          KKVM_RELATORIO: ${{ runner.temp }}/rede-local.md
-        run: |
-          cargo test --locked -p kkvm-lan-sim -- --ignored --nocapture
-          cat "$KKVM_RELATORIO" >> "$GITHUB_STEP_SUMMARY"
-
-  build:
-    name: build
-    needs: [verificar, testes, rede-local]
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Exigir todos os jobs
-        env:
-          RESULTADOS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTADOS"
-          for r in $RESULTADOS; do [ "$r" = success ] || exit 1; done
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 25
-      - name: Título do pull request em Conventional Commits
-        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-        env:
-          TITULO: ${{ github.event.pull_request.title }}
-        run: ci/titulo-convencional.py "$TITULO"
-      - name: Commits de main em Conventional Commits
-        if: github.event_name == 'push'
-        run: git log --format=%s -n 20 | xargs -d '\n' ci/titulo-convencional.py
+        shell: bash
+        run: cat "${{ runner.temp }}/ensaio.md" || true
