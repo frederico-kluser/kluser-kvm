@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use apoio::janela::LabWindow;
 use apoio::x::{App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, Hands, Server};
-use apoio::{A, F8, SHIFT, recorder, report, until};
+use apoio::{A, Boxed, F8, SHIFT, recorder, report, until};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Totals};
 use kkvm_input_flow::{Edge, Outbound, SendPolicy};
-use kkvm_platform::{Cancel, CaptureOptions, Injector, Phase, Purpose, ScrollUnit};
+use kkvm_platform::{Cancel, CaptureOptions, Phase, Purpose, ScrollUnit};
 use kkvm_platform_linux::detect::Environment;
 use kkvm_receiver::{Limits, Receiver, Status};
 use kkvm_wire::{Packet, PointerMode, StopReason};
@@ -24,7 +24,7 @@ use x11rb::protocol::xproto::{ConnectionExt as _, GrabStatus, InputFocus};
 struct Pipe {
     reader: GateReader,
     outbound: Outbound,
-    receiver: Receiver<Box<dyn Injector>>,
+    receiver: Receiver<Boxed>,
     start: Instant,
     last: Totals,
 }
@@ -107,7 +107,7 @@ fn um_computador_controla_o_outro() {
         receiver: Receiver::open(
             1,
             PointerMode::Relative,
-            injector,
+            Boxed(injector),
             Limits::default(),
             start.elapsed(),
         ),
@@ -158,7 +158,7 @@ fn um_computador_controla_o_outro() {
     window.until("tecla KeyA desce 1");
     hands.press(CODE_F8);
     until("saída", || gate.exit_cause() == Some(ExitCause::ExitKey));
-    pipe.receiver.close(StopReason::ExitKey);
+    pipe.receiver.close(StopReason::ControllerExit);
     assert!(matches!(pipe.receiver.status(), Status::Closed(_)));
     window.until("tecla KeyA sobe");
     assert!(!desk.key_down(CODE_A));

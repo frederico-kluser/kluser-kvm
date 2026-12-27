@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use kkvm_platform::{DeviceError, KeyUsage, LocalSink, Phase, ScrollUnit, Tap, TapState, Verdict};
+use kkvm_platform::{
+    DeviceError, InjectError, Injector, KeyUsage, LocalSink, Monitor, Phase, RepeatOwner,
+    ScrollUnit, Tap, TapState, Verdict,
+};
 
 pub const A: KeyUsage = KeyUsage::keyboard(0x04);
 pub const B: KeyUsage = KeyUsage::keyboard(0x05);
@@ -162,6 +165,39 @@ impl LocalSink for Witness {
     }
     fn session_changed(&self) {
         let _ = self.0.send(Local::SessionChanged);
+    }
+}
+
+/// O receptor pede um tipo concreto, e a plataforma entrega uma caixa.
+pub struct Boxed(pub Box<dyn Injector>);
+
+impl Injector for Boxed {
+    fn repeat(&self) -> RepeatOwner {
+        self.0.repeat()
+    }
+    fn key(&mut self, key: KeyUsage, phase: Phase, repeat: bool) -> Result<(), InjectError> {
+        self.0.key(key, phase, repeat)
+    }
+    fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
+        self.0.button(button, phase)
+    }
+    fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {
+        self.0.move_by(dx, dy)
+    }
+    fn move_to(&mut self, monitor: u8, x: u32, y: u32) -> Result<(), InjectError> {
+        self.0.move_to(monitor, x, y)
+    }
+    fn scroll(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> Result<(), InjectError> {
+        self.0.scroll(dx, dy, unit)
+    }
+    fn flush(&mut self) -> Result<(), InjectError> {
+        self.0.flush()
+    }
+    fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {
+        self.0.held_locally(key)
+    }
+    fn monitors(&mut self) -> Vec<Monitor> {
+        self.0.monitors()
     }
 }
 
