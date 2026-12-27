@@ -165,7 +165,7 @@ impl SafetyNumber {
             .chain_update(second)
             .finalize();
         let mut groups = [0; 12];
-        for (group, bytes) in groups.iter_mut().zip(digest.chunks_exact(5)) {
+        for (group, bytes) in groups.iter_mut().zip(digest.as_chunks::<5>().0) {
             let value = bytes.iter().fold(0u64, |v, b| v << 8 | u64::from(*b));
             *group = (value % 100_000) as u32;
         }
