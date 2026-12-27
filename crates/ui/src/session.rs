@@ -479,6 +479,14 @@ fn shown(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
             "Escolha o que mostrar na janela do sistema.".into(),
             Some("Não mostrar a tela"),
         ),
+        (ImageStage::Stalled, _) => (
+            Tone::Warning,
+            format!(
+                "A imagem desta tela parou em {name}: a rede ou este computador não dá conta dela agora. Ela \
+                 volta sozinha."
+            ),
+            Some("Parar de mostrar a tela"),
+        ),
         _ => (
             Tone::Danger,
             format!("A imagem desta tela aparece em {name}."),

@@ -327,6 +327,24 @@ impl Wire {
         opened
     }
 
+    /// Recomeça a medir a rede. Veja [`Link::pace`].
+    pub fn pace(&mut self, pace: Pace) {
+        self.link.pace(Instant::now(), pace);
+        self.flush();
+    }
+
+    /// Deixa a rede se esvaziar. Veja [`Link::hold`].
+    pub fn hold(&mut self) {
+        self.link.hold(Instant::now());
+        self.flush();
+    }
+
+    /// Muda quanto procurar na rede, sem recomeçar.
+    pub fn seek(&mut self, most: u32) {
+        self.link.seek(Instant::now(), most);
+        self.flush();
+    }
+
     /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
     pub fn watch(&mut self, stream: u16, format: Format) -> Result<(), TrackError> {
         let opened = self.link.watch(Instant::now(), stream, format);

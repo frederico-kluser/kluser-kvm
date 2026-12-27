@@ -600,7 +600,11 @@ impl Core {
                         } => session.image.push(frame, time, contiguous),
                         LinkEvent::Refresh => session.image.refresh(),
                         LinkEvent::Room => session.image.make_room(),
-                        LinkEvent::Budget(budget) => session.image.spend(budget),
+                        LinkEvent::Measure(measure) => {
+                            if let Some(wire) = &mut session.wire {
+                                self.dirty |= session.image.measure(measure, wire);
+                            }
+                        }
                         LinkEvent::Up | LinkEvent::Down(_) | LinkEvent::Packet(..) => {}
                     }
                 }
@@ -685,6 +689,9 @@ impl Core {
             }
             Event::Alive(_, micros) => {
                 let rtt = (micros > 0).then(|| Duration::from_micros(micros.into()));
+                if let Some(rtt) = rtt {
+                    session.image.feel(rtt);
+                }
                 if self.rtt_shown.elapsed() < Duration::from_millis(500) || rtt == session.rtt {
                     return;
                 }

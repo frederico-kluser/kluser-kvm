@@ -5,11 +5,11 @@
 //! que se perdeu não abre, como em qualquer vídeo.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kkvm_media::{
-    Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Reel, STILL, Studio,
-    fit,
+    Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Quality, Reel,
+    STILL, Studio, fit,
 };
 
 /// Tamanho da imagem de um monitor sem lugar conhecido, em pixels. As outras têm a forma do monitor e a mesma
@@ -40,6 +40,10 @@ struct State {
     /// As imagens saem deitadas quando o monitor está em pé, e o contrário.
     distorted: bool,
     broken: bool,
+    /// Quanto cada quadro demora da captura até ficar pronto.
+    lag: Duration,
+    /// O que se pediu no último quadro.
+    asked: Option<(Format, Quality)>,
     encoding: usize,
     decoding: usize,
 }
@@ -65,6 +69,8 @@ impl Default for Projector {
             frozen: false,
             distorted: false,
             broken: false,
+            lag: Duration::ZERO,
+            asked: None,
             encoding: 0,
             decoding: 0,
         };
@@ -138,6 +144,16 @@ impl Projector {
             state.distorted = distorted;
             state.version += 1;
         });
+    }
+
+    /// Os quadros passam a ficar prontos com este atraso, como em um computador que não acompanha a própria tela.
+    pub fn lag(&self, lag: Duration) {
+        self.0.lock().lag = lag;
+    }
+
+    /// Formato e qualidade pedidos no último quadro.
+    pub fn asked(&self) -> Option<(Format, Quality)> {
+        self.0.lock().asked
     }
 
     /// Faz o decodificador parar no próximo quadro.
@@ -216,13 +232,16 @@ impl Booth {
                 state = next;
             }
             last = Some(state.version);
+            state.asked = Some((format, turn.quality));
             let share = state.shares.iter().find(|s| s.number == number);
             let (shade, (w, h)) = (state.shade, share.map_or(SIZE, |s| s.size));
             let size = if state.distorted { (h, w) } else { (w, h) };
+            let at = Instant::now() - state.lag;
             drop(state);
-            let key = turn.key;
             count += 1;
-            turn.give(coded(format, key, count, shade, size));
+            let bytes = coded(format, turn.key, count, shade, size);
+            let key = turn.key;
+            turn.give(Coded { key, at, bytes });
         }
         self.lock().encoding -= 1;
     }
@@ -249,7 +268,7 @@ impl Booth {
 }
 
 /// Um quadro com a cor, o número e o tamanho dele, e recheio até o peso de um quadro pequeno.
-fn coded(format: Format, key: bool, count: u32, shade: u8, size: (u32, u32)) -> Coded {
+fn coded(format: Format, key: bool, count: u32, shade: u8, size: (u32, u32)) -> Arc<[u8]> {
     // Nada aqui se parece com o código que separa as partes do H.264.
     let mut content = vec![shade];
     for value in [count, size.0, size.1] {
@@ -268,11 +287,7 @@ fn coded(format: Format, key: bool, count: u32, shade: u8, size: (u32, u32)) -> 
         .concat(),
         (Format::H264, false) => [&[0, 0, 0, 1, 0x41][..], &content].concat(),
     };
-    Coded {
-        key,
-        at: Instant::now(),
-        bytes: bytes.into(),
-    }
+    bytes.into()
 }
 
 /// O número, a cor e o tamanho de um quadro, que vêm antes do recheio.

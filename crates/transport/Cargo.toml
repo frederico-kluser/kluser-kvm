@@ -14,7 +14,9 @@ kkvm-wire.workspace = true
 str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
 
 [dev-dependencies]
+kkvm-input-flow.workspace = true
 kkvm-lab.workspace = true
+kkvm-receiver.workspace = true
 
 [lints]
 workspace = true

@@ -63,6 +63,10 @@ jobs:
       - name: Compilar
         run: cargo test --workspace --locked --no-run
       - name: Testar
+        # Cada par de mesas abre dois motores e vários auxiliares com prazos reais.
+        # Deixar tempo de CPU para as duas janelas mesmo nos runners menores.
+        env:
+          RUST_TEST_THREADS: "2"
         run: cargo test --workspace --locked --no-fail-fast
       # O lint principal roda no Linux e não vê o código dos outros sistemas.
       - name: Lint do código deste sistema

@@ -184,7 +184,8 @@ pub enum ImageStage {
     Opening,
     /// Em dia. Em quem recebe, está sendo mostrada.
     Live,
-    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá.
+    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá. Em quem recebe, parou de sair,
+    /// porque a rede ou este computador não dá conta dela.
     Stalled,
 }
 

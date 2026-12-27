@@ -352,6 +352,9 @@ fn scenes() -> Vec<Scene> {
         during("controlado-com-imagem", {
             with_image(Role::Receiver, Stage::Active, ImageStage::Live, None)
         }),
+        during("controlado-imagem-parada", {
+            with_image(Role::Receiver, Stage::Active, ImageStage::Stalled, None)
+        }),
         during("encerrando", session(Role::Receiver, Stage::Leaving)),
     ]
 }

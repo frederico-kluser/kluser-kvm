@@ -602,7 +602,7 @@ async fn a_imagem_respeita_o_teto_do_relay() {
             event = b.next() => match event {
                 LinkEvent::Room => room = true,
                 LinkEvent::Packet(Lane::Input, _) => keys += 1,
-                LinkEvent::Budget(bits) => budget = budget.max(bits),
+                LinkEvent::Measure(measure) => budget = budget.max(measure.budget),
                 LinkEvent::Refresh => {}
                 other => panic!("{other:?}"),
             },
@@ -615,7 +615,7 @@ async fn a_imagem_respeita_o_teto_do_relay() {
             },
         }
     }
-    assert!(budget <= LIMIT / 5 * 4, "avisou {budget}");
+    assert!(budget > 0 && budget <= LIMIT / 5 * 4, "avisou {budget}");
     assert!(bits / 4 < LIMIT.into(), "{bits} bits em quatro segundos");
     assert!(frames > 20, "{frames} quadros");
     assert!(keys > 150, "{keys} teclas");

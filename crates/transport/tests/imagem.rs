@@ -5,7 +5,7 @@ mod comum;
 use std::sync::Arc;
 use std::time::Duration;
 
-use comum::Pair;
+use comum::{Pair, number};
 use kkvm_lab::Conditions;
 use kkvm_media::{Coded, Format};
 use kkvm_transport::{LinkEvent, Pace, TrackError};
@@ -18,20 +18,8 @@ const PACE: Pace = Pace {
     most: 20_000_000,
 };
 
-/// Um quadro com cara de VP8: o primeiro bit diz se ele depende do anterior. O resto identifica o quadro.
 fn vp8(pair: &Pair, number: u32, key: bool, size: usize) -> Coded {
-    let mut bytes = vec![u8::from(!key)];
-    bytes.extend(number.to_be_bytes());
-    bytes.resize(size.max(bytes.len()), number as u8);
-    Coded {
-        key,
-        at: pair.instant(),
-        bytes: bytes.into(),
-    }
-}
-
-fn number(frame: &Coded) -> u32 {
-    u32::from_be_bytes(frame.bytes[1..5].try_into().expect("número"))
+    comum::vp8(pair.instant(), number, key, size)
 }
 
 fn open(pair: &mut Pair, stream: u16, format: Format) {
@@ -348,7 +336,7 @@ fn a_rede_estreita_segura_a_origem_e_e_medida() {
         }
     }
     let budget = pair.b.log.iter().rev().find_map(|(_, e)| match e {
-        LinkEvent::Budget(bits) => Some(*bits),
+        LinkEvent::Measure(measure) => Some(measure.budget),
         _ => None,
     });
     let budget = budget.expect("medida");
@@ -372,7 +360,7 @@ impl Encoder {
             for (_, event) in pair.b.log.drain(..) {
                 match event {
                     LinkEvent::Room => room = true,
-                    LinkEvent::Budget(bits) => self.rate = bits,
+                    LinkEvent::Measure(measure) => self.rate = measure.budget,
                     _ => {}
                 }
             }
@@ -408,7 +396,19 @@ fn o_teto_do_caminho_vale_para_a_trilha_aberta_e_para_a_proxima() {
 
     // O aviso vem na hora, sem esperar uma medição.
     pair.act(|_, b, now| b.limit_images(now, Some(LIMIT)));
-    assert!(pair.b.count(&LinkEvent::Budget(LIMIT)) > 0);
+    assert!(
+        pair.b.count(&LinkEvent::Measure(kkvm_transport::Measure {
+            budget: LIMIT,
+            loss: 0,
+            delay: None
+        })) > 0
+    );
+    // Uma retomada e uma nova busca por banda também obedecem ao limite da rota.
+    pair.act(|_, b, now| {
+        b.hold(now);
+        b.pace(now, PACE);
+        b.seek(now, PACE.most);
+    });
     under(encoder.run(&mut pair, 5 * SECOND));
 
     // A trilha seguinte já nasce com ele. Quem mostra não sabe disso até a primeira medição.

@@ -66,6 +66,28 @@ Para repetir: `cargo run --release -p kkvm-transport --example perda 3`.
   500 ms, e o SCTP só repete a abertura depois de 3 s. Um ensaio perde cada datagrama da abertura, um por
   vez, e confere que isso só atrasa.
 
+## Prioridade da entrada
+
+A trilha usa o retorno de transporte TWCC da str0m. A cada 25 ms, a ponta que mostra a tela lê a
+estimativa de banda, a perda do último segundo e a última ida e volta nova. O motor também acompanha os
+pulsos da entrada. Eles continuam medindo o caminho enquanto o vídeo está parado.
+
+O controlador em `crates/media/src/adaptation.rs` recebe instantes explícitos. Ele desconta uma margem
+da estimativa e reserva parte da banda para o custo fixo da entrada. Um atraso isolado não determina a
+qualidade. Uma fila súbita suspende os quadros e o reenvio. Uma perda de pelo menos 10% também
+aciona o freio, pois uma fila curta pode descartar antes de o atraso aumentar. O período seguinte de
+um segundo evita contar os mesmos descartes duas vezes. Depois de duas freadas próximas, o controlador
+limita o crescimento da taxa e as sondas enquanto verifica a recuperação.
+
+Na troca de rota, `limit_images` descarta medidas pendentes do caminho anterior. Aplica o teto da
+nova rota à taxa inicial, à procura de banda e às estimativas que o motor recebe, mantendo a intenção
+de pausa. O parâmetro de procura da str0m orienta as sondas. O limite de envio do relay continua
+independente, inclusive para pacotes de controle. A tecla de saída não passa por essas decisões.
+
+O [ensaio com relógio virtual](../../reports/congestionamento.md) compara os mesmos cenários com e
+sem imagem. A referência de 30 ms se aplica ao acréscimo no p95 da entrada durante a parte estável
+de cada fase. Os picos nas transições estão registrados separadamente.
+
 ## Pela internet
 
 Uma sessão pela internet junta todos os caminhos antes de se apresentar ao par: os endereços das placas

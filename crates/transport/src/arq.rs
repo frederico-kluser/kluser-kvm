@@ -31,7 +31,7 @@ pub(crate) const HEADER: usize = 8;
 pub(crate) const WINDOW: usize = 256;
 
 /// Tempo sem confirmação que encerra a conexão.
-const PATIENCE: Duration = Duration::from_millis(500);
+pub(crate) const PATIENCE: Duration = Duration::from_millis(500);
 
 /// A primeira repetição não espera a ida e volta. Em uma rede local ela só acontece se algo se perdeu;
 /// em uma rede longa, custa uma cópia por transição e evita que uma perda custe uma viagem inteira.
