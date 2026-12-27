@@ -28,7 +28,9 @@ Prazos: `limpeza` é até quando as teclas mantidas em B estão soltas.
 | Homônimo na rede local | a pessoa, comparando 60 dígitos nas duas telas | confiança só na chave. Nome repetido gera aviso e não substitui ninguém | sem sessão | `crates/pairing/tests`: nome repetido, terceiro, outra ficha |
 | Alguém no meio durante o pareamento | as duas pessoas | número de segurança cobre as duas chaves inteiras. Exige as duas confirmações em 120 s | não pareado | `crates/pairing/tests`: recusa, prazo, uma ponta só |
 | Mensagem antiga ou de outra sessão | programa | cadeia de resumos, sessão única, prazo monotônico | tentativa encerrada | `crates/signaling-protocol/tests`: repetição, troca entre sessões |
-| Sinalizador malicioso ou inconsistente | programa | mensagens assinadas de ponta a ponta. Certificados do transporte dentro da assinatura | tentativa encerrada | troca de cada byte da proposta |
+| Sinalizador malicioso ou inconsistente | programa | mensagens assinadas de ponta a ponta. Certificados do transporte dentro da assinatura | tentativa encerrada | troca de cada byte da proposta. `crates/online/tests`: mensagem de estranho, validade maior que o contrato |
+| Terceiro com o cookie da borda | sinalizador | o acesso exige a chave de uma instalação registrada | nada é liberado | `crates/online/tests`: cookie sem prova da instalação |
+| Entrada na borda vence durante o uso | programa | a página de entrada nunca vale como resposta. Nenhum código é aceito com o modo online ativo | a validade vence em até 45 s, limpeza ≤ 750 ms | `crates/online/tests`: borda vencida durante o uso |
 | Sinalizador fora do ar | programa | sessão em curso segue até o fim da autorização, de até 45 s | encerra ao vencer, limpeza ≤ 750 ms | `crates/session/tests`: autorização vencida |
 | Identidade trocada no par | a pessoa, ao parear de novo | a chave nova é desconhecida. A antiga continua sem valer para a nova | sem sessão | `crates/identity/tests`: rotação |
 | Permissão parcial | pessoa em B | concessão separada de entrada e imagem. A nunca recebe mais que o pedido | só o permitido | `crates/signaling-protocol/tests`: concessão maior |
