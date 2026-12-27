@@ -28,8 +28,7 @@ impl Rng {
         Self(seed)
     }
 
-    /// Próximo número.
-    pub fn next(&mut self) -> u64 {
+    fn step(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ z >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -39,11 +38,11 @@ impl Rng {
 
     /// Número entre 0 e `limit`, sem incluir `limit`. Zero se `limit` for zero.
     pub fn below(&mut self, limit: u64) -> u64 {
-        if limit == 0 { 0 } else { self.next() % limit }
+        if limit == 0 { 0 } else { self.step() % limit }
     }
 
     /// Verdadeiro com a probabilidade dada.
     pub fn chance(&mut self, probability: f64) -> bool {
-        ((self.next() >> 11) as f64) < probability * (1u64 << 53) as f64
+        ((self.step() >> 11) as f64) < probability * (1u64 << 53) as f64
     }
 }

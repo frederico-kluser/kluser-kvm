@@ -14,4 +14,4 @@ mod interface;
 mod wire;
 
 pub use interface::{Interface, Kind};
-pub use wire::{Wire, WireError};
+pub use wire::{Proposal, Wire, WireError};
