@@ -1,0 +1,805 @@
+//! O adaptador X11 contra servidores Xvfb de verdade, um por teste.
+//!
+//! O que faz o papel de teclado e mouse físicos são os dispositivos do próprio Xvfb, acionados por
+//! fora do XTEST marcado. Nada aqui toca a sessão de quem roda os testes.
+
+#![cfg(target_os = "linux")]
+
+mod apoio;
+
+use std::time::{Duration, Instant};
+
+use apoio::x::{App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Server, WIDTH};
+use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, percentile, recorder, until, witness};
+use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
+use kkvm_platform::{
+    Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
+    Injector, KeyUsage, Limitation, Missing, Phase, Purpose, RepeatOwner, ScrollUnit, SessionKind,
+    TapState,
+};
+use kkvm_platform_linux::detect::Environment;
+use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+use x11rb::protocol::xproto::{ConnectionExt as _, GrabMode, GrabStatus, ModMask};
+
+const NEW: Option<bool> = Some(false);
+const CONTROL: CaptureOptions = CaptureOptions {
+    purpose: Purpose::Control,
+    exit_key: F8,
+};
+const REHEARSAL: CaptureOptions = CaptureOptions {
+    purpose: Purpose::Rehearsal,
+    exit_key: F8,
+};
+
+fn down(key: KeyUsage) -> Seen {
+    Seen::Key(key, Phase::Down, NEW)
+}
+
+fn up(key: KeyUsage) -> Seen {
+    Seen::Key(key, Phase::Up, NEW)
+}
+
+fn injector(server: &Server) -> Box<dyn Injector> {
+    server.platform().injector(&Cancel::default()).unwrap()
+}
+
+/// Captura de controle já ativa, com a guarda de verdade.
+fn controlling(server: &Server) -> (Box<dyn Capture>, std::sync::Arc<Gate>, GateReader) {
+    let (gate, mut reader) = Gate::new(F8);
+    gate.accept_proof();
+    assert!(gate.engage());
+    let mut capture = server.platform().capture().unwrap();
+    assert!(capture.is_neutral());
+    capture.start(CONTROL, gate.clone()).unwrap();
+    let mut engaged = false;
+    until("captura ativa", || {
+        reader.drain(&mut |c| engaged |= c == Captured::Engaged);
+        engaged
+    });
+    (capture, gate, reader)
+}
+
+#[test]
+fn sessao_x11_e_reconhecida_e_diagnosticada() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let doctor = server.platform().diagnosis();
+    assert_eq!(doctor.session(), SessionKind::X11);
+    for function in [Function::Control, Function::Receive] {
+        let answer = doctor.check(function);
+        assert_eq!(answer.availability, Availability::Granted);
+        assert_eq!(answer.backend, Some(Backend::X11));
+        assert!(answer.limitations.contains(&Limitation::SharedX11Trust));
+        assert_eq!(doctor.request(function), answer);
+    }
+    for function in [Function::ShareScreen, Function::Discover] {
+        let answer = doctor.check(function);
+        assert_eq!(
+            answer.availability,
+            Availability::Unavailable(Missing::NotBuilt)
+        );
+    }
+}
+
+#[test]
+fn wayland_declarado_nao_usa_o_display() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let platform = kkvm_platform_linux::open(Environment {
+        session_type: Some("wayland".into()),
+        ..server.environment()
+    });
+    assert_eq!(platform.diagnosis().session(), SessionKind::Wayland);
+}
+
+#[test]
+fn sem_sessao_so_diagnostica() {
+    let platform = kkvm_platform_linux::open(Environment {
+        display: Some(":63999".into()),
+        ..Environment::default()
+    });
+    let doctor = platform.diagnosis();
+    assert_eq!(doctor.session(), SessionKind::None);
+    for function in [Function::Control, Function::Receive] {
+        let answer = doctor.check(function);
+        assert_eq!(
+            answer.availability,
+            Availability::Unavailable(Missing::GraphicalSession)
+        );
+        assert!(answer.help.is_some());
+    }
+    assert_eq!(platform.capture().err(), Some(DeviceError::Unsupported));
+    assert_eq!(
+        platform.injector(&Cancel::default()).err(),
+        Some(DeviceError::Unsupported)
+    );
+    assert_eq!(platform.local_watch().err(), Some(DeviceError::Unsupported));
+}
+
+#[test]
+fn sem_xtest_so_a_recepcao_fica_indisponivel() {
+    let Some(server) = Server::with(&["-extension", "XTEST"]) else {
+        return;
+    };
+    let platform = server.platform();
+    let doctor = platform.diagnosis();
+    assert_eq!(
+        doctor.check(Function::Receive).availability,
+        Availability::Unavailable(Missing::X11Extension)
+    );
+    assert!(doctor.check(Function::Control).availability.is_ready());
+    assert_eq!(
+        platform.injector(&Cancel::default()).err(),
+        Some(DeviceError::Unsupported)
+    );
+    let (tap, log) = recorder();
+    let mut capture = platform.capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+}
+
+#[test]
+fn ensaio_consome_so_a_tecla_de_saida() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (gate, _reader) = Gate::new(F8);
+    assert!(gate.rehearse());
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(REHEARSAL, gate.clone()).unwrap();
+
+    // Uma tecla fabricada não comprova que a tecla física funciona.
+    app.client.synthetic_key(CODE_F8, true);
+    app.client.synthetic_key(CODE_F8, false);
+    hands.tap(CODE_A);
+    assert_eq!(
+        app.until(Got::Release(CODE_A)),
+        [Got::Press(CODE_A), Got::Release(CODE_A)],
+        "o resto continua local, e a tecla de saída não chega ao aplicativo"
+    );
+    assert_eq!(gate.rehearsal(), Rehearsal::Waiting);
+    hands.motion(10, 0);
+    assert!(app.received().iter().any(|g| matches!(g, Got::Motion(..))));
+
+    hands.press(CODE_F8);
+    until("descida ensaiada", || {
+        gate.rehearsal() == Rehearsal::Pressed
+    });
+    hands.release(CODE_F8);
+    until("ensaio completo", || gate.rehearsal() == Rehearsal::Proven);
+    assert!(app.received().is_empty());
+    capture.stop();
+    hands.tap(CODE_F8);
+    assert_eq!(
+        app.until(Got::Release(CODE_F8)),
+        [Got::Press(CODE_F8), Got::Release(CODE_F8)],
+        "depois do ensaio a tecla volta a ser local"
+    );
+}
+
+#[test]
+fn controle_retem_tudo_e_traduz_para_hid() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    let before = app.client.pointer();
+    app.received();
+
+    hands.press(CODE_SHIFT);
+    hands.press(CODE_A);
+    hands.release(CODE_A);
+    hands.release(CODE_SHIFT);
+    // No X11 o 2 é o do meio e o 3 é o direito.
+    for button in [1, 2, 3] {
+        hands.button(button, true);
+        hands.button(button, false);
+    }
+    hands.motion(7, -3);
+    hands.press(CODE_B);
+    hands.release(CODE_B);
+    assert_eq!(
+        log.until(up(B)),
+        [
+            down(SHIFT),
+            down(A),
+            up(A),
+            up(SHIFT),
+            Seen::Button(1, Phase::Down),
+            Seen::Button(1, Phase::Up),
+            Seen::Button(3, Phase::Down),
+            Seen::Button(3, Phase::Up),
+            Seen::Button(2, Phase::Down),
+            Seen::Button(2, Phase::Up),
+            Seen::Motion(7 * 256, -3 * 256),
+            down(B),
+            up(B),
+        ]
+    );
+    assert!(app.received().is_empty(), "o aplicativo daqui não vê nada");
+    assert_eq!(app.client.pointer(), before, "o ponteiro local fica parado");
+    assert_eq!(app.client.try_keyboard(), GrabStatus::ALREADY_GRABBED);
+    assert_eq!(app.client.try_pointer(), GrabStatus::ALREADY_GRABBED);
+
+    capture.release();
+    until("uso local", || {
+        app.client.try_keyboard() == GrabStatus::SUCCESS
+    });
+    app.client.assert_free();
+    hands.motion(5, 5);
+    until("ponteiro local", || app.client.pointer() != before);
+    capture.release();
+    capture.stop();
+    capture.stop();
+}
+
+#[test]
+fn movimento_continua_na_borda() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    hands.motion(WIDTH * 2, 0);
+    until("canto", || app.client.pointer().0 == WIDTH - 1);
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    for _ in 0..200 {
+        hands.motion(25, 0);
+    }
+    hands.tap(CODE_A);
+    let moved: i32 = log
+        .until(up(A))
+        .iter()
+        .filter_map(|seen| match seen {
+            Seen::Motion(dx, _) => Some(dx),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(moved, 200 * 25 * 256);
+    assert_eq!(app.client.pointer().0, WIDTH - 1);
+}
+
+#[test]
+fn repeticao_automatica_nao_vira_transicao() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    // Neste servidor a repetição existe: o aplicativo recebe solturas e descidas coladas.
+    hands.press(CODE_A);
+    until("repetição no aplicativo", || {
+        app.received().contains(&Got::Release(CODE_A))
+    });
+    hands.release(CODE_A);
+
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    hands.press(CODE_A);
+    std::thread::sleep(Duration::from_millis(400));
+    hands.release(CODE_A);
+    assert_eq!(log.until(up(A)), [down(A), up(A)]);
+}
+
+#[test]
+fn saida_fisica_devolve_o_uso_local_sem_vazar_a_tecla() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (mut capture, gate, mut reader) = controlling(&server);
+    app.received();
+    hands.press(CODE_SHIFT);
+    hands.press(CODE_F8);
+    until("saída", || gate.mode() == Mode::Tail);
+    assert_eq!(gate.exit_cause(), Some(ExitCause::ExitKey));
+    // Ninguém chamou `release`: a própria captura devolveu.
+    until("teclado livre", || {
+        app.client.try_keyboard() == GrabStatus::SUCCESS
+    });
+    app.client.assert_free();
+    app.received();
+
+    // Mantida, a tecla repete no servidor, mas não no aplicativo.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !app.received().contains(&Got::Press(CODE_F8)),
+        "a repetição da tecla de saída não pode agir aqui"
+    );
+    // O teclado não fica retido por causa dela: a segunda tecla já é local.
+    hands.tap(CODE_B);
+    hands.tap(CODE_A);
+    app.until(Got::Release(CODE_A));
+
+    hands.release(CODE_F8);
+    hands.release(CODE_SHIFT);
+    until("fim da cauda", || gate.tail_finished());
+    // Antes mesmo de desinstalar, a próxima pressão já é uso local.
+    until("tecla de saída liberada", || {
+        hands.tap(CODE_F8);
+        app.received().contains(&Got::Press(CODE_F8))
+    });
+    capture.stop();
+    let mut sent = Vec::new();
+    reader.drain(&mut |c| sent.push(c));
+    assert!(sent.is_empty(), "nada é enviado depois da saída: {sent:?}");
+}
+
+#[test]
+fn saida_por_tecla_fabricada_nao_tranca_ninguem() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let app = App::on(&server);
+    let (_capture, gate, _reader) = controlling(&server);
+    // Movimento e teclas fabricadas não são captura.
+    app.client.synthetic_move(40, 0);
+    app.client.synthetic_key(CODE_A, true);
+    app.client.synthetic_key(CODE_A, false);
+    assert_eq!(gate.mode(), Mode::Active);
+    app.client.synthetic_key(CODE_F8, true);
+    until("saída", || gate.exit_cause() == Some(ExitCause::ExitKey));
+    app.client.synthetic_key(CODE_F8, false);
+    assert!(gate.tail_finished(), "não sobra cauda à espera de soltura");
+    until("teclado livre", || {
+        app.client.try_keyboard() == GrabStatus::SUCCESS
+    });
+}
+
+#[test]
+fn entrada_fabricada_nao_e_capturada() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    for _ in 0..20 {
+        app.client.synthetic_move(3, 3);
+        app.client.synthetic_key(CODE_A, true);
+        app.client.synthetic_key(CODE_A, false);
+    }
+    hands.tap(CODE_B);
+    assert_eq!(log.until(up(B)), [down(B), up(B)]);
+}
+
+#[test]
+fn desistencia_da_guarda_devolve_o_uso_local() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let (_capture, gate, _reader) = controlling(&server);
+    // Outra parte do programa encerra, e ninguém chega a chamar `release`.
+    assert!(gate.disengage(ExitCause::Supervision));
+    hands.motion(1, 0);
+    until("teclado livre", || {
+        app.client.try_keyboard() == GrabStatus::SUCCESS
+    });
+    app.client.assert_free();
+}
+
+#[test]
+fn outro_programa_com_o_teclado_ou_o_ponteiro_impede_e_nada_sobra() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, third) = (server.client(), server.client());
+    let platform = server.platform();
+    let (tap, log) = recorder();
+    let mut capture = platform.capture().unwrap();
+
+    assert_eq!(other.try_keyboard(), GrabStatus::SUCCESS);
+    assert_eq!(capture.start(CONTROL, tap.clone()), Err(DeviceError::Busy));
+    assert_eq!(
+        third.try_pointer(),
+        GrabStatus::SUCCESS,
+        "o ponteiro obtido foi devolvido"
+    );
+    other.ungrab();
+    third.ungrab();
+
+    assert_eq!(other.try_pointer(), GrabStatus::SUCCESS);
+    assert_eq!(capture.start(CONTROL, tap.clone()), Err(DeviceError::Busy));
+    assert_eq!(
+        third.try_keyboard(),
+        GrabStatus::SUCCESS,
+        "o teclado obtido foi devolvido"
+    );
+    other.ungrab();
+    third.ungrab();
+    assert!(log.rest().is_empty(), "nunca esteve ativa");
+
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+}
+
+#[test]
+fn tecla_de_saida_de_outro_programa_e_recusada() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let other = server.client();
+    let grab = |modifiers| {
+        let asked = other.conn.grab_key(
+            false,
+            other.root,
+            modifiers,
+            CODE_F8,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        );
+        asked.unwrap().check().unwrap();
+    };
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    // Um atalho com modificador, comum em desktops, não atrapalha.
+    grab(ModMask::CONTROL);
+    capture.start(REHEARSAL, tap.clone()).unwrap();
+    log.engaged();
+    capture.stop();
+    grab(ModMask::from(0u16));
+    assert_eq!(
+        capture.start(REHEARSAL, tap.clone()),
+        Err(DeviceError::Busy)
+    );
+    assert_eq!(capture.start(CONTROL, tap), Err(DeviceError::Busy));
+    server.client().assert_free();
+}
+
+#[test]
+fn janela_escondida_por_outro_programa_encerra() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let other = server.client();
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    let windows = other.windows();
+    let (window, _) = windows.iter().find(|(_, width)| *width == 1).unwrap();
+    other.conn.unmap_window(*window).unwrap().check().unwrap();
+    assert_eq!(log.lost(), DeviceError::Lost);
+    other.assert_free();
+    capture.release();
+    capture.stop();
+    assert!(log.rest().is_empty(), "nada retoma sozinho");
+}
+
+#[test]
+fn queda_do_servidor_encerra_sem_prender_ninguem() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    let platform = server.platform();
+    let (tap, log) = recorder();
+    let mut capture = platform.capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    let mut injector = injector(&server);
+    injector.key(A, Phase::Down, false).unwrap();
+    let mut watch = platform.local_watch().unwrap();
+    let (sink, seen) = witness();
+    watch.start(sink).unwrap();
+
+    server.kill();
+    assert_eq!(log.lost(), DeviceError::Lost);
+    assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::SessionChanged));
+    until("injeção perdida", || {
+        injector.key(B, Phase::Down, false) == Err(InjectError::Lost)
+    });
+    assert_eq!(injector.held_locally(A), None);
+    assert!(injector.monitors().is_empty());
+    assert!(!capture.is_neutral(), "sem resposta não começa nada");
+    capture.release();
+    capture.stop();
+    watch.stop();
+    drop(injector);
+}
+
+#[test]
+fn neutro_so_considera_o_que_e_fisico() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut capture = server.platform().capture().unwrap();
+    assert!(capture.is_neutral());
+    other.synthetic_key(CODE_A, true);
+    assert!(capture.is_neutral(), "tecla fabricada não é a pessoa");
+    other.synthetic_key(CODE_A, false);
+    hands.press(CODE_B);
+    assert!(!capture.is_neutral());
+    hands.release(CODE_B);
+    assert!(capture.is_neutral());
+    hands.button(1, true);
+    assert!(!capture.is_neutral());
+    hands.button(1, false);
+    assert!(capture.is_neutral());
+}
+
+#[test]
+fn aplica_teclas_botoes_e_rolagem_no_aplicativo() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let app = App::on(&server);
+    let mut injector = injector(&server);
+    assert_eq!(injector.repeat(), RepeatOwner::System);
+    injector.key(SHIFT, Phase::Down, false).unwrap();
+    injector.key(A, Phase::Down, false).unwrap();
+    injector.key(A, Phase::Up, false).unwrap();
+    injector.key(SHIFT, Phase::Up, false).unwrap();
+    // HID: 2 é o direito e 3 é o do meio.
+    for button in [1, 2, 3, 4, 5] {
+        injector.button(button, Phase::Down).unwrap();
+        injector.button(button, Phase::Up).unwrap();
+    }
+    injector.flush().unwrap();
+    let clicks = |code| [Got::ButtonPress(code), Got::ButtonRelease(code)];
+    let mut expected = vec![
+        Got::Press(CODE_SHIFT),
+        Got::Press(CODE_A),
+        Got::Release(CODE_A),
+        Got::Release(CODE_SHIFT),
+    ];
+    for code in [1, 3, 2, 8, 9] {
+        expected.extend(clicks(code));
+    }
+    assert_eq!(app.until(Got::ButtonRelease(9)), expected);
+
+    // Fração acumulada: três quartos de entalhe não rolam, e o seguinte completa um.
+    let notch = ScrollUnit::Notch120;
+    injector.scroll(0, 90, notch).unwrap();
+    injector.scroll(0, 30, notch).unwrap();
+    injector.scroll(0, -240, notch).unwrap();
+    injector.scroll(120, 0, notch).unwrap();
+    injector.scroll(-120, 0, notch).unwrap();
+    injector.scroll(0, 25 * 256, ScrollUnit::Subpixel).unwrap();
+    injector.scroll(0, 25 * 256, ScrollUnit::Subpixel).unwrap();
+    injector.flush().unwrap();
+    let expected: Vec<_> = [4, 5, 5, 7, 6, 4].into_iter().flat_map(clicks).collect();
+    assert_eq!(app.until(Got::ButtonRelease(4)).len(), 2);
+    assert_eq!(app.until(Got::ButtonRelease(4)), expected[2..]);
+
+    assert_eq!(
+        injector.key(KeyUsage::keyboard(0xFF), Phase::Down, false),
+        Err(InjectError::Unmapped)
+    );
+    assert_eq!(injector.button(12, Phase::Down), Err(InjectError::Unmapped));
+    injector.flush().unwrap();
+}
+
+#[test]
+fn sistema_repete_a_tecla_aplicada() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let app = App::on(&server);
+    let mut injector = injector(&server);
+    injector.key(A, Phase::Down, false).unwrap();
+    let mut presses = 0;
+    until("repetição", || {
+        let got = app.received();
+        presses += got.iter().filter(|g| **g == Got::Press(CODE_A)).count();
+        presses >= 5
+    });
+    injector.key(A, Phase::Up, false).unwrap();
+}
+
+#[test]
+fn move_o_ponteiro_com_fracao_e_por_monitor() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let other = server.client();
+    let mut injector = injector(&server);
+    let whole = injector.monitors();
+    assert_eq!(whole.len(), 1);
+    assert_eq!(
+        (whole[0].width as i32, whole[0].height as i32),
+        (WIDTH, HEIGHT)
+    );
+    injector.move_to(0, 0, 0).unwrap();
+    until("canto", || other.pointer() == (0, 0));
+    for _ in 0..256 {
+        injector.move_by(100, 25).unwrap();
+    }
+    until("fração acumulada", || other.pointer() == (100, 25));
+    injector.move_by(-1_000_000 * 256, 40_000 * 256).unwrap();
+    until("deslocamento enorme", || other.pointer() == (0, HEIGHT - 1));
+
+    // Dois monitores declarados sobre a mesma tela, o principal à direita.
+    let name = |text: &[u8]| {
+        let atom = other.conn.intern_atom(false, text).unwrap();
+        atom.reply().unwrap().atom
+    };
+    let half = WIDTH as u16 / 2;
+    let output = {
+        let resources = other.conn.randr_get_screen_resources_current(other.root);
+        resources.unwrap().reply().unwrap().outputs[0]
+    };
+    for (text, x, primary, outputs) in [
+        (&b"direito"[..], half as i16, true, vec![output]),
+        (&b"esquerdo"[..], 0, false, vec![]),
+    ] {
+        let info = MonitorInfo {
+            name: name(text),
+            primary,
+            automatic: false,
+            x,
+            y: 0,
+            width: half,
+            height: HEIGHT as u16,
+            width_in_millimeters: 300,
+            height_in_millimeters: 200,
+            outputs,
+        };
+        let asked = other.conn.randr_set_monitor(other.root, info);
+        asked.unwrap().check().unwrap();
+    }
+    let monitors = injector.monitors();
+    assert_eq!(
+        monitors
+            .iter()
+            .map(|m| (m.index, m.x, m.primary))
+            .collect::<Vec<_>>(),
+        [(0, i32::from(half), true), (1, 0, false)]
+    );
+    injector.move_to(0, 0, u32::MAX).unwrap();
+    until("início do principal", || {
+        other.pointer() == (WIDTH / 2, HEIGHT - 1)
+    });
+    injector.move_to(1, u32::MAX, 0).unwrap();
+    until("fim do secundário", || {
+        other.pointer() == (WIDTH / 2 - 1, 0)
+    });
+    assert_eq!(injector.move_to(2, 0, 0), Err(InjectError::Rejected));
+}
+
+#[test]
+fn tecla_fisica_e_aplicada_nao_se_confundem() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut injector = injector(&server);
+    assert_eq!(injector.held_locally(A), Some(false));
+    injector.key(A, Phase::Down, false).unwrap();
+    assert_eq!(
+        injector.held_locally(A),
+        Some(false),
+        "é nossa, não da pessoa"
+    );
+    hands.press(CODE_A);
+    assert_eq!(injector.held_locally(A), Some(true));
+    // Saber disso já tirou a nossa. A da pessoa continua, e só ela decide quando acaba.
+    assert!(other.key_down(CODE_A));
+    hands.release(CODE_A);
+    assert!(!other.key_down(CODE_A), "não pode sobrar tecla presa");
+}
+
+#[test]
+fn descartar_solta_so_o_que_foi_aplicado() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut injector = injector(&server);
+    injector.key(SHIFT, Phase::Down, false).unwrap();
+    injector.key(A, Phase::Down, false).unwrap();
+    injector.button(1, Phase::Down).unwrap();
+    injector.flush().unwrap();
+    hands.press(CODE_B);
+    until("tudo pressionado", || {
+        other.key_down(CODE_A) && other.key_down(CODE_SHIFT) && other.buttons() == 1
+    });
+    drop(injector);
+    assert!(!other.key_down(CODE_A) && !other.key_down(CODE_SHIFT));
+    assert_eq!(other.buttons(), 0);
+    assert!(other.key_down(CODE_B), "a tecla da pessoa continua");
+}
+
+#[test]
+fn observacao_local_ve_so_o_teclado_fisico() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut injector = injector(&server);
+    let mut watch = server.platform().local_watch().unwrap();
+    let (sink, seen) = witness();
+    watch.start(sink).unwrap();
+    injector.key(A, Phase::Down, false).unwrap();
+    injector.key(A, Phase::Up, false).unwrap();
+    other.synthetic_key(CODE_SHIFT, true);
+    other.synthetic_key(CODE_SHIFT, false);
+    hands.press(CODE_F8);
+    std::thread::sleep(Duration::from_millis(200));
+    hands.release(CODE_F8);
+    assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::Key(F8, Phase::Down)));
+    assert_eq!(
+        seen.recv_timeout(PATIENCE),
+        Ok(Local::Key(F8, Phase::Up)),
+        "a repetição não é uma nova pressão"
+    );
+    watch.stop();
+    watch.stop();
+    hands.tap(CODE_F8);
+    assert_eq!(seen.try_iter().count(), 0, "parado não observa");
+}
+
+#[test]
+fn observacao_continua_com_o_teclado_preso_por_outro_programa() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut watch = server.platform().local_watch().unwrap();
+    let (sink, seen) = witness();
+    watch.start(sink).unwrap();
+    assert_eq!(other.try_keyboard(), GrabStatus::SUCCESS);
+    hands.tap(CODE_F8);
+    assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::Key(F8, Phase::Down)));
+}
+
+/// Da pressão física da tecla de saída até outro programa conseguir o teclado.
+#[test]
+fn saida_e_rapida() {
+    const ROUNDS: usize = 40;
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    let mut spent = Vec::new();
+    for _ in 0..ROUNDS {
+        let (mut capture, gate, _reader) = controlling(&server);
+        let start = Instant::now();
+        hands.press(CODE_F8);
+        until("teclado livre", || {
+            other.try_keyboard() == GrabStatus::SUCCESS
+        });
+        spent.push(start.elapsed());
+        other.ungrab();
+        hands.release(CODE_F8);
+        until("fim da cauda", || gate.tail_finished());
+        capture.stop();
+    }
+    spent.sort_unstable();
+    println!(
+        "saída física até o teclado livre no Xvfb: p50 {:?}, p99 {:?}",
+        percentile(&spent, 50),
+        percentile(&spent, 99)
+    );
+    assert!(percentile(&spent, 50) < Duration::from_millis(50));
+}
+
+#[test]
+fn estado_perdido_nao_volta_sozinho() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    capture.stop();
+    assert!(
+        !log.rest().contains(&Seen::State(TapState::Engaged)),
+        "parar não reativa"
+    );
+    server.client().assert_free();
+}

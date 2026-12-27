@@ -1,0 +1,169 @@
+//! Laboratório dos testes: servidor próprio por teste, mãos físicas simuladas e testemunhas.
+
+#![allow(dead_code)]
+
+pub mod x;
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use kkvm_platform::{DeviceError, KeyUsage, LocalSink, Phase, ScrollUnit, Tap, TapState, Verdict};
+
+pub const A: KeyUsage = KeyUsage::keyboard(0x04);
+pub const B: KeyUsage = KeyUsage::keyboard(0x05);
+pub const SHIFT: KeyUsage = KeyUsage::keyboard(0xE1);
+pub const F8: KeyUsage = KeyUsage::keyboard(0x41);
+
+/// Folga para uma máquina de CI ocupada. Nenhum teste passa por esperar menos.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Falta de ferramenta é falha no CI e aviso fora dele.
+pub fn missing(tool: &str) -> bool {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "{tool} não está instalado neste CI"
+    );
+    eprintln!("teste pulado: {tool} não está instalado");
+    true
+}
+
+pub fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < PATIENCE, "não aconteceu a tempo: {what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// O que chegou a um [`Tap`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Key(KeyUsage, Phase, Option<bool>),
+    Button(u8, Phase),
+    Motion(i32, i32),
+    Scroll(i32, i32, ScrollUnit),
+    Unmapped,
+    State(TapState),
+}
+
+/// Consome tudo e conta o que viu.
+pub struct Recorder {
+    sender: Sender<Seen>,
+    thread: std::sync::Mutex<Option<std::thread::ThreadId>>,
+}
+
+pub struct Log(Receiver<Seen>);
+
+pub fn recorder() -> (Arc<Recorder>, Log) {
+    let (sender, receiver) = channel();
+    let recorder = Recorder {
+        sender,
+        thread: Default::default(),
+    };
+    (Arc::new(recorder), Log(receiver))
+}
+
+impl Recorder {
+    fn note(&self, seen: Seen) -> Verdict {
+        let here = std::thread::current().id();
+        let first = *self.thread.lock().unwrap().get_or_insert(here);
+        assert_eq!(first, here, "uma captura fala por uma única thread");
+        let _ = self.sender.send(seen);
+        Verdict::Swallow
+    }
+}
+
+impl Tap for Recorder {
+    fn key(&self, key: KeyUsage, phase: Phase, repeat: Option<bool>) -> Verdict {
+        self.note(Seen::Key(key, phase, repeat))
+    }
+    fn button(&self, button: u8, phase: Phase) -> Verdict {
+        self.note(Seen::Button(button, phase))
+    }
+    fn motion(&self, dx: i32, dy: i32) -> Verdict {
+        self.note(Seen::Motion(dx, dy))
+    }
+    fn scroll(&self, dx: i32, dy: i32, unit: ScrollUnit) -> Verdict {
+        self.note(Seen::Scroll(dx, dy, unit))
+    }
+    fn unmapped(&self) -> Verdict {
+        self.note(Seen::Unmapped)
+    }
+    fn state(&self, state: TapState) {
+        self.note(Seen::State(state));
+    }
+}
+
+impl Log {
+    /// Tudo até `last`, inclusive.
+    pub fn until(&self, last: Seen) -> Vec<Seen> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut seen = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.0.recv_timeout(left) {
+                Ok(event) => {
+                    seen.push(event);
+                    if event == last {
+                        return seen;
+                    }
+                }
+                Err(_) => panic!("{last:?} não chegou; antes veio {seen:?}"),
+            }
+        }
+    }
+
+    pub fn engaged(&self) {
+        assert_eq!(
+            self.until(Seen::State(TapState::Engaged)).len(),
+            1,
+            "nada antes de estar ativa"
+        );
+    }
+
+    pub fn lost(&self) -> DeviceError {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.0.recv_timeout(left) {
+                Ok(Seen::State(TapState::Lost(error))) => return error,
+                Ok(_) => {}
+                Err(_) => panic!("a perda não foi avisada"),
+            }
+        }
+    }
+
+    pub fn rest(&self) -> Vec<Seen> {
+        self.0.try_iter().collect()
+    }
+}
+
+/// O que a observação local viu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Local {
+    Key(KeyUsage, Phase),
+    SessionChanged,
+}
+
+pub struct Witness(Sender<Local>);
+
+pub fn witness() -> (Arc<Witness>, Receiver<Local>) {
+    let (sender, receiver) = channel();
+    (Arc::new(Witness(sender)), receiver)
+}
+
+impl LocalSink for Witness {
+    fn key(&self, key: KeyUsage, phase: Phase) -> Verdict {
+        let _ = self.0.send(Local::Key(key, phase));
+        Verdict::Pass
+    }
+    fn session_changed(&self) {
+        let _ = self.0.send(Local::SessionChanged);
+    }
+}
+
+/// Percentil de uma lista de durações.
+pub fn percentile(sorted: &[Duration], percent: usize) -> Duration {
+    sorted[(sorted.len() * percent / 100).min(sorted.len() - 1)]
+}

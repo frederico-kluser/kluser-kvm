@@ -1,0 +1,26 @@
+[package]
+name = "kkvm-platform-linux"
+description = "Adaptador de Linux: X11 e Wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-platform.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+kkvm-input-map.workspace = true
+kkvm-wire.workspace = true
+rustix = { version = "1.1", features = ["event"] }
+x11rb = { version = "0.14", features = ["randr", "xinput", "xtest"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+kkvm-guard.workspace = true
+kkvm-input-flow.workspace = true
+kkvm-receiver.workspace = true
+
+[lints]
+workspace = true
