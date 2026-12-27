@@ -50,17 +50,14 @@ impl Desk for Mac {
         Ok(())
     }
 
-    fn caps(&mut self) -> bool {
-        self.caps.as_ref().and_then(CapsLock::get).unwrap_or(false)
+    fn caps(&mut self) -> Option<bool> {
+        self.caps.as_ref().and_then(CapsLock::get)
     }
 
-    fn toggle_caps(&mut self) -> Result<(), InjectError> {
-        let lock = self.caps.as_ref().ok_or(InjectError::Rejected)?;
-        let on = lock.get().ok_or(InjectError::Rejected)?;
-        if lock.set(!on) {
-            Ok(())
-        } else {
-            Err(InjectError::Rejected)
+    fn set_caps(&mut self, on: bool) -> Result<(), InjectError> {
+        match &self.caps {
+            Some(lock) if lock.set(on) => Ok(()),
+            _ => Err(InjectError::Rejected),
         }
     }
 

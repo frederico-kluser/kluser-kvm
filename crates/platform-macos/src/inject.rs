@@ -51,10 +51,9 @@ pub(crate) enum Action {
 pub(crate) trait Desk: Send {
     /// Entrega um evento marcado como nosso, com exatamente estas flags.
     fn post(&mut self, output: Output, flags: u64) -> Result<(), InjectError>;
-    /// Se a trava de Caps Lock está ligada.
-    fn caps(&mut self) -> bool;
-    /// Troca a trava de Caps Lock.
-    fn toggle_caps(&mut self) -> Result<(), InjectError>;
+    /// Se a trava de Caps Lock está ligada. A leitura demora a acompanhar uma troca.
+    fn caps(&mut self) -> Option<bool>;
+    fn set_caps(&mut self, on: bool) -> Result<(), InjectError>;
     fn cursor(&mut self) -> Option<Point>;
     fn monitors(&mut self) -> Vec<Monitor>;
     /// Se o código está pressionado no teclado físico.
@@ -77,6 +76,8 @@ pub(crate) struct Applier<D> {
     track: Track,
     travel: (Rest, Rest),
     rollover: Rollover,
+    /// A última troca de Caps Lock pedida por nós, e quando.
+    lock: Option<(bool, Duration)>,
     monitors: Vec<Monitor>,
     /// Quando telas e permissão foram conferidas.
     checked: Option<Duration>,
@@ -86,6 +87,8 @@ pub(crate) struct Applier<D> {
 impl<D: Desk> Applier<D> {
     /// Tempo entre conferências de telas e permissão. Uma pressão nova sempre confere.
     const RECHECK: Duration = Duration::from_millis(250);
+    /// Quanto vale a trava que pedimos, antes de voltar a acreditar na leitura do sistema.
+    const SETTLE: Duration = Duration::from_millis(250);
 
     pub(crate) fn new(mut desk: D, double_click: Duration) -> Self {
         let repeat = desk.repeat();
@@ -99,6 +102,7 @@ impl<D: Desk> Applier<D> {
             track: Track::default(),
             travel: Default::default(),
             rollover: Rollover::default(),
+            lock: None,
             monitors,
             checked: None,
             repeat,
@@ -126,8 +130,27 @@ impl<D: Desk> Applier<D> {
             Output::Key { code, .. } => marks(code),
             _ => 0,
         };
-        let caps = if self.desk.caps() { flags::CAPS } else { 0 };
+        let caps = match self.caps() {
+            Some(true) => flags::CAPS,
+            _ => 0,
+        };
         self.desk.post(output, own | self.held.flags() | caps)
+    }
+
+    /// Se a trava de Caps Lock está ligada. Logo depois de uma troca nossa, a leitura ainda traz o estado
+    /// anterior: a letra seguinte sairia errada, e um segundo toque não desfaria o primeiro.
+    fn caps(&mut self) -> Option<bool> {
+        match self.lock {
+            Some((on, when)) if self.desk.now().saturating_sub(when) < Self::SETTLE => Some(on),
+            _ => self.desk.caps(),
+        }
+    }
+
+    fn toggle_caps(&mut self) -> Result<(), InjectError> {
+        let on = !self.caps().ok_or(InjectError::Rejected)?;
+        self.desk.set_caps(on)?;
+        self.lock = Some((on, self.desk.now()));
+        Ok(())
     }
 
     fn place(&mut self, now: Duration, to: Point, delta: Point) -> Result<(), InjectError> {
@@ -166,7 +189,7 @@ impl<D: Desk> Injector for Applier<D> {
         if key == CAPS_LOCK {
             // É uma trava: a descida troca o estado e a subida não muda nada.
             return match phase {
-                Phase::Down if !repeat => self.desk.toggle_caps(),
+                Phase::Down if !repeat => self.toggle_caps(),
                 _ => Ok(()),
             };
         }
@@ -284,13 +307,18 @@ mod tests {
     #[derive(Default)]
     struct State {
         posted: Vec<(Output, u64)>,
+        /// O que a leitura diz, e a troca que ela ainda não acompanhou.
         caps: bool,
+        pending: Option<(Duration, bool)>,
         cursor: Option<Point>,
         monitors: Vec<Monitor>,
         held: Vec<u16>,
         dead: bool,
         now: Duration,
     }
+
+    /// Atraso simulado da leitura da trava.
+    const LAG: Duration = Duration::from_millis(50);
 
     #[derive(Clone, Default)]
     struct Fake(Arc<Mutex<State>>);
@@ -320,12 +348,18 @@ mod tests {
             self.state().posted.push((output, flags));
             Ok(())
         }
-        fn caps(&mut self) -> bool {
-            self.state().caps
-        }
-        fn toggle_caps(&mut self) -> Result<(), InjectError> {
+        fn caps(&mut self) -> Option<bool> {
             let mut state = self.state();
-            state.caps = !state.caps;
+            if let Some((when, on)) = state.pending
+                && state.now >= when
+            {
+                (state.caps, state.pending) = (on, None);
+            }
+            Some(state.caps)
+        }
+        fn set_caps(&mut self, on: bool) -> Result<(), InjectError> {
+            let mut state = self.state();
+            state.pending = Some((state.now + LAG, on));
             Ok(())
         }
         fn cursor(&mut self) -> Option<Point> {
@@ -427,14 +461,32 @@ mod tests {
         inject.key(CAPS_LOCK, Phase::Down, false).unwrap();
         inject.key(CAPS_LOCK, Phase::Down, true).unwrap();
         inject.key(CAPS_LOCK, Phase::Up, false).unwrap();
-        assert!(fake.state().caps);
+        fake.wait(1_000);
         inject.key(A, Phase::Down, false).unwrap();
         assert_eq!(fake.posted(), [(key(0x00, Phase::Down), flags::CAPS)]);
         inject.key(CAPS_LOCK, Phase::Down, false).unwrap();
-        assert!(!fake.state().caps);
+        fake.wait(1_000);
+        inject.key(A, Phase::Up, false).unwrap();
+        assert_eq!(fake.posted(), [(key(0x00, Phase::Up), 0)]);
         // Trava ligada não é tecla mantida: não pode parecer conflito com quem está aqui.
         fake.state().held = vec![0x39];
         assert_eq!(inject.held_locally(CAPS_LOCK), None);
+    }
+
+    #[test]
+    fn caps_lock_vale_na_letra_seguinte_e_dois_toques_se_desfazem() {
+        let (fake, mut inject) = bench();
+        for k in [CAPS_LOCK, A, CAPS_LOCK, A] {
+            inject.key(k, Phase::Down, false).unwrap();
+        }
+        let a = key(0x00, Phase::Down);
+        assert_eq!(fake.posted(), [(a, flags::CAPS), (a, 0)]);
+        fake.wait(1_000);
+        assert_eq!(inject.desk.caps(), Some(false));
+        // Depois do prazo vale a leitura: quem está aqui também usa a trava.
+        fake.state().caps = true;
+        inject.key(A, Phase::Down, false).unwrap();
+        assert_eq!(fake.posted(), [(a, flags::CAPS)]);
     }
 
     #[test]
