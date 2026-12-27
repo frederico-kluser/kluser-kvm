@@ -15,7 +15,7 @@ use crate::Fence;
 use crate::arq::{self, Arq, Broken};
 
 use images::Images;
-pub use images::{Pace, TrackError};
+pub use images::{Measure, Pace, TrackError};
 
 mod images;
 
@@ -140,8 +140,8 @@ pub enum LinkEvent {
     Refresh,
     /// O último quadro terminou de sair, e cabe outro.
     Room,
-    /// Quanto a rede parece aguentar, em bits por segundo.
-    Budget(u32),
+    /// Como está o caminho dos quadros. Vem o tempo todo, enquanto este lado pode mostrar a tela.
+    Measure(Measure),
     /// A conexão terminou. Nada mais chega depois disto.
     Down(Down),
 }

@@ -5,13 +5,14 @@
 //! combinado, sem renegociar nada. Encerrado o compartilhamento, a trilha some, e um pacote atrasado dela não
 //! tem mais a quem ser entregue.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kkvm_media::{Coded, Format};
-use str0m::bwe::{Bitrate, BweKind};
+use str0m::bwe::Bitrate;
 use str0m::format::{Codec, FormatParams};
 use str0m::media::{Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Pt};
 use str0m::rtp::Ssrc;
+use str0m::stats::PeerStats;
 use str0m::{Event, RtcConfig};
 
 use super::{Link, LinkEvent};
@@ -23,13 +24,25 @@ const HELD_BACK: usize = 8;
 const H264: (u8, u32) = (96, 0x64_00_2a);
 const VP8: u8 = 98;
 
+/// Quem envia imagem mede o caminho neste intervalo. Quem assiste diz o que recebeu a cada 50 ms.
+const MEASURE_EVERY: Duration = Duration::from_millis(25);
+
 /// Quanto a imagem pode ocupar da rede, em bits por segundo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pace {
-    /// Suposição até a primeira medição.
+    /// Suposição até a primeira medição. Os pacotes de imagem saem neste ritmo.
     pub first: u32,
-    /// Mais do que isto não é procurado.
+    /// Mais do que isto não é procurado. Procurar é enviar mais por um instante, e a entrada espera na mesma fila.
     pub most: u32,
+}
+
+/// O caminho até quem assiste, visto pelos pacotes de imagem. A entrada passa pelas mesmas filas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Measure {
+    /// Quanto a rede parece aguentar, em bits por segundo.
+    pub budget: u32,
+    /// Ida e volta do pacote mais novo que se sabe que chegou.
+    pub delay: Option<Duration>,
 }
 
 /// Por que uma trilha não foi aberta.
@@ -91,6 +104,7 @@ impl Images {
         config
             .set_reordering_size_video(HELD_BACK)
             .enable_bwe(self.sends.then_some(Bitrate::mbps(1)))
+            .set_stats_interval(self.sends.then_some(MEASURE_EVERY))
     }
 }
 
@@ -108,11 +122,21 @@ impl Link {
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Video);
         api.declare_stream_tx(ssrc, Some(again), mid, None);
-        let mut network = self.rtc.bwe();
-        network.reset(Bitrate::bps(pace.first.into()));
-        network.set_bitrate(Bitrate::ZERO, Bitrate::bps(pace.most.into()));
-        self.tick(now);
+        self.pace(now, pace);
         Ok(())
+    }
+
+    /// Recomeça a medir a rede, sem nada do que se sabia dela. O que ainda não saiu passa a sair no ritmo novo.
+    pub fn pace(&mut self, now: Instant, pace: Pace) {
+        self.rtc.bwe().reset(Bitrate::bps(pace.first.into()));
+        self.seek(now, pace.most);
+    }
+
+    /// Muda quanto procurar na rede, sem recomeçar.
+    pub fn seek(&mut self, now: Instant, most: u32) {
+        let most = Bitrate::bps(most.into());
+        self.rtc.bwe().set_bitrate(Bitrate::ZERO, most);
+        self.tick(now);
     }
 
     /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
@@ -240,9 +264,16 @@ impl Link {
                 received(data)
             }
             Event::KeyframeRequest(request) if request.mid == track.mid => LinkEvent::Refresh,
-            Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                LinkEvent::Budget(u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX))
-            }
+            // A estimativa que a pilha anuncia por conta própria é a média de três segundos, e uma rede que
+            // encolhe precisa de resposta em um décimo disso.
+            Event::PeerStats(PeerStats {
+                bwe_tx: Some(estimate),
+                rtt,
+                ..
+            }) => LinkEvent::Measure(Measure {
+                budget: u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX),
+                delay: rtt,
+            }),
             _ => return,
         };
         self.events.push_back(event);

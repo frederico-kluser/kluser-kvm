@@ -112,7 +112,7 @@ async fn a_imagem_e_as_teclas_dividem_a_conexao() {
             event = b.next() => match event {
                 LinkEvent::Room => room = true,
                 LinkEvent::Packet(Lane::Input, _) => keys += 1,
-                LinkEvent::Refresh | LinkEvent::Budget(_) => {}
+                LinkEvent::Refresh | LinkEvent::Measure(_) => {}
                 other => panic!("{other:?}"),
             },
             event = a.next() => match event {

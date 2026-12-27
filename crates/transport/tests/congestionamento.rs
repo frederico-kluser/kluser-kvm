@@ -24,14 +24,17 @@ const GENERATION: u32 = 7;
 /// O mesmo do motor.
 const PACE: Pace = Pace {
     first: 8_000_000,
-    most: 20_000_000,
+    most: 8_000_000,
 };
-/// O motor confere a imagem, e o processo de entrada conta o atraso, nesta cadência.
+/// O motor também confere a imagem nesta cadência, com ou sem medida nova.
 const TICK: u128 = 100;
 /// Vazão em cada fase, em Mbit/s, e a duração dela.
 const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
 /// Do fim de cada fase, com tudo já adaptado.
 const STEADY: Duration = Duration::from_secs(8);
+
+/// Mostra cada medida da fase com esta vazão. Só para estudar a política.
+const TRACE: Option<u64> = Some(4);
 
 /// Tempo entre duas imagens de um monitor a 60 Hz.
 const REFRESH: Duration = Duration::from_micros(16_667);
@@ -136,7 +139,7 @@ impl Source {
     fn choose(&mut self, choice: Choice) {
         self.quality = match choice {
             Choice::Show(quality) => Some(quality),
-            Choice::Pause => {
+            Choice::Hold(_) | Choice::Pause => {
                 self.ready.clear();
                 (self.encoding, self.out, self.key) = (None, 0, true);
                 None
@@ -205,12 +208,18 @@ struct Stretch {
     keys: Samples,
     ages: Samples,
     frames: usize,
+    /// Quanto quem chegasse à rede esperaria nela.
+    queue: Samples,
     /// Do começo ao fim dela.
     worst: Samples,
+    worst_key: Samples,
+    worst_queue: Samples,
     lost: u64,
+    /// Quando a imagem parou para a rede se esvaziar.
+    holds: Vec<Duration>,
     /// Quando a escolha mudou de cadência ou de tamanho, contado do começo da fase.
-    changes: Vec<(Duration, Choice)>,
-    choice: Choice,
+    changes: Vec<(Duration, Shape)>,
+    shape: Shape,
     /// O controle acabou, o que não pode acontecer: quando, e por quê.
     ended: Option<(Duration, String)>,
 }
@@ -229,10 +238,12 @@ struct Rig {
     rng: Rng,
     source: Source,
     policy: Adaptation,
+    shape: Shape,
+    /// Até quanto a conexão procura.
+    goal: u32,
     /// Quem assiste perdeu um quadro, e quando pediu outro pela última vez.
     broken: bool,
     asked: Duration,
-    budget: u32,
     ended: Option<String>,
 }
 
@@ -262,9 +273,10 @@ impl Rig {
             rng: Rng::new(case.seed ^ 0xA),
             source: Source::new(screen, case.seed ^ 0xB),
             policy: Adaptation::default(),
+            shape: shape(Quality::FULL),
+            goal: PACE.most,
             broken: false,
             asked: Duration::ZERO,
-            budget: 0,
             ended: None,
             pair,
         }
@@ -290,44 +302,39 @@ impl Rig {
             keys: Samples::default(),
             ages: Samples::default(),
             frames: 0,
+            queue: Samples::default(),
             worst: Samples::default(),
+            worst_key: Samples::default(),
+            worst_queue: Samples::default(),
             lost: 0,
+            holds: Vec::new(),
             changes: Vec::new(),
-            choice: self.policy.choice(),
+            shape: self.shape,
             ended: None,
         };
         let end = begin + SECOND * seconds;
         while self.pair.now() < end && self.ended.is_none() {
             self.pair.run(MS);
             let steady = self.pair.now() >= end - STEADY;
-            self.hear(&mut all, steady);
+            self.hear(&mut all, steady, begin);
             self.control();
             self.receive(&mut all, begin);
-            let t = (self.pair.now() - begin).as_millis();
-            if std::env::var_os("KKVM_TRACO").is_some() && t.is_multiple_of(20) && t <= 2_000 && self.is_showing() && begin > SECOND * 10 {
-                println!(
-                    "{mbps}\t{t}\tfila {:.0}\tida {:.0}\torçamento {}\ttaxa {}\tpacotes {}\tperdidos {}\trepetidos {}/{}\trtt {:?}",
-                    self.pair.to_a.backlog(self.pair.now()).as_secs_f64() * 1e3,
-                    self.pair.to_b.backlog(self.pair.now()).as_secs_f64() * 1e3,
-                    self.budget / 1_000,
-                    match self.policy.choice() { Choice::Show(q) => q.bitrate / 1_000, Choice::Pause => 0 },
-                    self.pair.b.image_packets,
-                    self.pair.to_a.lost,
-                    self.pair.a.link.counters().repeated,
-                    self.pair.b.link.counters().repeated,
-                    self.b.health.rtt().map(|d| d.as_millis()),
-                );
+            let now = self.pair.now();
+            let queue = self.pair.to_a.backlog(now).max(self.pair.to_b.backlog(now));
+            all.worst_queue.add(queue);
+            if steady {
+                all.queue.add(queue);
             }
         }
         all.lost = lost(&self.pair) - before;
-        all.choice = self.policy.choice();
+        all.shape = self.shape;
         let ended = self.ended.clone();
         all.ended = ended.map(|why| (self.pair.now() - begin, why));
         all
     }
 
     /// O que chegou às duas pontas.
-    fn hear(&mut self, all: &mut Stretch, steady: bool) {
+    fn hear(&mut self, all: &mut Stretch, steady: bool, begin: Duration) {
         let (mut motion, mut keys, mut ages) =
             (Samples::default(), Samples::default(), Samples::default());
         let packets: Vec<_> = self.pair.b.packets().collect();
@@ -388,9 +395,23 @@ impl Rig {
                     self.source.room = true;
                     self.policy.left(at);
                 }
-                LinkEvent::Budget(bits) => {
-                    self.budget = bits;
-                    self.policy.budget(bits);
+                LinkEvent::Measure(measure) => {
+                    self.policy.budget(measure.budget);
+                    if let Some(delay) = measure.delay {
+                        self.policy.delay(at, delay);
+                    }
+                    if TRACE.is_some_and(|t| t == all.mbps) {
+                        let queue = self.pair.to_a.backlog(self.pair.now());
+                        println!(
+                            "{:?}\tfila {:.0}\t{measure:?}\t{:?}\tprocura {}\tperdidos {}",
+                            self.pair.now() - begin,
+                            queue.as_secs_f64() * 1e3,
+                            self.policy.choice(),
+                            self.goal,
+                            self.pair.to_a.lost
+                        );
+                    }
+                    self.adapt(all, begin);
                 }
                 LinkEvent::Refresh => {
                     self.source.key = true;
@@ -404,6 +425,7 @@ impl Rig {
             self.end(down);
         }
         all.worst.extend(&motion);
+        all.worst_key.extend(&keys);
         if steady {
             all.motion.extend(&motion);
             all.keys.extend(&keys);
@@ -456,6 +478,35 @@ impl Rig {
         self.moves.extend(self.fresh.drain(..).map(|at| (seq, at)));
     }
 
+    /// O motor refaz as contas da imagem.
+    fn adapt(&mut self, all: &mut Stretch, begin: Duration) {
+        let now = self.pair.now();
+        let at = start() + now;
+        if let Some(choice) = self.policy.decide(at) {
+            self.source.choose(choice);
+            let shape = match choice {
+                Choice::Show(quality) => shape(quality),
+                Choice::Pause => None,
+                Choice::Hold(first) => {
+                    all.holds.push(now - begin);
+                    self.goal = 0;
+                    let pace = Pace { first, most: 0 };
+                    self.pair.act(|_, b, now| b.pace(now, pace));
+                    self.shape
+                }
+            };
+            if self.shape != shape {
+                self.shape = shape;
+                all.changes.push((now - begin, shape));
+            }
+        }
+        let goal = self.policy.goal(at);
+        if self.goal != goal {
+            self.goal = goal;
+            self.pair.act(|_, b, now| b.seek(now, goal));
+        }
+    }
+
     /// Quem recebe: responde aos pulsos, mede e mostra a tela.
     fn receive(&mut self, all: &mut Stretch, begin: Duration) {
         let now = self.pair.now();
@@ -479,17 +530,7 @@ impl Rig {
             return;
         }
         if now.as_millis().is_multiple_of(TICK) {
-            let at = start() + now;
-            if let Some(rtt) = self.b.health.rtt() {
-                self.policy.delay(at, rtt);
-            }
-            let before = shape(self.policy.choice());
-            if let Some(choice) = self.policy.decide(at) {
-                self.source.choose(choice);
-                if shape(choice) != before {
-                    all.changes.push((now - begin, choice));
-                }
-            }
+            self.adapt(all, begin);
         }
         if let Some(frame) = self.source.turn(now) {
             self.policy.leaves(frame.at);
@@ -501,16 +542,15 @@ impl Rig {
     }
 }
 
-/// Cadência e tamanho, sem a taxa, que muda o tempo todo.
-fn shape(choice: Choice) -> Option<(u32, u32)> {
-    match choice {
-        Choice::Show(quality) => Some((quality.pixels, quality.rate)),
-        Choice::Pause => None,
-    }
+/// Cadência e tamanho, sem a taxa, que muda o tempo todo. Nada, se pausada.
+type Shape = Option<(u32, u32)>;
+
+fn shape(quality: Quality) -> Shape {
+    Some((quality.pixels, quality.rate))
 }
 
-fn name(choice: Choice) -> String {
-    match shape(choice) {
+fn name(shape: Shape) -> String {
+    match shape {
         None => "pausada".into(),
         Some((pixels, rate)) => {
             let height = (f64::from(pixels) * 9.0 / 16.0).sqrt().round();
@@ -564,9 +604,10 @@ impl Case {
 
     fn table(&self, [with, without]: &[Vec<Stretch>; 2]) -> String {
         let mut text = format!("### {}\n\n", self.name);
-        text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Quadros/s | Idade da imagem | Movimento | \
-                 Movimento sem imagem | Teclas | Teclas sem imagem | Pior movimento | Pacotes perdidos |\n";
-        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+        text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Freadas | Quadros/s | Idade da imagem | \
+                 Fila da rede | Movimento | Movimento sem imagem | Teclas | Teclas sem imagem | Pior fila | \
+                 Pior movimento | Pior tecla | Pacotes perdidos |\n";
+        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
         let p95 = |samples: &Samples| match samples.is_empty() {
             true => "—".into(),
             false => format!("{:.1} ms", samples.summary().p95_us / 1e3),
@@ -576,26 +617,36 @@ impl Case {
             let last = last.map_or("—".into(), |(at, _)| format!("{:.1} s", at.as_secs_f64()));
             let _ = writeln!(
                 text,
-                "| {} Mbit/s | {} | {last} | {} | {:.0} | {} | {} | {} | {} | {} | {:.0} ms | {} |",
+                "| {} Mbit/s | {} | {last} | {} | {} | {:.0} | {} | {} | {} | {} | {} | {} | {:.0} ms | \
+                 {:.0} ms | {:.0} ms | {} |",
                 with.mbps,
-                name(with.choice),
+                name(with.shape),
                 with.changes.len(),
+                with.holds.len(),
                 with.frames as f64 / STEADY.as_secs_f64(),
                 p95(&with.ages),
+                p95(&with.queue),
                 p95(&with.motion),
                 p95(&without.motion),
                 p95(&with.keys),
                 p95(&without.keys),
+                with.worst_queue.summary().max_us / 1e3,
                 with.worst.summary().max_us / 1e3,
+                with.worst_key.summary().max_us / 1e3,
                 with.lost,
             );
         }
         for stretch in with {
             let steps = stretch.changes.iter();
-            let steps: Vec<_> = steps
-                .map(|(at, choice)| format!("{} em {:.1} s", name(*choice), at.as_secs_f64()))
+            let steps = steps.map(|(at, shape)| (*at, name(*shape)));
+            let holds = stretch.holds.iter().map(|at| (*at, "freada".into()));
+            let mut all: Vec<(Duration, String)> = steps.chain(holds).collect();
+            all.sort();
+            let all: Vec<_> = all
+                .iter()
+                .map(|(at, what)| format!("{what} em {:.2} s", at.as_secs_f64()))
                 .collect();
-            let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, steps.join(", "));
+            let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, all.join(", "));
         }
         for (which, stretches) in [("Com", with), ("Sem", without)] {
             for stretch in stretches {

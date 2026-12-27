@@ -16,6 +16,6 @@ mod link;
 
 pub use fence::{Fence, Subnet};
 pub use link::{
-    Counters, Datagram, Down, Link, LinkError, LinkEvent, Offered, Pace, Path, SendError, Sent,
-    Settings, TrackError,
+    Counters, Datagram, Down, Link, LinkError, LinkEvent, Measure, Offered, Pace, Path, SendError,
+    Sent, Settings, TrackError,
 };
