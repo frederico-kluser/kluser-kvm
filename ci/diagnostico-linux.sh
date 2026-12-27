@@ -16,6 +16,7 @@ rede="Aparecer na rede local: O sistema não confirma [Mdns]"
 
 unset DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE
 confere "Sessão gráfica: nenhuma" \
+  "Imagem da tela: mostra a daqui, sim; abre a de outro, sim" \
   "Controlar outro computador: Não há sessão gráfica" \
   "Receber teclado e mouse: Não há sessão gráfica" \
   "$rede"
@@ -29,3 +30,12 @@ confere "Sessão gráfica: X11" \
   "Controlar outro computador: Pronto [X11]" \
   "Receber teclado e mouse: Pronto [X11]" \
   "$rede"
+
+
+# Sem o processo de vídeo, o controle continua disponível e o diagnóstico explica o que falta.
+pasta=$(mktemp -d)
+trap 'kill "$servidor"; rm -rf "$pasta"' EXIT
+cp target/debug/{kluser-kvm,kluser-kvm-agent} "$pasta/"
+resposta=$("$pasta/kluser-kvm" diagnostico)
+grep -qxF 'Controlar outro computador: Pronto [X11]' <<< "$resposta"
+grep -qF 'Falta o programa kluser-kvm-imagem' <<< "$resposta"

@@ -22,7 +22,7 @@ use kkvm_platform::{Availability, Backend, Capability, Function, Missing};
 use crate::detect::Environment;
 use crate::linux::unavailable;
 use crate::worker::ask;
-use portal::{INPUT_CAPTURE, REMOTE_DESKTOP};
+use portal::{INPUT_CAPTURE, REMOTE_DESKTOP, SCREEN_CAST};
 
 /// O barramento pode precisar iniciar o portal.
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
@@ -31,7 +31,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 /// vezes, e quem a encerra não pode ficar parado por meio segundo.
 const GOODBYE: Duration = Duration::from_millis(200);
 
-/// Situação de controlar ou de receber. Só lê propriedades: nenhuma pergunta aparece para a pessoa.
+/// Situação dos recursos que passam pelos portais. Só lê propriedades: nenhuma pergunta aparece para a pessoa.
 /// `mute` lembra que o portal não respondeu.
 pub(crate) fn check(
     environment: &Environment,
@@ -39,7 +39,14 @@ pub(crate) fn check(
     mute: &Cell<bool>,
 ) -> Capability {
     let control = function == Function::Control;
-    let (needs, limitations, ready, missing) = if control {
+    let (needs, limitations, ready, missing) = if function == Function::ShareScreen {
+        (
+            &SCREEN_CAST,
+            &[][..],
+            "Escolha um monitor no seletor do sistema a cada compartilhamento.",
+            "Confira se o portal de compartilhamento da tela do seu desktop oferece monitores.",
+        )
+    } else if control {
         (
             &INPUT_CAPTURE,
             capture::LIMITATIONS,

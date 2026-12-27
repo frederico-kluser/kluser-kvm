@@ -8,6 +8,7 @@ if [ "${GITHUB_JOB:-}" = testes ]; then
   # Um KDE Plasma, que roda sem tela, com os portais de verdade.
   desktop+=(
     kwin-common kwin-wayland xwayland xdg-desktop-portal-kde qt6-wayland
+    pipewire-bin wireplumber gstreamer1.0-tools
     qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts
     qml6-module-qt5compat-graphicaleffects
   )
@@ -23,3 +24,9 @@ fi
 sudo apt-get install -y -qq --no-install-recommends "${desktop[@]}"
 sudo apt-get install -y -qq --no-install-recommends \
   pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev xvfb mesa-vulkan-drivers
+
+# O processo da imagem é separado da janela. Os testes usam só cenas sintéticas.
+sudo apt-get install -y -qq --no-install-recommends \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly \
+  gstreamer1.0-libav gstreamer1.0-pipewire

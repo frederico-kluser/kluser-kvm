@@ -105,11 +105,10 @@ impl Diagnosis for Doctor {
                 Missing::GraphicalSession,
                 "Abra o programa dentro de uma sessão gráfica.",
             ),
-            _ if function == Function::ShareScreen => unavailable(
-                function,
-                Missing::NotBuilt,
-                "Esta versão ainda não mostra a tela do Linux.",
-            ),
+            // Nos dois tipos de sessão o seletor é sempre o portal ScreenCast.
+            _ if function == Function::ShareScreen => {
+                wayland::check(&self.environment, function, &self.mute)
+            }
             Route::X11(display) => x11::check(display, function),
             Route::Wayland => wayland::check(&self.environment, function, &self.mute),
         }
