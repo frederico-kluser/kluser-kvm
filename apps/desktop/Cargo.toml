@@ -1,0 +1,38 @@
+[package]
+name = "kkvm-desktop"
+description = "Janela do Kluser KVM e subcomandos de linha de comando"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kluser-kvm"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "wayland",
+    "wgpu",
+    "x11",
+] }
+kkvm-engine.workspace = true
+kkvm-identity = { workspace = true, features = ["os-vault"] }
+kkvm-pairing.workspace = true
+kkvm-ui.workspace = true
+# Só pelos recursos padrão: barra de título no GNOME e bibliotecas do Wayland carregadas ao abrir.
+winit = "0.30.13"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints]
+workspace = true

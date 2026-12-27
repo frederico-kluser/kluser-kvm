@@ -43,6 +43,9 @@ const RELEASE: Duration = Duration::from_secs(3);
 /// Depois de uma sessão recebida, um clique na fila ainda pode ter vindo de quem controlava.
 const QUARANTINE: Duration = Duration::from_secs(1);
 
+/// O prazo de quem pede começa antes do de quem decide, pelo tempo de abrir o contato. Uma desistência com menos
+/// do que isto por correr é o prazo de lá que venceu.
+const HEAD_START: Duration = Duration::from_secs(2);
 /// Tempo para o aviso de que este computador está sendo controlado voltar à tela.
 const UNSEEN: Duration = Duration::from_secs(3);
 
@@ -558,8 +561,24 @@ impl Core {
             }
             Incoming::Wire(LinkEvent::Up) => self.connected(),
             Incoming::Wire(LinkEvent::Down(down)) => self.disconnected(down),
-            Incoming::GivenUp => self.stop(Cause::PeerStop, None),
+            Incoming::GivenUp => self.given_up(),
         }
+    }
+
+    /// Quem pediu foi embora antes da resposta: desistiu, ou o prazo de lá venceu.
+    fn given_up(&mut self) {
+        let now = self.clock.mono();
+        let left = self
+            .machine
+            .next_deadline()
+            .map(|at| at.saturating_sub(now));
+        self.stop(
+            match left.is_some_and(|left| left < HEAD_START) {
+                true => Cause::Expired,
+                false => Cause::PeerStop,
+            },
+            None,
+        );
     }
 
     fn connected(&mut self) {
@@ -750,7 +769,7 @@ impl Core {
             .as_ref()
             .is_some_and(|a| matches!(a.session, SessionKind::Wayland | SessionKind::X11));
         if controlling && (!visible || (!focused && !expected)) {
-            self.stop(Cause::DesktopChanged, Some(Failure::WindowLost));
+            self.stop(Cause::LocalStop, Some(Failure::WindowLost));
         }
     }
 
@@ -820,7 +839,15 @@ impl Core {
         let Some(session) = self.session.as_mut().filter(|s| !s.open) else {
             return;
         };
-        match std::mem::replace(&mut session.talk, Talk::Settled) {
+        let talk = std::mem::replace(&mut session.talk, Talk::Settled);
+        if cause == Cause::Expired {
+            session.failure = match talk {
+                Talk::Calling { .. } => Some(Failure::Refused(RefusalReason::TimedOut)),
+                Talk::Deciding(..) => Some(Failure::Unanswered),
+                Talk::Awaiting(_) | Talk::Settled => session.failure.take(),
+            };
+        }
+        match talk {
             Talk::Deciding(invited, reply) => {
                 let reason = match cause {
                     Cause::Expired => RefusalReason::TimedOut,

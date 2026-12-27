@@ -131,6 +131,22 @@ fn so_pareia_com_quem_abriu_o_pareamento() {
     assert!(b.view().pairing.is_some());
 }
 
+/// Cada computador novo depende de outro gesto da pessoa.
+#[test]
+fn a_porta_para_novos_fecha_depois_do_primeiro() {
+    let [a, b, c] = ["Mesa", "Sala", "Outro"].map(Side::new);
+    meet(&a, &b);
+    for side in [&a, &b] {
+        side.ask(Command::ConfirmPairing(true));
+    }
+    let view = b.wait("pareado", |v| matches!(v.notice, Some(Notice::Paired(_))));
+    let receiving = view.receiving.as_ref().expect("recepção");
+    assert!(!receiving.pairing);
+    c.ask(Command::Pair(receiving.addresses[0]));
+    assert_eq!(problem(&c), Failure::Lan(LanError::NotPaired));
+    assert!(b.view().pairing.is_none());
+}
+
 #[test]
 fn esquecer_um_par_fecha_a_porta_para_ele() {
     let [a, b] = paired();

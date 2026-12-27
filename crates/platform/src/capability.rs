@@ -149,7 +149,8 @@ impl Limitation {
             }
             Self::HigherPrivilege => "Janelas abertas como administrador não recebem os comandos.",
             Self::SecureInput => {
-                "Ao digitar em um campo de senha, o sistema pode suspender o controle."
+                "Com um campo de senha em foco, o controle pode parar e a tecla de saída pode não chegar. \
+                 O botão da janela sempre funciona."
             }
             Self::CrossEdge => "Leve o ponteiro até a borda indicada para começar.",
             Self::LocalStateUnknown => {

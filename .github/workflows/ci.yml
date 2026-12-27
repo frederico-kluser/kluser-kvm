@@ -63,11 +63,44 @@ jobs:
       - name: Compilar
         run: cargo test --workspace --locked --no-run
       - name: Testar
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
+      # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
+      - name: Desenhar as telas
+        if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
+        env:
+          KKVM_TELAS: ${{ runner.temp }}/telas
+        run: cargo test --locked -p kkvm-ui --test telas -- --ignored gravar_imagens
+      - if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: telas
+          path: ${{ runner.temp }}/telas
+          retention-days: 14
+
+  # Três programas e um processo de entrada por sessão, sobre computadores simulados.
+  rede-local:
+    name: Cem sessões na rede local simulada
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: ci/dependencias-linux.sh
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked -p kkvm-lan-sim --no-run
+      - env:
+          KKVM_RELATORIO: ${{ runner.temp }}/rede-local.md
+        run: |
+          cargo test --locked -p kkvm-lan-sim -- --ignored --nocapture
+          cat "$KKVM_RELATORIO" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build
-    needs: [verificar, testes]
+    needs: [verificar, testes, rede-local]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

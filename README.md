@@ -47,6 +47,8 @@ não tem áudio, área de transferência, transferência de arquivos nem termina
 | Conexão | `crates/{transport,net}` | ICE, DTLS e SCTP presos à rede escolhida, com repetição própria das transições |
 | Rede local | `crates/{discovery,lan-signaling}` | Anúncio por mDNS e contato direto, sem servidor |
 | Motor do aplicativo | `crates/engine` | Liga rede, pareamento e sessão, em uma thread própria. A interface só pede e mostra |
+| Interface | `crates/ui`, `apps/desktop` | Telas para teclado, mouse e leitor de tela, e o programa `kluser-kvm` |
+| Ensaios | `crates/{lab,workbench}`, `apps/lab-window` | Computadores simulados, rede ruim e a janela para ensaios com dispositivos reais |
 
 O núcleo (as sete primeiras linhas) não tem `unsafe`, não conhece interface gráfica nem rede, e é
 testado com dispositivos simulados. Um teste de arquitetura impede que isso mude por acidente.
