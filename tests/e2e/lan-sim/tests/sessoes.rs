@@ -351,6 +351,7 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     assert!(local.iter().all(own), "{plot:?}: {local:?}");
     if plot == Plot::NetworkLost {
         a.ask(ToWindow::Network(true));
+        a.ask(ToWindow::Miss("não está em nenhuma rede".into()));
     }
     finish(a, b, search, with_video);
     received.len()
