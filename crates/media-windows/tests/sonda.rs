@@ -32,6 +32,7 @@ mod sonda {
     use windows::Graphics::DirectX::Direct3D11::*;
     use windows::Graphics::DirectX::DirectXPixelFormat;
     use windows::Win32::Foundation::*;
+    use windows::Win32::Graphics::Direct3D::Fxc::*;
     use windows::Win32::Graphics::Direct3D::*;
     use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
@@ -50,17 +51,18 @@ mod sonda {
     use windows::Win32::UI::HiDpi::*;
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
-    use windows::core::{BOOL, GUID, HSTRING, IInspectable, Interface, PCWSTR, PWSTR, Result, w};
+    use windows::core::{
+        BOOL, GUID, HSTRING, IInspectable, Interface, PCSTR, PCWSTR, PWSTR, Result, s, w,
+    };
 
     macro_rules! say { ($($t:tt)*) => {{ println!("SONDA {}", format!($($t)*)); }} }
 
-    const STAGES: [(&str, fn()); 7] = [
-        ("sistema", system),
-        ("placas", cards),
-        ("mfts", transforms),
-        ("codificador", encoders),
-        ("captura", capture),
-        ("seletor", picker),
+    const STAGES: [(&str, fn()); 6] = [
+        ("borda", border),
+        ("janela", window_capture),
+        ("decodificador", decoders),
+        ("shader", shader),
+        ("donas", owners),
         ("escolha", choose),
     ];
 
@@ -840,7 +842,7 @@ mod sonda {
             let api: ICodecAPI = mft.cast()?;
             say!(
                 "  baixa latência: {:?}",
-                api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true))
+                api.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(1u32))
             );
         }
         let input = MFCreateMediaType()?;
@@ -1212,7 +1214,11 @@ mod sonda {
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let (monitor, area) = primary();
             let item: GraphicsCaptureItem = interop.CreateForMonitor(monitor)?;
-            say!("  item: '{}' {:?}", item.DisplayName()?.to_string_lossy(), item.Size()?);
+            say!(
+                "  item: '{}' {:?}",
+                item.DisplayName()?.to_string_lossy(),
+                item.Size()?
+            );
             let before = visible();
             let dxgi: IDXGIDevice = device.cast()?;
             let winrt: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
@@ -1518,7 +1524,7 @@ mod sonda {
         unsafe {
             RoInitialize(RO_INIT_MULTITHREADED).unwrap();
             let before = visible();
-            let picking = pick(false);
+            let picking = pick2(Owner::Layered);
             let mut known = BTreeSet::new();
             let mut opened: Vec<HWND> = Vec::new();
             let start = Instant::now();
@@ -1599,6 +1605,1037 @@ mod sonda {
                     break;
                 }
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- borda
+
+    fn edges() -> String {
+        unsafe {
+            let dc = GetDC(None);
+            let (_, r) = primary();
+            let (w, h) = (r.right, r.bottom);
+            let points = [
+                (0, 0),
+                (1, 1),
+                (2, 2),
+                (3, 3),
+                (w / 2, 0),
+                (w / 2, 1),
+                (w / 2, 2),
+                (w / 2, h - 1),
+                (0, h / 2),
+                (w - 1, h / 2),
+                (w - 2, h / 2),
+            ];
+            let all: Vec<String> = points
+                .iter()
+                .map(|(x, y)| {
+                    let c = GetPixel(dc, *x, *y).0;
+                    format!("{:02x}{:02x}{:02x}", c & 255, c >> 8 & 255, c >> 16 & 255)
+                })
+                .collect();
+            ReleaseDC(None, dc);
+            all.join(" ")
+        }
+    }
+
+    type Slot = Arc<(
+        Mutex<Option<(i64, Direct3D11CaptureFrame)>>,
+        std::sync::Condvar,
+        AtomicU64,
+    )>;
+
+    struct Grab {
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        winrt: IDirect3DDevice,
+        pool: Direct3D11CaptureFramePool,
+        session: GraphicsCaptureSession,
+        item: GraphicsCaptureItem,
+        slot: Slot,
+        closed: Arc<AtomicBool>,
+    }
+
+    unsafe fn grab(item: GraphicsCaptureItem) -> Result<Grab> {
+        let (device, context, _) = device(D3D_DRIVER_TYPE_HARDWARE, false)?;
+        let _ = device
+            .cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+        let dxgi: IDXGIDevice = device.cast()?;
+        let winrt: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            &winrt,
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            3,
+            item.Size()?,
+        )?;
+        let slot: Slot = Arc::new((
+            Mutex::new(None),
+            std::sync::Condvar::new(),
+            AtomicU64::new(0),
+        ));
+        let to = slot.clone();
+        pool.FrameArrived(
+            &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |pool, _| {
+                if let Some(pool) = pool.as_ref() {
+                    while let Ok(frame) = pool.TryGetNextFrame() {
+                        let at = frame.SystemRelativeTime()?.duration;
+                        let old = to.0.lock().unwrap().replace((at, frame));
+                        drop(old);
+                        to.2.fetch_add(1, SeqCst);
+                        to.1.notify_all();
+                    }
+                }
+                Ok(())
+            }),
+        )?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let tell = closed.clone();
+        item.Closed(
+            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                tell.store(true, SeqCst);
+                Ok(())
+            }),
+        )?;
+        let session = pool.CreateCaptureSession(&item)?;
+        Ok(Grab {
+            device,
+            context,
+            winrt,
+            pool,
+            session,
+            item,
+            slot,
+            closed,
+        })
+    }
+
+    fn border() {
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED).unwrap();
+            let interop: IGraphicsCaptureItemInterop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+                    .unwrap();
+            say!("  antes:   {}", edges());
+            let g = grab(interop.CreateForMonitor(primary().0).unwrap()).unwrap();
+            say!("  pronta:  {}", edges());
+            g.session.StartCapture().unwrap();
+            for n in 0..8 {
+                std::thread::sleep(Duration::from_millis(150));
+                say!("  durante {n}: {}", edges());
+            }
+            say!("  quadros: {}", g.slot.2.load(SeqCst));
+            let start = Instant::now();
+            g.session.Close().unwrap();
+            let one = start.elapsed();
+            g.pool.Close().unwrap();
+            say!("  fechar: sessão {one:?}, com a fila {:?}", start.elapsed());
+            for n in 0..6 {
+                say!("  depois {n} aos {:?}: {}", start.elapsed(), edges());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            say!(
+                "  TryGetNextFrame depois de fechar: {:?}",
+                g.pool.TryGetNextFrame().map(|_| ())
+            );
+            say!(
+                "  StartCapture depois de fechar: {:?}",
+                g.session.StartCapture()
+            );
+            say!("  item fechou: {}", g.closed.load(SeqCst));
+        }
+    }
+
+    // ---------------------------------------------------------------- janela
+
+    fn window_capture() {
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED).unwrap();
+            let size = Arc::new(Mutex::new((1920i32, 1080i32)));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tell, handle) = mpsc::channel();
+            let painted = Arc::new(AtomicU64::new(0));
+            let painter = {
+                let (size, stop, painted) = (size.clone(), stop.clone(), painted.clone());
+                std::thread::spawn(move || {
+                    let (width, height) = *size.lock().unwrap();
+                    let h = window(
+                        w!("kkvm-grande"),
+                        WS_EX_TOOLWINDOW,
+                        WS_POPUP | WS_VISIBLE,
+                        RECT {
+                            left: 0,
+                            top: 0,
+                            right: width,
+                            bottom: height,
+                        },
+                    );
+                    let mut r = RECT::default();
+                    let _ = GetWindowRect(h, &mut r);
+                    say!("  janela pedida de {width}x{height}: {r:?}");
+                    let pictures: Vec<_> = (1..=3)
+                        .map(|n| scene::bgra((width as u32, height as u32), n))
+                        .collect();
+                    tell.send(h.0 as isize).unwrap();
+                    let mut current = (width, height);
+                    let mut n = 0;
+                    while !stop.load(SeqCst) {
+                        let mut message = MSG::default();
+                        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                            DispatchMessageW(&message);
+                        }
+                        let now = *size.lock().unwrap();
+                        if now != current {
+                            say!(
+                                "  novo tamanho {now:?}: {:?}",
+                                SetWindowPos(
+                                    h,
+                                    None,
+                                    0,
+                                    0,
+                                    now.0,
+                                    now.1,
+                                    SWP_NOZORDER | SWP_NOACTIVATE
+                                )
+                            );
+                            current = now;
+                        }
+                        let info = BITMAPINFO {
+                            bmiHeader: BITMAPINFOHEADER {
+                                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                                biWidth: width,
+                                biHeight: -height,
+                                biPlanes: 1,
+                                biBitCount: 32,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        };
+                        let dc = GetDC(Some(h));
+                        SetDIBitsToDevice(
+                            dc,
+                            0,
+                            0,
+                            width as u32,
+                            height as u32,
+                            0,
+                            0,
+                            0,
+                            height as u32,
+                            pictures[n % 3].as_ptr().cast(),
+                            &info,
+                            DIB_RGB_COLORS,
+                        );
+                        ReleaseDC(Some(h), dc);
+                        painted.fetch_add(1, SeqCst);
+                        n += 1;
+                        std::thread::sleep(Duration::from_millis(8));
+                    }
+                    say!("  destruir a janela: {:?}", DestroyWindow(h));
+                })
+            };
+            let h = HWND(handle.recv().unwrap() as *mut c_void);
+            let interop: IGraphicsCaptureItemInterop =
+                windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+                    .unwrap();
+            let item: GraphicsCaptureItem = interop.CreateForWindow(h).unwrap();
+            say!(
+                "  item '{}' {:?}",
+                item.DisplayName().unwrap().to_string_lossy(),
+                item.Size()
+            );
+            let g = grab(item).unwrap();
+            g.session.StartCapture().unwrap();
+            let run = |what: &str, time: Duration| {
+                let (start, first, drawn) =
+                    (Instant::now(), g.slot.2.load(SeqCst), painted.load(SeqCst));
+                let (mut ages, mut taken, mut last, mut sizes) =
+                    (Vec::new(), 0, 0, BTreeSet::new());
+                while start.elapsed() < time {
+                    let guard = g.slot.0.lock().unwrap();
+                    let (guard, _) = g
+                        .slot
+                        .1
+                        .wait_timeout(guard, Duration::from_millis(100))
+                        .unwrap();
+                    if let Some((at, frame)) = guard.as_ref()
+                        && *at != last
+                    {
+                        last = *at;
+                        ages.push((now_100ns() - at) / 10);
+                        taken += 1;
+                        let c = frame.ContentSize().unwrap();
+                        let access: IDirect3DDxgiInterfaceAccess =
+                            frame.Surface().unwrap().cast().unwrap();
+                        let t: ID3D11Texture2D = access.GetInterface().unwrap();
+                        let mut d = D3D11_TEXTURE2D_DESC::default();
+                        t.GetDesc(&mut d);
+                        sizes.insert((c.Width, c.Height, d.Width, d.Height));
+                    }
+                }
+                ages.sort();
+                say!(
+                    "  {what}: {} pinturas, {} quadros, {taken} pegos em {:?}; idade mediana {:?} us máx {:?}; tamanhos (conteúdo, textura) {sizes:?}",
+                    painted.load(SeqCst) - drawn,
+                    g.slot.2.load(SeqCst) - first,
+                    start.elapsed(),
+                    ages.get(ages.len() / 2),
+                    ages.last()
+                );
+            };
+            run("1920x1080", Duration::from_secs(3));
+            *size.lock().unwrap() = (1280, 720);
+            run("depois de diminuir", Duration::from_secs(2));
+            let new = windows::Graphics::SizeInt32 {
+                Width: 1280,
+                Height: 720,
+            };
+            say!("  item agora: {:?}", g.item.Size());
+            say!(
+                "  Recreate: {:?}",
+                g.pool
+                    .Recreate(&g.winrt, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, new)
+            );
+            run("depois de recriar", Duration::from_secs(2));
+            let _ = ShowWindow(h, SW_MINIMIZE);
+            run("minimizada", Duration::from_secs(1));
+            let _ = ShowWindow(h, SW_RESTORE);
+            run("restaurada", Duration::from_secs(1));
+            stop.store(true, SeqCst);
+            painter.join().unwrap();
+            let start = Instant::now();
+            while !g.closed.load(SeqCst) && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            say!(
+                "  item avisou que fechou: {} em {:?}",
+                g.closed.load(SeqCst),
+                start.elapsed()
+            );
+            say!(
+                "  fechar depois: {:?} {:?}",
+                g.session.Close(),
+                g.pool.Close()
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------- decodificador
+
+    unsafe fn sample_of(bytes: &[u8], at: i64) -> Result<IMFSample> {
+        let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
+        let mut to = std::ptr::null_mut();
+        buffer.Lock(&mut to, None, None)?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(bytes.len() as u32)?;
+        let sample = MFCreateSample()?;
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(at)?;
+        Ok(sample)
+    }
+
+    unsafe fn new_decoder(low: bool) -> Result<IMFTransform> {
+        let mft: IMFTransform = CoCreateInstance(&CMSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)?;
+        if low {
+            mft.cast::<ICodecAPI>()?
+                .SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(1u32))?;
+        }
+        let input = MFCreateMediaType()?;
+        input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
+        mft.SetInputType(0, &input, 0)?;
+        choose_nv12(&mft)?;
+        mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+        mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        Ok(mft)
+    }
+
+    unsafe fn choose_nv12(mft: &IMFTransform) -> Result<IMFMediaType> {
+        for n in 0.. {
+            let t = mft.GetOutputAvailableType(0, n)?;
+            if t.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12 {
+                mft.SetOutputType(0, &t, 0)?;
+                return Ok(t);
+            }
+        }
+        unreachable!()
+    }
+
+    /// O que sai depois de entrar um quadro, em texto.
+    unsafe fn feed(mft: &IMFTransform, bytes: &[u8], at: i64) -> String {
+        let mut out = Vec::new();
+        match mft.ProcessInput(0, &sample_of(bytes, at).unwrap(), 0) {
+            Ok(()) => {}
+            Err(e) => out.push(format!("entrada {e}")),
+        }
+        for _ in 0..4 {
+            let info = mft.GetOutputStreamInfo(0).unwrap();
+            let sample = MFCreateSample().unwrap();
+            sample
+                .AddBuffer(&MFCreateMemoryBuffer(info.cbSize).unwrap())
+                .unwrap();
+            let mut data = [MFT_OUTPUT_DATA_BUFFER {
+                dwStreamID: 0,
+                pSample: ManuallyDrop::new(Some(sample)),
+                dwStatus: 0,
+                pEvents: ManuallyDrop::new(None),
+            }];
+            let mut status = 0;
+            let done = mft.ProcessOutput(0, &mut data, &mut status);
+            let sample = ManuallyDrop::take(&mut data[0].pSample);
+            drop(ManuallyDrop::take(&mut data[0].pEvents));
+            match done {
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
+                    out.push("mais".into());
+                    break;
+                }
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => match choose_nv12(mft) {
+                    Ok(t) => {
+                        let size = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap();
+                        out.push(format!("formato {}x{}", size >> 32, size & 0xFFFF_FFFF));
+                    }
+                    Err(e) => out.push(format!("formato {e}")),
+                },
+                Err(e) => {
+                    out.push(format!("saída {e}"));
+                    break;
+                }
+                Ok(()) => {
+                    let sample = sample.unwrap();
+                    let t = mft.GetOutputCurrentType(0).unwrap();
+                    let fsize = t.GetUINT64(&MF_MT_FRAME_SIZE).unwrap();
+                    let (stride, rows) = ((fsize >> 32) as usize, (fsize & 0xFFFF_FFFF) as usize);
+                    let mut area = MFVideoArea::default();
+                    let raw = std::slice::from_raw_parts_mut(
+                        (&mut area as *mut MFVideoArea).cast::<u8>(),
+                        size_of::<MFVideoArea>(),
+                    );
+                    let _ = t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, raw, None);
+                    let (w, h) = (area.Area.cx as u32, area.Area.cy as u32);
+                    let buffer = sample.GetBufferByIndex(0).unwrap();
+                    let (mut from, mut length) = (std::ptr::null_mut(), 0);
+                    buffer.Lock(&mut from, None, Some(&mut length)).unwrap();
+                    let pixels = std::slice::from_raw_parts(from, length as usize);
+                    let seen = if w > 0 {
+                        scene::read((w, h), |x, y| nv12(pixels, stride, rows, x, y))
+                    } else {
+                        Err("sem recorte".into())
+                    };
+                    buffer.Unlock().unwrap();
+                    out.push(format!(
+                        "imagem {w}x{h} {seen:?} corrompida {:?} instante {:?} estado {:#x}",
+                        sample.GetUINT32(&MFSampleExtension_FrameCorruption).ok(),
+                        sample.GetSampleTime().ok(),
+                        data[0].dwStatus
+                    ));
+                }
+            }
+        }
+        out.join("; ")
+    }
+
+    fn decoders() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            let plan = |size| Plan {
+                size,
+                fps: 30,
+                bitrate: 4_000_000,
+                low: true,
+                frames: 14,
+                rate: Some(0),
+                level: true,
+            };
+            let frames = encode(&plan((640, 360))).unwrap();
+            let large = encode(&plan((1280, 720))).unwrap();
+            say!("== em ordem, baixa latência");
+            let mft = new_decoder(true).unwrap();
+            for (n, f) in frames.iter().enumerate() {
+                let start = Instant::now();
+                let what = feed(&mft, f, n as i64 * 333_333);
+                say!("  {}: {what} ({:?})", n + 1, start.elapsed());
+            }
+            say!("== muda de tamanho no meio");
+            for (n, f) in large.iter().enumerate().take(4) {
+                say!(
+                    "  {}: {}",
+                    n + 1,
+                    feed(&mft, f, 20_000_000 + n as i64 * 333_333)
+                );
+            }
+            say!("== falta um quadro");
+            let mft = new_decoder(true).unwrap();
+            for n in [1, 2, 4, 5, 6, 7, 8] {
+                say!("  {n}: {}", feed(&mft, &frames[n - 1], n as i64 * 333_333));
+            }
+            say!("== começa sem quadro-chave");
+            let mft = new_decoder(true).unwrap();
+            for n in [2, 3, 7, 8] {
+                say!("  {n}: {}", feed(&mft, &frames[n - 1], n as i64 * 333_333));
+            }
+            say!("== quadro cortado, lixo e vazio");
+            let mft = new_decoder(true).unwrap();
+            say!("  1: {}", feed(&mft, &frames[0], 0));
+            say!(
+                "  2 pela metade: {}",
+                feed(&mft, &frames[1][..frames[1].len() / 2], 1)
+            );
+            say!("  3: {}", feed(&mft, &frames[2], 2));
+            say!("  lixo: {}", feed(&mft, &[0x55; 3000], 3));
+            let mut noise = frames[3].clone();
+            for (n, b) in noise.iter_mut().enumerate().skip(20) {
+                *b ^= (n * 37) as u8;
+            }
+            say!("  4 com ruído: {}", feed(&mft, &noise, 4));
+            say!("  5: {}", feed(&mft, &frames[4], 5));
+            say!("  7, sozinho: {}", feed(&mft, &frames[6], 6));
+            say!("  8: {}", feed(&mft, &frames[7], 7));
+            say!("== sem o recorte de reordenação no SPS não medido aqui; sem baixa latência");
+            let mft = new_decoder(false).unwrap();
+            for n in 1..=6 {
+                say!("  {n}: {}", feed(&mft, &frames[n - 1], n as i64 * 333_333));
+            }
+            say!("== com o WARP");
+            let mft = new_decoder(true).unwrap();
+            let (device, _, _) = device(D3D_DRIVER_TYPE_HARDWARE, false).unwrap();
+            let _ = device
+                .cast::<ID3D11Multithread>()
+                .unwrap()
+                .SetMultithreadProtected(true);
+            let (mut token, mut manager) = (0, None);
+            MFCreateDXGIDeviceManager(&mut token, &mut manager).unwrap();
+            let manager = manager.unwrap();
+            say!("  gerente: {:?}", manager.ResetDevice(&device, token));
+            say!(
+                "  dar ao decodificador: {:?}",
+                mft.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)
+            );
+            for n in 1..=3 {
+                say!("  {n}: {}", feed(&mft, &frames[n - 1], n as i64 * 333_333));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- shader
+
+    const HLSL: &str = r#"
+Texture2D source : register(t0);
+SamplerState smooth : register(s0);
+cbuffer Plan : register(b0) { float2 spread; float2 luma; float white; float3 none; };
+struct Corner { float4 position : SV_Position; float2 at : TEXCOORD; };
+Corner corner(uint n : SV_VertexID) {
+    Corner c;
+    c.at = float2((n << 1) & 2, n & 2);
+    c.position = float4(c.at * float2(2, -2) + float2(-1, 1), 0, 1);
+    return c;
+}
+float3 look(float2 at) {
+    float3 c = source.Sample(smooth, at).rgb;
+    if (white > 0) {
+        c = saturate(c / white);
+        c = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055;
+    }
+    return c;
+}
+float3 around(float2 at, float2 by) {
+    return (look(at - by) + look(at + by) + look(at + float2(by.x, -by.y)) + look(at + float2(-by.x, by.y))) / 4;
+}
+static const float3 weights = float3(0.2126, 0.7152, 0.0722);
+float light(Corner c) : SV_Target {
+    return (16 + 219 * dot(around(c.at, spread), weights)) / 255;
+}
+float2 color(Corner c) : SV_Target {
+    float3 rgb = around(c.at - float2(luma.x / 2, 0), luma / 2);
+    float y = dot(rgb, weights);
+    return (128 + 224 * float2((rgb.b - y) / 1.8556, (rgb.r - y) / 1.5748)) / 255;
+}
+"#;
+
+    unsafe fn compile(entry: PCSTR, target: PCSTR) -> std::result::Result<Vec<u8>, String> {
+        let (mut code, mut errors) = (None, None);
+        let done = D3DCompile(
+            HLSL.as_ptr().cast(),
+            HLSL.len(),
+            PCSTR::null(),
+            None,
+            None,
+            entry,
+            target,
+            0,
+            0,
+            &mut code,
+            Some(&mut errors),
+        );
+        let bytes = |blob: &ID3DBlob| {
+            std::slice::from_raw_parts(blob.GetBufferPointer() as *const u8, blob.GetBufferSize())
+                .to_vec()
+        };
+        match (done, code) {
+            (Ok(()), Some(code)) => Ok(bytes(&code)),
+            (done, _) => Err(format!(
+                "{done:?} {}",
+                errors
+                    .map(|e| String::from_utf8_lossy(&bytes(&e)).to_string())
+                    .unwrap_or_default()
+            )),
+        }
+    }
+
+    fn shader() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            let (device, context, _) = device(D3D_DRIVER_TYPE_HARDWARE, false).unwrap();
+            for (name, format) in [
+                ("NV12", DXGI_FORMAT_NV12),
+                ("R8", DXGI_FORMAT_R8_UNORM),
+                ("R8G8", DXGI_FORMAT_R8G8_UNORM),
+                ("BGRA8", DXGI_FORMAT_B8G8R8A8_UNORM),
+                ("RGBA16F", DXGI_FORMAT_R16G16B16A16_FLOAT),
+            ] {
+                say!("  {name}: {:x?}", device.CheckFormatSupport(format));
+            }
+            let start = Instant::now();
+            let codes = [
+                compile(s!("corner"), s!("vs_5_0")),
+                compile(s!("light"), s!("ps_5_0")),
+                compile(s!("color"), s!("ps_5_0")),
+            ];
+            say!("  compilar: {:?}", start.elapsed());
+            let mut good = Vec::new();
+            for c in codes {
+                match c {
+                    Ok(c) => good.push(c),
+                    Err(e) => {
+                        say!("  {e}");
+                        return;
+                    }
+                }
+            }
+            say!(
+                "  tamanhos: {:?}",
+                good.iter().map(Vec::len).collect::<Vec<_>>()
+            );
+            let mut corner = None;
+            device
+                .CreateVertexShader(&good[0], None, Some(&mut corner))
+                .unwrap();
+            let (mut light, mut color) = (None, None);
+            device
+                .CreatePixelShader(&good[1], None, Some(&mut light))
+                .unwrap();
+            device
+                .CreatePixelShader(&good[2], None, Some(&mut color))
+                .unwrap();
+            for (from, to) in [
+                ((1920, 1080), (1920, 1080)),
+                ((2560, 1440), (1920, 1080)),
+                ((3840, 2160), (1920, 1080)),
+                ((1024, 768), (1024, 768)),
+            ] {
+                let picture = scene::bgra(from, 0x1234_5678);
+                let source = texture(
+                    &device,
+                    from,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    D3D11_USAGE_DEFAULT,
+                    D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    0,
+                    Some((&picture, from.0 * 4)),
+                )
+                .unwrap();
+                let target = texture(
+                    &device,
+                    to,
+                    DXGI_FORMAT_NV12,
+                    D3D11_USAGE_DEFAULT,
+                    D3D11_BIND_RENDER_TARGET.0 as u32,
+                    0,
+                    None,
+                );
+                let target = match target {
+                    Ok(t) => t,
+                    Err(e) => {
+                        say!("  textura NV12: {e}");
+                        return;
+                    }
+                };
+                let view = |format| {
+                    let mut out = None;
+                    let desc = D3D11_RENDER_TARGET_VIEW_DESC {
+                        Format: format,
+                        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+                        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
+                            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+                        },
+                    };
+                    let done = device.CreateRenderTargetView(&target, Some(&desc), Some(&mut out));
+                    if let Err(e) = done {
+                        say!("  vista {format:?}: {e}");
+                    }
+                    out
+                };
+                let views = [view(DXGI_FORMAT_R8_UNORM), view(DXGI_FORMAT_R8G8_UNORM)];
+                if views.iter().any(Option::is_none) {
+                    return;
+                }
+                let mut resource = None;
+                device
+                    .CreateShaderResourceView(&source, None, Some(&mut resource))
+                    .unwrap();
+                let mut sampler = None;
+                device
+                    .CreateSamplerState(
+                        &D3D11_SAMPLER_DESC {
+                            Filter: D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+                            AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                            AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                            AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                            MaxLOD: f32::MAX,
+                            ..Default::default()
+                        },
+                        Some(&mut sampler),
+                    )
+                    .unwrap();
+                let ratio = from.0 as f32 / to.0 as f32;
+                let spread = if ratio < 2.0 {
+                    (ratio - 1.0) / 2.0
+                } else {
+                    ratio / 4.0
+                };
+                let plan: [f32; 8] = [
+                    spread / from.0 as f32,
+                    spread / from.1 as f32,
+                    1.0 / to.0 as f32,
+                    1.0 / to.1 as f32,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                ];
+                let mut constants = None;
+                device
+                    .CreateBuffer(
+                        &D3D11_BUFFER_DESC {
+                            ByteWidth: 32,
+                            Usage: D3D11_USAGE_IMMUTABLE,
+                            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                            ..Default::default()
+                        },
+                        Some(&D3D11_SUBRESOURCE_DATA {
+                            pSysMem: plan.as_ptr().cast(),
+                            ..Default::default()
+                        }),
+                        Some(&mut constants),
+                    )
+                    .unwrap();
+                let draw = || {
+                    context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    context.VSSetShader(corner.as_ref(), None);
+                    context.PSSetShaderResources(0, Some(&[resource.clone()]));
+                    context.PSSetSamplers(0, Some(&[sampler.clone()]));
+                    context.PSSetConstantBuffers(0, Some(&[constants.clone()]));
+                    for (view, shader, half) in [(&views[0], &light, 1), (&views[1], &color, 2)] {
+                        context.OMSetRenderTargets(Some(&[view.clone()]), None);
+                        context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                            Width: (to.0 / half) as f32,
+                            Height: (to.1 / half) as f32,
+                            MaxDepth: 1.0,
+                            ..Default::default()
+                        }]));
+                        context.PSSetShader(shader.as_ref(), None);
+                        context.Draw(3, 0);
+                    }
+                };
+                let mut times = Vec::new();
+                let mut last = None;
+                for _ in 0..15 {
+                    let start = Instant::now();
+                    draw();
+                    last = Some(read_back(&device, &context, &target).unwrap());
+                    times.push(start.elapsed());
+                }
+                times.sort();
+                let (bytes, stride, _) = last.unwrap();
+                let seen = scene::read(to, |x, y| nv12(&bytes, stride, to.1 as usize, x, y));
+                let mut worst = 0;
+                for y in (0..to.1).step_by(3) {
+                    for x in (0..to.0).step_by(3) {
+                        if from == to {
+                            let l = scene::pixel(x, y, to, 0x1234_5678);
+                            let e = 16.0
+                                + (0.2126 * f32::from(l[0])
+                                    + 0.7152 * f32::from(l[1])
+                                    + 0.0722 * f32::from(l[2]))
+                                    * 219.0
+                                    / 255.0;
+                            let got = f32::from(bytes[y as usize * stride + x as usize]);
+                            worst = worst.max((got - e).abs().round() as i32);
+                        }
+                    }
+                }
+                say!(
+                    "  {from:?} → {to:?}: cena {:x?}, maior erro de luz {worst}, desenhar e ler: mediana {:?}, p95 {:?}",
+                    seen,
+                    times[7],
+                    times[14]
+                );
+                // O codificador em software lê uma textura?
+                let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &target, 0, false);
+                match buffer {
+                    Err(e) => say!("  buffer DXGI: {e}"),
+                    Ok(buffer) => {
+                        let start = Instant::now();
+                        let (mut at, mut max, mut len) = (std::ptr::null_mut(), 0, 0);
+                        let r = buffer.Lock(&mut at, Some(&mut max), Some(&mut len));
+                        say!(
+                            "  buffer DXGI: Lock {r:?} em {:?}, máx {max}, tem {len}",
+                            start.elapsed()
+                        );
+                        if r.is_ok() {
+                            let _ = buffer.Unlock();
+                        }
+                        if let Ok(two) = buffer.cast::<IMF2DBuffer>() {
+                            let start = Instant::now();
+                            let (mut at, mut pitch) = (std::ptr::null_mut(), 0);
+                            let r = two.Lock2D(&mut at, &mut pitch);
+                            say!(
+                                "  buffer DXGI: Lock2D {r:?} em {:?}, passo {pitch}, contíguo {:?}",
+                                start.elapsed(),
+                                two.GetContiguousLength()
+                            );
+                            if r.is_ok() {
+                                let _ = two.Unlock2D();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- donas
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Owner {
+        Empty,
+        Layered,
+        LayeredSmall,
+        Offscreen,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Way {
+        Cancel,
+        Destroy,
+        Hide,
+        CloseFrame,
+        EndThread,
+        CloseOwner,
+    }
+
+    fn pick2(owner: Owner) -> Picking {
+        let (send, result) = mpsc::channel();
+        let (tell, handle) = mpsc::channel();
+        let thread = std::thread::spawn(move || unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let (_, r) = primary();
+            let (ex, rect) = match owner {
+                Owner::Empty => (WS_EX_TOOLWINDOW, RECT::default()),
+                Owner::Layered => (
+                    WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                    RECT {
+                        left: r.right / 4,
+                        top: r.bottom / 4,
+                        right: r.right * 3 / 4,
+                        bottom: r.bottom * 3 / 4,
+                    },
+                ),
+                Owner::LayeredSmall => (
+                    WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                    RECT {
+                        left: r.right / 2,
+                        top: r.bottom / 2,
+                        right: r.right / 2 + 1,
+                        bottom: r.bottom / 2 + 1,
+                    },
+                ),
+                Owner::Offscreen => (
+                    WS_EX_TOOLWINDOW,
+                    RECT {
+                        left: -3000,
+                        top: -3000,
+                        right: -2900,
+                        bottom: -2900,
+                    },
+                ),
+            };
+            let h = window(w!("Kluser KVM"), ex, WS_POPUP, rect);
+            if ex.0 & WS_EX_LAYERED.0 != 0 {
+                SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA).unwrap();
+            }
+            let _ = ShowWindow(h, SW_SHOW);
+            say!("  à frente: {:?}", SetForegroundWindow(h));
+            let picker = GraphicsCapturePicker::new().unwrap();
+            picker
+                .cast::<IInitializeWithWindow>()
+                .unwrap()
+                .Initialize(h)
+                .unwrap();
+            let op = picker.PickSingleItemAsync().unwrap();
+            op.when(move |r| {
+                let _ = send.send(r.map_err(|e| format!("{e} ({:?})", e.code())));
+            })
+            .unwrap();
+            tell.send(h.0 as isize).unwrap();
+            let mut m = MSG::default();
+            while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                match m.message {
+                    WM_CANCEL => say!("  Cancel: {:?}", op.Cancel()),
+                    WM_DESTROY_OWNER => say!("  DestroyWindow: {:?}", DestroyWindow(h)),
+                    WM_HIDE => say!("  ShowWindow: {:?}", ShowWindow(h, SW_HIDE)),
+                    WM_LEAVE => break,
+                    _ => {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+            }
+            drop((op, picker));
+            RoUninitialize();
+            say!("  a thread acabou");
+        });
+        let owner = handle.recv().unwrap();
+        Picking {
+            thread,
+            owner,
+            result,
+        }
+    }
+
+    const WM_HIDE: u32 = WM_APP + 3;
+    const WM_LEAVE: u32 = WM_APP + 4;
+
+    fn class_of(window: HWND) -> String {
+        let mut class = [0u16; 200];
+        unsafe {
+            GetClassNameW(window, &mut class);
+        }
+        text(&class)
+    }
+
+    fn owners() {
+        unsafe {
+            RoInitialize(RO_INIT_MULTITHREADED).unwrap();
+        }
+        for (owner, way) in [
+            (Owner::Empty, Way::Destroy),
+            (Owner::Layered, Way::Destroy),
+            (Owner::Layered, Way::Hide),
+            (Owner::Layered, Way::EndThread),
+            (Owner::LayeredSmall, Way::CloseOwner),
+            (Owner::Offscreen, Way::CloseFrame),
+            (Owner::Layered, Way::Cancel),
+        ] {
+            say!("== dona {owner:?}, fechar por {way:?}");
+            let before = visible();
+            let picking = pick2(owner);
+            let mut known = BTreeSet::new();
+            let mut opened: Vec<HWND> = Vec::new();
+            let start = Instant::now();
+            let mut ended = None;
+            while start.elapsed() < Duration::from_millis(3500) {
+                for w in news(&before, &mut known) {
+                    let class = class_of(w);
+                    if matches!(
+                        class.as_str(),
+                        "ApplicationFrameWindow"
+                            | "Windows.UI.Core.CoreWindow"
+                            | "ProxyModalWindow"
+                            | "Kluser KVM"
+                    ) {
+                        say!("  aos {:?}: {}", start.elapsed(), describe(w));
+                    }
+                    opened.push(w);
+                }
+                if let Ok(result) = picking.result.try_recv() {
+                    say!("  acabou sozinho aos {:?}: {result:?}", start.elapsed());
+                    ended = Some(());
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let frames: Vec<HWND> = opened
+                .iter()
+                .copied()
+                .filter(|w| class_of(*w) == "ApplicationFrameWindow")
+                .collect();
+            for f in &frames {
+                say!("  moldura agora: {}", describe(*f));
+            }
+            unsafe {
+                say!("  em primeiro plano: {}", class_of(GetForegroundWindow()));
+                let h = HWND(picking.owner as *mut c_void);
+                let post = |m| {
+                    let _ = PostMessageW(Some(h), m, WPARAM(0), LPARAM(0));
+                };
+                match way {
+                    Way::Cancel => post(WM_CANCEL),
+                    Way::Destroy => post(WM_DESTROY_OWNER),
+                    Way::Hide => post(WM_HIDE),
+                    Way::EndThread => post(WM_LEAVE),
+                    Way::CloseOwner => post(WM_CLOSE),
+                    Way::CloseFrame => {
+                        for f in &frames {
+                            say!(
+                                "  WM_CLOSE: {:?}",
+                                PostMessageW(Some(*f), WM_CLOSE, WPARAM(0), LPARAM(0))
+                            );
+                        }
+                    }
+                }
+            }
+            let wait = |what: &str, time: Duration| {
+                let start = Instant::now();
+                let (mut gone, mut result) = (None, None);
+                while start.elapsed() < time && (gone.is_none() || result.is_none()) {
+                    if gone.is_none()
+                        && !frames
+                            .iter()
+                            .any(|f| unsafe { IsWindowVisible(*f).as_bool() })
+                    {
+                        gone = Some(start.elapsed());
+                    }
+                    if result.is_none()
+                        && let Ok(r) = picking.result.try_recv()
+                    {
+                        result = Some((start.elapsed(), format!("{r:?}")));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                say!("  {what}: moldura sumiu {gone:?}; resultado {result:?}");
+                gone.is_some()
+            };
+            if ended.is_none() && !wait("depois de fechar", Duration::from_secs(3)) {
+                for f in &frames {
+                    unsafe {
+                        let _ = PostMessageW(Some(*f), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                wait("depois de WM_CLOSE na moldura", Duration::from_secs(3));
+            }
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(picking.owner as *mut c_void)),
+                    WM_DESTROY_OWNER,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
     }
 }
