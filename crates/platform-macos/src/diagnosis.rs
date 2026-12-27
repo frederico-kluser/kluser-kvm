@@ -13,9 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub(crate) struct Version(pub u32, pub u32);
 
 impl Version {
-    /// A partir daqui, capturar o teclado inteiro depende também de "Ignorar Proteções do Sistema".
-    /// Não conhecemos chamada documentada que diga se ela está ligada, e a resposta sobre
-    /// Acessibilidade não basta: o diagnóstico diz que não sabe.
+    /// A partir daqui, o acesso pode se limitar aos apps escolhidos. A consulta de
+    /// Acessibilidade não confirma o alcance da autorização.
     pub(crate) fn hides_full_access(self) -> bool {
         self >= Version(27, 3)
     }
@@ -58,19 +57,19 @@ const INPUT: &str = "Abra Ajustes do Sistema > Privacidade e Segurança > Acessi
     macOS 27, Controle do Dispositivo e Acesso a Dados) e ligue este programa.";
 
 const INPUT_SPLIT: &str = "Abra Ajustes do Sistema > Privacidade e Segurança > Ignorar a Proteção \
-    do Sistema e dos Apps (System & App Protection Override), adicione este programa e escolha \
-    Ignorar Proteções do Sistema (Bypass ou Override System Protections). É uma permissão ampla: \
-    retire quando não usar mais o programa.";
+    do Sistema e dos Apps (System & App Protection Override), adicione este programa e confira \
+    quais apps ele poderá controlar. Autorize apenas o necessário e teste a tecla de saída. \
+    Ignorar Proteções do Sistema dá acesso amplo ao Mac e aos dados.";
 
 const INPUT_UNVERIFIED: &str = "O macOS não informa se a permissão do teclado está completa. Se \
     ele funcionar só em parte, abra Ajustes do Sistema > Privacidade e Segurança > Ignorar a \
-    Proteção do Sistema e dos Apps (System & App Protection Override) e confira se este programa \
-    está com Ignorar Proteções do Sistema (Bypass ou Override System Protections).";
+    Proteção do Sistema e dos Apps (System & App Protection Override) e confira os apps permitidos. \
+    Ignorar Proteções do Sistema (Bypass ou Override System Protections) dá acesso amplo ao Mac.";
 
 const INCOMPLETE_SPLIT: &str = "O teclado chegou incompleto na última vez. Abra Ajustes do Sistema > \
     Privacidade e Segurança > Ignorar a Proteção do Sistema e dos Apps (System & App Protection \
-    Override) e escolha Ignorar Proteções do Sistema (Bypass ou Override System Protections) para \
-    este programa. Com Escolher Apps, parte das teclas não chega.";
+    Override), confira os apps permitidos e repita o ensaio. Ignorar Proteções do Sistema \
+    (Override System Protections) dá acesso amplo ao Mac e aos dados.";
 
 const INCOMPLETE: &str = "O teclado chegou incompleto na última vez. Em Ajustes do Sistema > \
     Privacidade e Segurança > Acessibilidade (no macOS 27, Controle do Dispositivo e Acesso a \

@@ -1,6 +1,11 @@
 //! O processo instalado, em barramento e PipeWire privados. Só ci/imagem-linux.sh roda isto.
 #![cfg(target_os = "linux")]
 
+#[path = "portal/continua.rs"]
+mod continua;
+#[path = "portal/perfil.rs"]
+mod perfil;
+
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
@@ -29,6 +34,7 @@ struct Portal {
     opened: Arc<AtomicU32>,
     node: u32,
     serial: u64,
+    size: (i32, i32),
 }
 
 fn handle(header: &Header<'_>, options: &Options, kind: &str) -> OwnedObjectPath {
@@ -126,7 +132,7 @@ impl Portal {
         let properties = Results::from([
             ("source_type", kind.into()),
             ("pipewire-serial", serial.into()),
-            ("size", (640i32, 360i32).into()),
+            ("size", self.size.into()),
             ("position", (0i32, 0i32).into()),
         ]);
         let result = Results::from([("streams", Variant::from(vec![(self.node, properties)]))]);
@@ -152,14 +158,21 @@ async fn next(sharing: &Sharing) -> Shared {
 #[ignore = "precisa do barramento e da fonte sintética de ci/imagem-linux.sh"]
 async fn seletor_e_captura() {
     let source = std::env::var("KKVM_FONTE").expect("use ci/imagem-linux.sh");
-    let (node, serial) = source.split_once(' ').unwrap();
+    let profile = (source == "numerada").then(perfil::Source::start);
+    let (node, serial, size) = if let Some(profile) = profile.as_ref() {
+        profile.node()
+    } else {
+        let (node, serial) = source.split_once(' ').unwrap();
+        (node.parse().unwrap(), serial.parse().unwrap(), (640, 360))
+    };
     let answer = Arc::new(AtomicU32::new(CANCEL));
     let opened = Arc::new(AtomicU32::new(0));
     let portal = Portal {
         answer: answer.clone(),
         opened: opened.clone(),
-        node: node.parse().unwrap(),
-        serial: serial.parse().unwrap(),
+        node,
+        serial,
+        size,
     };
     let _bus = Builder::session()
         .name("org.freedesktop.portal.Desktop")
@@ -172,6 +185,14 @@ async fn seletor_e_captura() {
         vars: Vec::new(),
         log: Stdio::inherit,
     });
+    if let Some(profile) = profile {
+        answer.store(MONITOR, Ordering::SeqCst);
+        let trials = tokio::task::spawn_blocking(move || perfil::run(Arc::new(studio), &profile))
+            .await
+            .unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), trials);
+        return;
+    }
     for (choice, result, count) in [
         (CANCEL, End::Cancelled, 0),
         (WINDOW, End::Denied, 0),
@@ -208,4 +229,11 @@ async fn seletor_e_captura() {
         }
     }
     assert_eq!(opened.load(Ordering::SeqCst), 3);
+    if let Ok(seconds) = std::env::var("KKVM_VIDEO_SEGUNDOS") {
+        let duration = Duration::from_secs(seconds.parse().unwrap());
+        tokio::task::spawn_blocking(move || continua::run(Arc::new(studio), duration))
+            .await
+            .unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), 4);
+    }
 }

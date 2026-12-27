@@ -68,6 +68,16 @@ jobs:
         env:
           RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '1' || '2' }}
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Gravar, reler, trocar e apagar a identidade no cofre descartável
+        shell: bash
+        timeout-minutes: 6
+        run: ci/cofre.sh
+      - name: Trinta descobertas em redes isoladas
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          cargo build --locked -p kkvm-discovery --example medir
+          sudo --preserve-env=RUNNER_ENVIRONMENT ci/descoberta.sh
       # O lint principal roda no Linux e não vê o código dos outros sistemas.
       - name: Lint do código deste sistema
         if: "!cancelled() && runner.os != 'Linux'"
@@ -93,6 +103,12 @@ jobs:
         if: "!cancelled() && runner.os == 'Linux'"
         timeout-minutes: 4
         run: cargo test --locked -p kkvm-engine --test motor renova_apos_quinze -- --ignored
+      - name: Soltar a entrada após travamento e corte de rede
+        if: "!cancelled() && runner.os == 'Linux'"
+        timeout-minutes: 4
+        env:
+          KKVM_AMOSTRAS: "3"
+        run: cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --test-threads=1
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
@@ -155,10 +171,15 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked -p kkvm-lan-sim --no-run
+      - name: Parear e controlar duas mesas X11 nos dois sentidos
+        timeout-minutes: 8
+        run: |
+          cargo build --locked -p kkvm-agent-app -p kkvm-lab-window
+          timeout 90 cargo test --locked -p kkvm-lan-sim --test sessoes duas_mesas_x11 -- --ignored
       - env:
           KKVM_RELATORIO: ${{ runner.temp }}/rede-local.md
         run: |
-          cargo test --locked -p kkvm-lan-sim -- --ignored --nocapture
+          cargo test --locked -p kkvm-lan-sim cem_sessoes -- --ignored --nocapture
           cat "$KKVM_RELATORIO" >> "$GITHUB_STEP_SUMMARY"
 
   # Duas casas com NAT e firewall, e um servidor TURN, em espaços de rede sem saída para a internet.

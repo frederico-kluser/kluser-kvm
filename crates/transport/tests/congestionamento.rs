@@ -4,6 +4,8 @@
 //! entrada e os pulsos são os do programa. São simulados a rede, a tela, o codificador e o decodificador.
 
 mod comum;
+#[path = "congestionamento/perfis.rs"]
+mod perfis;
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -214,6 +216,7 @@ struct Stretch {
     motion: Samples,
     keys: Samples,
     ages: Samples,
+    round_trip: Samples,
     frames: usize,
     /// O maior tempo sem um quadro novo.
     freeze: Duration,
@@ -308,7 +311,11 @@ impl Rig {
     }
 
     /// Uma fase inteira, ou até o controle acabar.
-    fn run(&mut self, case: &Case, (mbps, seconds): (u64, u32)) -> Stretch {
+    fn run(&mut self, case: &Case, phase: (u64, u32)) -> Stretch {
+        self.sample(case, phase, STEADY)
+    }
+
+    fn sample(&mut self, case: &Case, (mbps, seconds): (u64, u32), window: Duration) -> Stretch {
         let begin = self.pair.now();
         self.pair.set(case.conditions(mbps));
         let lost = |pair: &Pair| pair.to_a.lost + pair.to_b.lost;
@@ -318,6 +325,7 @@ impl Rig {
             motion: Samples::default(),
             keys: Samples::default(),
             ages: Samples::default(),
+            round_trip: Samples::default(),
             frames: 0,
             freeze: Duration::ZERO,
             queue: Samples::default(),
@@ -334,7 +342,7 @@ impl Rig {
         let end = begin + SECOND * seconds;
         while self.pair.now() < end && self.ended.is_none() {
             self.pair.run(MS);
-            let steady = self.pair.now() >= end - STEADY;
+            let steady = self.pair.now() >= end - window;
             self.hear(&mut all, steady, begin);
             self.control();
             self.receive(&mut all, begin);
@@ -394,6 +402,9 @@ impl Rig {
                         self.a.flow.confirm_motion(progress.motion);
                         if let Some(rtt) = self.a.health.rtt() {
                             self.a.flow.pace(at, rtt);
+                            if steady {
+                                all.round_trip.add(rtt);
+                            }
                         }
                     }
                 }

@@ -10,6 +10,14 @@ use std::time::{Duration, Instant};
 
 use kkvm_lan_sim::{BENCH, Edge, FromHands, FromWindow, ToHands, ToWindow, hear, say, script};
 
+#[cfg(target_os = "linux")]
+#[path = "sessoes/mesas.rs"]
+mod mesas;
+
+#[cfg(unix)]
+#[path = "sessoes/custo.rs"]
+mod custo;
+
 /// F8, a tecla de saída.
 const EXIT: u16 = 0x41;
 /// Mais do que a janela espera, para a queixa vir dela, com o que estava escrito.
@@ -34,13 +42,6 @@ impl Side {
     fn open(name: &'static str) -> Self {
         let bench = TcpListener::bind(("127.0.0.1", 0)).expect("bancada");
         let address = bench.local_addr().expect("endereço");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_lan-sim-janela"))
-            .args([name, env!("CARGO_BIN_EXE_lan-sim-agente")])
-            .env(BENCH, address.to_string())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("janela");
         let (send, processes) = channel();
         std::thread::spawn(move || {
             for process in bench.incoming().flatten() {
@@ -49,6 +50,19 @@ impl Side {
                 }
             }
         });
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lan-sim-janela"));
+        command
+            .args([name, env!("CARGO_BIN_EXE_lan-sim-agente")])
+            .env(BENCH, address.to_string());
+        Self::launch(name, command, processes)
+    }
+
+    fn launch(name: &'static str, mut command: Command, processes: Receiver<Hands>) -> Self {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("janela");
         Self {
             name,
             asks: child.stdin.take().expect("entrada"),
@@ -58,20 +72,25 @@ impl Side {
         }
     }
 
+    #[track_caller]
     fn ask(&mut self, ask: ToWindow) -> Vec<String> {
         say(&self.asks, &ask).expect("janela");
         match hear(&mut self.answers).expect("janela") {
             Some(FromWindow::Done) => Vec::new(),
             Some(FromWindow::Texts(texts)) => texts,
-            Some(FromWindow::Late(texts)) => panic!("{}: {ask:?} em {texts:#?}", self.name),
-            None => panic!("{}: a janela fechou em {ask:?}", self.name),
+            Some(FromWindow::Late(texts)) => panic!("prazo da janela, {} elementos", texts.len()),
+            #[cfg(unix)]
+            Some(FromWindow::Usage(_)) => panic!("medição não solicitada"),
+            None => panic!("a janela fechou"),
         }
     }
 
+    #[track_caller]
     fn see(&mut self, text: impl Into<String>) {
         self.ask(ToWindow::See(text.into()));
     }
 
+    #[track_caller]
     fn click(&mut self, name: impl Into<String>) {
         self.ask(ToWindow::Click(name.into()));
     }
@@ -101,13 +120,6 @@ impl Side {
 
 impl Drop for Side {
     fn drop(&mut self) {
-        // Quem falhou nem sempre é quem se queixou.
-        if std::thread::panicking()
-            && say(&self.asks, &ToWindow::Read).is_ok()
-            && let Ok(Some(FromWindow::Texts(texts))) = hear(&mut self.answers)
-        {
-            eprintln!("Na tela de {}: {texts:#?}", self.name);
-        }
         // Só as janelas que este ensaio abriu.
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -160,6 +172,8 @@ impl Hands {
                     assert_eq!(pressed, 0, "ficou algo pressionado: {edges:?}");
                     return edges;
                 }
+                #[cfg(unix)]
+                Ok(FromHands::Late(_) | FromHands::Usage(_)) => panic!("medição não solicitada"),
                 Err(why) => panic!("o processo de entrada não contou o que viu: {why}"),
             }
         }
@@ -233,7 +247,7 @@ fn pair(a: &mut Side, b: &mut Side) {
     };
     let here = number(a);
     assert_eq!(here.len(), 12);
-    assert_eq!(here, number(b));
+    assert!(here == number(b), "os números precisam ser iguais");
     a.click("É igual");
     b.click("É igual");
     a.see(format!("{} está pareado com este computador.", b.name));

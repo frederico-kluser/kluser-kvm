@@ -50,7 +50,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
             }
             // O macOS acrescenta isto ao abrir um programa pelo Finder.
             Some(word) if word.starts_with("-psn_") => {}
-            _ => return Err(format!("Não conheço “{}”.", word.to_string_lossy())),
+            _ => return Err("Comando ou opção desconhecida.".into()),
         }
     }
     Ok(args)
@@ -85,5 +85,11 @@ mod tests {
         for words in [&["--dados"][..], &["--dados", ""], &["--tudo"], &["abrir"]] {
             assert!(read(words).is_err(), "{words:?}");
         }
+    }
+
+    #[test]
+    fn mensagem_de_erro_nao_repete_texto_colado() {
+        let error = read(&["--opcao=sentinela"]).unwrap_err();
+        assert!(!error.contains("sentinela"));
     }
 }

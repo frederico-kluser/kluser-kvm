@@ -3,22 +3,15 @@
 
 mod comum;
 
-use std::path::Path;
 use std::time::Instant;
 
-use kkvm_lab::scene::Clip;
+use kkvm_lab::scene::{Clip, samples};
 use kkvm_media::{Coded, Format, Watched};
 
 use comum::{Viewer, number};
 
-fn folder() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/video"))
-}
-
 /// Os quadros de um arquivo, com o número da cena em cada um.
-fn frames(path: &Path) -> impl Iterator<Item = (u32, Coded)> + use<> {
-    let bytes = std::fs::read(path).expect("arquivo");
-    let clip = Clip::from_bytes(&bytes).expect("arquivo inteiro");
+fn frames(clip: Clip) -> impl Iterator<Item = (u32, Coded)> {
     let coded = |(key, bytes): (bool, Vec<u8>)| Coded {
         key,
         at: Instant::now(),
@@ -31,13 +24,9 @@ fn frames(path: &Path) -> impl Iterator<Item = (u32, Coded)> + use<> {
 fn cada_quadro_da_a_sua_imagem_antes_de_o_seguinte_entrar() {
     let studio = kkvm_media_macos::studio();
     assert_eq!(studio.decodes(), [Format::H264]);
-    let files = std::fs::read_dir(folder()).expect("amostras");
-    let mut paths: Vec<_> = files.map(|file| file.expect("arquivo").path()).collect();
-    paths.retain(|path| path.extension().is_some_and(|kind| kind == "h264"));
-    assert!(paths.iter().any(|path| path.ends_with("macos.h264")));
-    for path in paths {
+    for (path, clip) in samples() {
         let viewer = Viewer::new(&*studio);
-        for (expected, frame) in frames(&path) {
+        for (expected, frame) in frames(clip) {
             viewer.push(frame, true);
             // O seguinte ainda não entrou: esta imagem só pode ser a deste quadro.
             let (count, picture) = viewer.see();
@@ -49,12 +38,14 @@ fn cada_quadro_da_a_sua_imagem_antes_de_o_seguinte_entrar() {
 
 #[test]
 fn depois_de_um_quadro_estragado_o_proximo_inteiro_recomeca() {
-    let path = folder().join("macos.h264");
-    let keys = frames(&path).filter(|(_, frame)| frame.key);
+    let (_, clip) = samples()
+        .find(|(path, _)| path.ends_with("macos.h264"))
+        .expect("amostra do macOS");
+    let keys = frames(clip.clone()).filter(|(_, frame)| frame.key);
     assert_eq!(keys.map(|(number, _)| number).collect::<Vec<_>>(), [1, 7]);
 
     let viewer = Viewer::new(&*kkvm_media_macos::studio());
-    for (expected, mut frame) in frames(&path) {
+    for (expected, mut frame) in frames(clip) {
         if expected == 2 {
             let mut bytes = frame.bytes.to_vec();
             // O marcador e o tipo ficam. Os dados viram lixo.

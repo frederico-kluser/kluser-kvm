@@ -42,7 +42,7 @@ impl KnownPeer {
 
 impl Debug for KnownPeer {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "KnownPeer({:02x}{:02x}…)", self.0[0], self.0[1])
+        f.write_str("KnownPeer(..)")
     }
 }
 
@@ -60,8 +60,6 @@ pub struct Incoming {
 impl Debug for Incoming {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Incoming")
-            .field("from", &self.from)
-            .field("session", &self.session)
             .field("bytes", &self.envelope.len())
             .finish()
     }

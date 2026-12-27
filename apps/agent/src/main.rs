@@ -17,6 +17,8 @@ use kkvm_platform_macos as system;
 use kkvm_platform_windows as system;
 
 fn main() -> ExitCode {
+    // Uma falha não pode registrar o evento em curso nem bloquear a captura em stderr.
+    std::panic::set_hook(Box::new(|_| {}));
     // Aberto à mão, não há quem lhe diga o que fazer.
     if std::io::stdin().is_terminal() {
         eprintln!(

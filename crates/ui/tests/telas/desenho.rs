@@ -832,6 +832,33 @@ fn internet_so_envia_o_codigo_mascarado_quando_a_pessoa_pede() {
 }
 
 #[test]
+fn sair_do_desafio_descarta_o_codigo_ainda_nao_enviado() {
+    let mut stand = open(&named("internet-codigo"), SIZE.into(), 1.0, Theme::Dark);
+    let name = "Código de uso único do autenticador";
+    control(&stand, name).unwrap().click();
+    stand.step();
+    control(&stand, name).unwrap().type_text("123456");
+    stand.step();
+    assert!(
+        !control(&stand, "Enviar código")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+    stand.state_mut().1 = named("internet").view;
+    stand.step();
+    stand.state_mut().1 = named("internet-codigo").view;
+    stand.step();
+    assert!(
+        control(&stand, "Enviar código")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(stand.state().2.is_empty());
+}
+
+#[test]
 fn opcao_de_relay_vai_no_convite_e_aparece_na_sessao() {
     let mut stand = open(&named("internet-visivel"), SIZE.into(), 1.0, Theme::Dark);
     let peer = stand.state().1.online.as_ref().unwrap().peers[0];

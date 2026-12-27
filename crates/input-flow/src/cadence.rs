@@ -31,6 +31,10 @@ pub(crate) struct Cadence {
     /// Menor das medidas desde a última decisão, e quantas foram.
     recent: Duration,
     seen: u32,
+    /// Maior das mesmas medidas. A diferença para a menor revela a variação da rede.
+    high: Duration,
+    /// Rodadas recentes em que uma resposta curta e outra bem mais longa chegaram juntas.
+    varied: [Option<Time>; 5],
 }
 
 impl Default for Cadence {
@@ -41,6 +45,8 @@ impl Default for Cadence {
             turned: Time::ZERO,
             recent: Duration::MAX,
             seen: 0,
+            high: Duration::ZERO,
+            varied: [None; 5],
         }
     }
 }
@@ -58,12 +64,28 @@ impl Cadence {
         }
         self.least[0] = self.least[0].min(rtt);
         self.recent = self.recent.min(rtt);
+        self.high = self.high.max(rtt);
         self.seen += 1;
         if self.seen < SEEN {
             return;
         }
         let route = self.least[0].min(self.least[1]);
-        self.interval = if self.recent - route > QUEUED {
+        let extra = self.recent - route;
+        // Na rede sem fio, alguns pulsos podem atrasar juntos. Só contar a
+        // variação se vimos o caminho livre no mesmo grupo de amostras.
+        if extra <= QUEUED && self.high - self.recent > 2 * QUEUED {
+            self.varied.rotate_right(1);
+            self.varied[0] = Some(now);
+        }
+        self.high = Duration::ZERO;
+        let short = self.recent <= RELIEVED * 2;
+        let jitter = self
+            .varied
+            .last()
+            .copied()
+            .flatten()
+            .is_some_and(|at| now.saturating_sub(at) < PERIOD / 2);
+        self.interval = if extra > QUEUED && !(short && jitter) {
             (self.interval * 2).min(RELIEVED)
         } else {
             // Volta aos poucos, para não encher a fila de novo assim que ela acaba.

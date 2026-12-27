@@ -33,6 +33,8 @@ fn main() {
     });
 
     let mut pending: Option<(ToWindow, Instant)> = None;
+    #[cfg(unix)]
+    let mut measuring = false;
     loop {
         window.turn();
         if pending.is_none() {
@@ -43,6 +45,10 @@ fn main() {
             };
         }
         if let Some((ask, deadline)) = &pending {
+            #[cfg(unix)]
+            if matches!(ask, ToWindow::Measure) {
+                measuring = true;
+            }
             let answer = match attempt(&mut window, &computer, ask) {
                 None if Instant::now() >= *deadline => Some(FromWindow::Late(window.texts())),
                 answer => answer,
@@ -52,6 +58,17 @@ fn main() {
                 pending = None;
             }
         }
+        // A bancada comum acelera os cliques. Para medir o repouso, desenhe
+        // periodicamente e acorde na hora se a bancada pedir alguma coisa.
+        #[cfg(unix)]
+        if measuring && pending.is_none() {
+            match asks.recv_timeout(Duration::from_millis(100)) {
+                Ok(ask) => pending = Some((ask, Instant::now() + PATIENCE)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            continue;
+        }
         std::thread::sleep(Duration::from_millis(4));
     }
 }
@@ -59,6 +76,8 @@ fn main() {
 /// Faz o que foi pedido, se já for possível.
 fn attempt(window: &mut Window, computer: &Computer, ask: &ToWindow) -> Option<FromWindow> {
     let done = match ask {
+        #[cfg(unix)]
+        ToWindow::Measure => return Some(FromWindow::Usage(kkvm_lan_sim::Sample::now())),
         ToWindow::See(text) => window.shows(text),
         ToWindow::Miss(text) => !window.shows(text),
         ToWindow::Click(name) => window.click(name),

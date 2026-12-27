@@ -1,7 +1,7 @@
 //! Da janela ao GStreamer pelo mesmo processo que é instalado. Não usa tela nem compositor.
 #![cfg(target_os = "linux")]
 
-use kkvm_lab::scene::{Clip, read};
+use kkvm_lab::scene::{read, samples};
 use kkvm_media::{Coded, Format, Studio, Watching};
 use kkvm_media_linux::{Linux, Setup};
 use std::process::Stdio;
@@ -31,15 +31,7 @@ fn sondar_nao_depende_de_sessao_grafica() {
 
 #[test]
 fn cada_amostra_abre_sem_esperar_pelo_quadro_seguinte() {
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video");
-    let mut count = 0;
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|kind| kind != "h264") {
-            continue;
-        }
-        let clip = Clip::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(clip.0.len(), 12);
+    for (path, clip) in samples() {
         let (notify, news) = channel();
         let (watching, reel) = Watching::new(move || {
             let _ = notify.send(());
@@ -65,7 +57,5 @@ fn cada_amostra_abre_sem_esperar_pelo_quadro_seguinte() {
             let seen = read((picture.width, picture.height), |x, y| picture.rgb(x, y));
             assert_eq!(seen, Ok(n), "{path:?}");
         }
-        count += 1;
     }
-    assert!(count > 0);
 }

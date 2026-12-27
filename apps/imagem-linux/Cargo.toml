@@ -32,5 +32,13 @@ zbus = { version = "6", default-features = false, features = ["tokio"] }
 [dev-dependencies]
 kkvm-lab.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+kkvm-engine.workspace = true
+kkvm-ipc.workspace = true
+kkvm-session.workspace = true
+kkvm-wire.workspace = true
+kkvm-workbench.workspace = true
+serde_json = "1"
+
 [lints]
 workspace = true
