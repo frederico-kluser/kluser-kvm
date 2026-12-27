@@ -128,9 +128,11 @@ impl Drop for Editor {
 }
 
 fn press(inject: &mut dyn Injector, held: Option<u16>, usage: u16) {
+    let pace = std::env::var("KKVM_RITMO").map_or(0, |ms| ms.parse().expect("ms"));
     let mut key = |usage, phase| {
         let key = KeyUsage::keyboard(usage);
         inject.key(key, phase, false).expect("tecla");
+        std::thread::sleep(Duration::from_millis(pace));
     };
     held.into_iter().for_each(|k| key(k, Phase::Down));
     key(usage, Phase::Down);

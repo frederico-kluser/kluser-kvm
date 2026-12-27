@@ -412,19 +412,19 @@ fn pessoa(platform: Box<dyn Platform>) {
     let mark = lab.mark();
     println!("2. Digite, clique, role e leve o mouse além da borda. Nada deve acontecer aqui.");
     println!("   Depois aperte F8 de novo. O controle acaba sozinho em 10 s.");
+    let (mut keys, mut buttons, mut wheels, mut moved) = (0, 0, 0, Totals::default());
     let left = within(Duration::from_secs(10), || {
+        reader.drain(&mut |c| match c {
+            Captured::Key { .. } => keys += 1,
+            Captured::Button { .. } => buttons += 1,
+            Captured::Scroll { .. } => wheels += 1,
+            Captured::Motion(totals) => moved = totals,
+            Captured::Engaged => {}
+        });
         guard.gate.exit_cause().is_some()
     });
     capture.release();
     let seen = lab.since(mark).len();
-    let (mut keys, mut buttons, mut wheels, mut moved) = (0, 0, 0, Totals::default());
-    reader.drain(&mut |c| match c {
-        Captured::Key { .. } => keys += 1,
-        Captured::Button { .. } => buttons += 1,
-        Captured::Scroll { .. } => wheels += 1,
-        Captured::Motion(totals) => moved = totals,
-        Captured::Engaged => {}
-    });
     println!(
         "capturados: {keys} de teclado, {buttons} de botão, {wheels} de rolagem, até {} por {} pontos",
         moved.x / 256,
@@ -783,6 +783,8 @@ fn aplicacao(platform: Box<dyn Platform>) {
 
     let mark = lab.mark();
     inject.scroll(0, 120, ScrollUnit::Notch120).expect("roda");
+    // Juntas, o sistema as entregaria somadas em um evento só.
+    lab.expect(mark, "roda linhas");
     inject
         .scroll(5 * 256, -7 * 256, ScrollUnit::Subpixel)
         .expect("roda");

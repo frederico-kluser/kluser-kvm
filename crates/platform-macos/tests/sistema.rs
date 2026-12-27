@@ -50,6 +50,13 @@ fn main() -> ExitCode {
     run("pessoa");
     let _ = fingers.and_then(|mut f| f.wait());
     let good = [lint.is_ok_and(|s| s.success()), run("todos"), run("editor")];
+    println!("=== editor no ritmo de uma pessoa");
+    let paced = Command::new(examples.join("ensaio"))
+        .arg("editor")
+        .env("KKVM_ENSAIO_SEGUIDO", "1")
+        .env("KKVM_RITMO", "20")
+        .status();
+    println!("=== editor no ritmo de uma pessoa: {paced:?}");
     let note = std::env::temp_dir().join("nota.txt");
     std::fs::write(&note, "nota").expect("nota");
     let open = Command::new("open")
@@ -58,20 +65,19 @@ fn main() -> ExitCode {
         .status();
     std::thread::sleep(std::time::Duration::from_secs(4));
     println!("=== atalhos do sistema ({open:?})");
-    let probed = Command::new(shortcuts).status();
+    let probed = Command::new(&shortcuts).status();
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
     println!("=== atalhos do sistema: {probed:?}");
-    for name in [
-        "x-custo",
-        "x-atalhos",
-        "x-atalhos-fisicos",
-        "x-midia",
-        "x-sem-permissao",
-        "x-geometria",
-        "x-telas",
-        "x-bloqueio",
-        "x-tela-apagada",
-    ] {
+    let window = examples.with_file_name("kkvm-lab-window");
+    let window = Command::new(window)
+        .args(["--segundos", "100"])
+        .stdout(std::process::Stdio::null())
+        .spawn();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let probed = Command::new(&shortcuts).arg("janela").status();
+    println!("=== atalhos com a janela de ensaio na frente: {probed:?}");
+    let _ = window.and_then(|mut w| w.kill().and_then(|()| w.wait()));
+    for name in ["x-atalhos", "x-tela-apagada"] {
         run(name);
     }
     if good == [true; 3] {

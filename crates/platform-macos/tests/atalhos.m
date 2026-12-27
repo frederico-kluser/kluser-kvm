@@ -1,17 +1,16 @@
-// PROVISÓRIO: de que depende um atalho do sistema aplicado por um programa. Sai antes da revisão.
+// PROVISÓRIO: o que se perde quando teclas aplicadas chegam juntas. Sai antes da revisão.
 #import <Cocoa/Cocoa.h>
 #import <IOKit/hidsystem/IOHIDLib.h>
 #import <IOKit/hidsystem/IOHIDShared.h>
 
-enum { NIL = -9, SYSTEM = -1, HARD = 9 };
+enum { HARD = 9 };
 
 typedef struct {
   const char *name;
-  int where, source;
-  // Bits a mais nas flags, ou SYSTEM para as que o sistema puser.
-  long extra;
-  unsigned gap;
-  bool mark;
+  int where;
+  bool calm;    // supressão local zero, como no produto
+  bool repeat;  // campo de repetição escrito com zero, como no produto
+  unsigned hold, gap; // ms entre descida e subida, e entre o resto
 } Variant;
 
 static NSArray *windows(void) {
@@ -19,23 +18,16 @@ static NSArray *windows(void) {
       CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
 }
 
-static NSSet *names(void) {
-  NSMutableSet *all = [NSMutableSet set];
+static bool spotlight(void) {
   for (NSDictionary *w in windows())
-    [all addObject:[NSString stringWithFormat:@"%@:%@", w[(id)kCGWindowOwnerName],
-                                              w[(id)kCGWindowLayer]]];
-  return all;
+    if ([w[(id)kCGWindowOwnerName] isEqual:@"Spotlight"]) return true;
+  return false;
 }
 
-static NSString *front(void) {
-  FILE *p = popen("lsappinfo info -only name $(lsappinfo front)", "r");
-  char line[256] = "";
-  if (p) {
-    if (!fgets(line, sizeof line, p)) line[0] = 0;
-    pclose(p);
-  }
-  return [[NSString stringWithUTF8String:line]
-      stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+static pid_t front(void) {
+  for (NSDictionary *w in windows())
+    if ([w[(id)kCGWindowLayer] intValue] == 0) return [w[(id)kCGWindowOwnerPID] intValue];
+  return 0;
 }
 
 static void hard(int type, CGKeyCode code, uint32_t flags, IOOptionBits options) {
@@ -53,6 +45,17 @@ static void hard(int type, CGKeyCode code, uint32_t flags, IOOptionBits options)
   IOHIDPostEvent(c, type, at, &d, kNXEventDataVersion, flags, options);
 }
 
+static void slow(CGKeyCode code, uint32_t flags) {
+  if (flags) hard(NX_FLAGSCHANGED, 55, flags, 1);
+  usleep(30000);
+  hard(NX_KEYDOWN, code, 0, 0);
+  usleep(30000);
+  hard(NX_KEYUP, code, 0, 0);
+  usleep(30000);
+  if (flags) hard(NX_FLAGSCHANGED, 55, 0, 1);
+  usleep(30000);
+}
+
 static void post(const Variant *v, CGEventSourceRef s, CGKeyCode code, bool down, long flags,
                  bool modifier) {
   if (v->where == HARD) {
@@ -60,83 +63,114 @@ static void post(const Variant *v, CGEventSourceRef s, CGKeyCode code, bool down
       hard(NX_FLAGSCHANGED, code, down ? (uint32_t)flags : 0, 1);
     else
       hard(down ? NX_KEYDOWN : NX_KEYUP, code, 0, 0);
-  } else {
-    CGEventRef e = CGEventCreateKeyboardEvent(s, code, down);
-    // As marcas da própria tecla (Fn e teclado numérico) ficam, como no produto.
-    long own = modifier ? 0 : (long)CGEventGetFlags(e) & 0xA00000;
-    if (v->extra != SYSTEM)
-      CGEventSetFlags(e, (CGEventFlags)((modifier && !down ? 0 : flags) | own | v->extra));
-    if (v->mark) CGEventSetIntegerValueField(e, kCGEventSourceUserData, 0x6B6B766D);
-    CGEventPost((CGEventTapLocation)v->where, e);
-    CFRelease(e);
+    return;
   }
-  if (v->gap) usleep(v->gap * 1000);
+  CGEventRef e = CGEventCreateKeyboardEvent(s, code, down);
+  long own = modifier ? 0 : (long)CGEventGetFlags(e) & 0xA00000;
+  CGEventSetFlags(e, (CGEventFlags)((modifier && !down ? 0 : flags) | own));
+  if (v->repeat) CGEventSetIntegerValueField(e, kCGKeyboardEventAutorepeat, 0);
+  CGEventSetIntegerValueField(e, kCGEventSourceUserData, 0x6B6B766D);
+  CGEventPost((CGEventTapLocation)v->where, e);
+  CFRelease(e);
 }
 
-static void combo(const Variant *v, CGKeyCode modifier, long flags, CGKeyCode key, NSString *what) {
+static void press(const Variant *v, CGEventSourceRef s, CGKeyCode modifier, long flags,
+                  CGKeyCode key) {
+  if (modifier) {
+    post(v, s, modifier, true, flags, true);
+    usleep(v->gap * 1000);
+  }
+  post(v, s, key, true, flags, false);
+  usleep(v->hold * 1000);
+  post(v, s, key, false, flags, false);
+  usleep(v->gap * 1000);
+  if (modifier) {
+    post(v, s, modifier, false, flags, true);
+    usleep(v->gap * 1000);
+  }
+}
+
+static CGEventSourceRef source(const Variant *v) {
+  CGEventSourceRef s = CGEventSourceCreate(kCGEventSourceStateCombinedSessionState);
+  if (v->calm) CGEventSourceSetLocalEventsSuppressionInterval(s, 0);
+  return s;
+}
+
+// Quantas de `turns` tentativas abriram a busca.
+static int search(const Variant *v, int turns) {
+  int opened = 0;
+  for (int i = 0; i < turns; i++) {
+    @autoreleasepool {
+      CGEventSourceRef s = source(v);
+      press(v, s, 55, 0x100008, 49);
+      bool open = false;
+      for (int t = 0; t < 20 && !(open = spotlight()); t++) usleep(50000);
+      opened += open;
+      usleep(200000);
+      if (open) slow(53, 0);
+      for (int t = 0; t < 20 && spotlight(); t++) usleep(50000);
+      usleep(200000);
+      CFRelease(s);
+    }
+  }
+  return opened;
+}
+
+static NSString *text(pid_t pid) {
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  CFTypeRef focused = NULL, value = NULL;
+  AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &focused);
+  if (focused) AXUIElementCopyAttributeValue(focused, kAXValueAttribute, &value);
+  if (focused) CFRelease(focused);
+  CFRelease(app);
+  return CFBridgingRelease(value);
+}
+
+// a ç ã o é
+static void type(const Variant *v, pid_t pid) {
+  static const struct {
+    CGKeyCode modifier, key;
+  } keys[] = {{0, 0}, {58, 8}, {58, 45}, {0, 0}, {0, 31}, {58, 14}, {0, 14}};
   @autoreleasepool {
-    NSSet *before = names();
-    NSString *app = front();
-    CGEventSourceRef s =
-        v->source == NIL ? NULL : CGEventSourceCreate((CGEventSourceStateID)v->source);
-    if (modifier) post(v, s, modifier, true, flags, true);
-    post(v, s, key, true, flags, false);
-    usleep(20000);
-    bool physical = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, key);
-    bool session = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key);
-    post(v, s, key, false, flags, false);
+    slow(0, 0x100008);
+    slow(51, 0);
     usleep(200000);
-    if (modifier) post(v, s, modifier, false, flags, true);
-    if (s) CFRelease(s);
-    NSMutableSet *new = nil;
-    int ms = 0;
-    for (; ms < 1500; ms += 50) {
-      usleep(50000);
-      new = [names() mutableCopy];
-      [new minusSet:before];
-      if (new.count) break;
-    }
-    usleep(300000);
-    printf("%-12s %-34s abriu %-28s app %s -> %s | tabela física %d sessão %d\n", what.UTF8String,
-           v->name, new.count ? [[new.allObjects componentsJoinedByString:@","] UTF8String] : "nada",
-           app.UTF8String, front().UTF8String, physical, session);
+    NSString *empty = text(pid);
+    CGEventSourceRef s = source(v);
+    for (int i = 0; i < 7; i++)
+      press(v, s, keys[i].modifier, keys[i].modifier ? 0x80020 : 0, keys[i].key);
+    usleep(700000);
+    printf("  %-44s “%s” -> “%s”\n", v->name, empty.UTF8String, text(pid).UTF8String);
     fflush(stdout);
-    if (new.count) {
-      hard(NX_KEYDOWN, 53, 0, 0);
-      hard(NX_KEYUP, 53, 0, 0);
-      usleep(900000);
-    }
+    CFRelease(s);
   }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   const Variant all[] = {
-      {"sessão, combinada (o produto)", 1, 0, 0, 0, true},
-      {"sessão, combinada, 30 ms", 1, 0, 0, 30, true},
-      {"sessão, combinada, sem marca", 1, 0, 0, 0, false},
-      {"sessão, combinada, +0x100", 1, 0, 0x100, 0, true},
-      {"sessão, combinada, flags do sistema", 1, 0, SYSTEM, 30, true},
-      {"sessão, física", 1, 1, 0, 0, true},
-      {"sessão, sem fonte", 1, NIL, 0, 0, true},
-      {"sessão, privada", 1, -1, 0, 0, true},
-      {"anotada, combinada", 2, 0, 0, 0, true},
-      {"HID, combinada", 0, 0, 0, 0, true},
-      {"HID, combinada, 30 ms", 0, 0, 0, 30, true},
-      {"HID, física", 0, 1, 0, 0, true},
-      {"HID, privada", 0, -1, 0, 0, true},
-      {"simulado no nível físico", HARD, 0, 0, 0, false},
+      {"sessão, padrão, tudo junto", 1, false, false, 0, 0},
+      {"sessão, supressão zero", 1, true, false, 0, 0},
+      {"sessão, repetição escrita", 1, false, true, 0, 0},
+      {"sessão, o produto, tudo junto", 1, true, true, 0, 0},
+      {"sessão, o produto, 1 ms mantida", 1, true, true, 1, 0},
+      {"sessão, o produto, 5 ms mantida", 1, true, true, 5, 0},
+      {"sessão, o produto, 20 ms mantida", 1, true, true, 20, 0},
+      {"sessão, o produto, 5 ms entre teclas", 1, true, true, 0, 5},
+      {"sessão, o produto, 5 e 5 ms", 1, true, true, 5, 5},
+      {"sessão, o produto, 20 e 20 ms", 1, true, true, 20, 20},
+      {"HID, tudo junto", 0, true, true, 0, 0},
+      {"simulado no nível físico, tudo junto", HARD, false, false, 0, 0},
   };
-  const long CMD = 0x100008, CTRL = 0x40001, SHIFT = 0x20002;
   const int count = sizeof all / sizeof *all;
-  for (int i = 0; i < count; i++) combo(&all[i], 55, CMD, 49, @"Cmd+Espaço");
-  const int few[] = {0, 1, 5, 9, 11, 13};
-  for (int i = 0; i < 6; i++) {
-    const Variant *v = &all[few[i]];
-    combo(v, 55, CMD, 48, @"Cmd+Tab");
-    combo(v, 59, CTRL, 126, @"Ctrl+Cima");
-    combo(v, 55, CMD | SHIFT, 23, @"Cmd+Shift+5");
-    combo(v, 0, 0, 103, @"F11");
-    combo(v, 0, 0, 103, @"F11 de novo");
+  pid_t pid = front();
+  printf("na frente: %d\n", pid);
+  bool editor = argc < 2;
+  for (int i = 0; i < count; i++) {
+    printf("%-46s busca abriu %d de 3\n", all[i].name, search(&all[i], 3));
+    fflush(stdout);
   }
+  if (editor)
+    for (int turn = 0; turn < 2; turn++)
+      for (int i = 0; i < count; i++) type(&all[i], pid);
   return 0;
 }
