@@ -39,7 +39,7 @@ pub struct Interface {
 impl Interface {
     /// Interfaces utilizáveis. As placas vêm primeiro; VPN e máquinas virtuais, no fim.
     ///
-    /// Nenhuma é escolhida sozinha: a pessoa escolhe.
+    /// Havendo mais de uma placa, nenhuma é escolhida sozinha: a pessoa escolhe.
     pub fn list() -> Vec<Self> {
         let mut found: Vec<_> = netdev::get_interfaces()
             .iter()

@@ -16,6 +16,9 @@
 //!
 //! Uma mensagem sem conteúdo é só confirmação, e os quatro primeiros bytes repetem os da mensagem que
 //! a causou. Assim quem enviou sabe qual cópia chegou e mede a ida e volta sem ambiguidade.
+//!
+//! Antes da primeira mensagem há um aviso de abertura, também sem conteúdo. Ele leva um número que nenhuma
+//! mensagem usa, e no lugar da cópia diz se quem avisa já ouviu o outro lado.
 
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
@@ -46,6 +49,24 @@ const RETRY_CAP: Duration = Duration::from_millis(120);
 
 /// Números têm 24 bits e dão a volta.
 const NUMBERS: u32 = 1 << 24;
+
+/// Número dos avisos de abertura. Uma sessão termina muito antes de uma mensagem chegar a ele.
+const GREETING: [u8; 3] = [0xFF; 3];
+
+/// Aviso de que este lado abriu, dizendo se já ouviu o par.
+pub(crate) fn greeting(heard: bool) -> Vec<u8> {
+    let [a, b, c] = GREETING;
+    vec![a, b, c, heard.into(), 0, 0, 0, 0]
+}
+
+/// Se for um aviso do par, diz se ele já ouviu este lado.
+pub(crate) fn read_greeting(message: &[u8]) -> Option<bool> {
+    let (number, rest) = message.split_first_chunk()?;
+    match (*number == GREETING, rest) {
+        (true, [heard @ 0..=1, 0, 0, 0, 0]) => Some(*heard == 1),
+        _ => None,
+    }
+}
 
 /// Quantos números separam `from` de `to`, andando para a frente.
 fn ahead(from: u32, to: u32) -> u32 {
