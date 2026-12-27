@@ -8,9 +8,9 @@ mod comum;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use comum::{Pair, number, start, vp8};
+use comum::{Pair, number, vp8};
 use kkvm_input_flow::{Edge, Inbound, InboundLimits, Outbound, SendPolicy};
 use kkvm_lab::{Conditions, Rng, Samples};
 use kkvm_media::{Adaptation, Choice, Coded, Format, Quality, STILL};
@@ -97,6 +97,7 @@ fn settle(sent: &mut Sent, applied: u32, at: Duration, into: &mut Samples) {
 
 /// A captura e o codificador, com as regras de [`kkvm_media::Outlet`]: duas vezes, e só se comprime o que tem vez.
 struct Source {
+    origin: Instant,
     screen: Screen,
     /// Atraso do codificador entre a captura e a entrega, além do tempo de compressão.
     lag: Duration,
@@ -118,8 +119,9 @@ struct Source {
 }
 
 impl Source {
-    fn new(screen: Screen, seed: u64) -> Self {
+    fn new(screen: Screen, seed: u64, origin: Instant) -> Self {
         Self {
+            origin,
             screen,
             lag: Duration::ZERO,
             rng: Rng::new(seed),
@@ -183,7 +185,7 @@ impl Source {
         self.captured.push(at);
         let key = std::mem::take(&mut self.key);
         let frame = vp8(
-            start() + at - self.lag,
+            self.origin + at - self.lag,
             self.count,
             key,
             self.size(quality, key),
@@ -284,7 +286,7 @@ impl Rig {
             next_key: now,
             is_down: false,
             rng: Rng::new(case.seed ^ 0xA),
-            source: Source::new(screen, case.seed ^ 0xB),
+            source: Source::new(screen, case.seed ^ 0xB, pair.origin),
             policy: Adaptation::default(),
             shape: shape(Quality::FULL),
             goal: PACE.most,
@@ -364,7 +366,7 @@ impl Rig {
                     self.b.health.on_pulse(at, &pulse);
                     let felt = self.b.health.rtt().unwrap_or_default();
                     if std::mem::replace(&mut self.felt, felt) != felt {
-                        self.policy.delay(start() + at, felt);
+                        self.policy.delay(self.pair.origin + at, felt);
                     }
                     continue;
                 }
@@ -413,7 +415,7 @@ impl Rig {
         }
         let news = std::mem::take(&mut self.pair.b.log);
         for (at, event) in news {
-            let at = start() + at;
+            let at = self.pair.origin + at;
             match event {
                 LinkEvent::Room => {
                     self.source.room = true;
@@ -495,7 +497,7 @@ impl Rig {
     /// O motor refaz as contas da imagem.
     fn adapt(&mut self, all: &mut Stretch, begin: Duration) {
         let now = self.pair.now();
-        let at = start() + now;
+        let at = self.pair.instant();
         if let Some(choice) = self.policy.decide(at) {
             self.source.choose(choice);
             let shape = match choice {
@@ -551,7 +553,7 @@ impl Rig {
             self.policy.leaves(frame.at);
             self.source.room = self.pair.show(&frame);
             if self.source.room {
-                self.policy.left(start() + now);
+                self.policy.left(self.pair.instant());
             }
         }
     }
