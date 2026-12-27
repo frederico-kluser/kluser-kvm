@@ -2,9 +2,7 @@
 
 use super::{ffi, session};
 use crate::diagnosis::{Access, Probe, Version};
-use objc2_core_graphics::{
-    CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
-};
+use objc2_core_graphics::CGRequestPostEventAccess;
 use objc2_foundation::NSProcessInfo;
 use objc2_io_kit::{IOHIDAccessType, IOHIDCheckAccess, IOHIDRequestType};
 
@@ -33,20 +31,12 @@ impl Probe for System {
         }
     }
 
-    fn screen(&self) -> bool {
-        CGPreflightScreenCaptureAccess()
-    }
-
     fn ask_input(&self) {
         ffi::ask_accessibility();
         // Com a permissão nova o pedido acima pode não listar o programa nos Ajustes.
         if self.version().hides_full_access() {
             CGRequestPostEventAccess();
         }
-    }
-
-    fn ask_screen(&self) {
-        CGRequestScreenCaptureAccess();
     }
 }
 
@@ -59,6 +49,5 @@ mod tests {
     fn consultas_respondem_e_sao_estaveis() {
         assert!(System.version() >= Version(11, 0), "{:?}", System.version());
         assert_eq!(System.input(), System.input());
-        assert_eq!(System.screen(), System.screen());
     }
 }

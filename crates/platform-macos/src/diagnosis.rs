@@ -34,9 +34,7 @@ pub(crate) trait Probe {
     fn graphical_session(&self) -> bool;
     fn version(&self) -> Version;
     fn input(&self) -> Access;
-    fn screen(&self) -> bool;
     fn ask_input(&self);
-    fn ask_screen(&self);
 }
 
 /// O que este processo já viu. Sem isso, "retirada" e "nunca pedida" seriam iguais.
@@ -44,8 +42,6 @@ pub(crate) trait Probe {
 pub(crate) struct Memory {
     input_granted: AtomicBool,
     keyboard_incomplete: AtomicBool,
-    screen_granted: AtomicBool,
-    screen_asked: AtomicBool,
 }
 
 impl Memory {
@@ -80,8 +76,7 @@ const INCOMPLETE: &str = "O teclado chegou incompleto na última vez. Em Ajustes
     Privacidade e Segurança > Acessibilidade (no macOS 27, Controle do Dispositivo e Acesso a \
     Dados), desligue e ligue este programa, e feche outros programas que mudam o teclado.";
 
-const SCREEN: &str = "Abra Ajustes do Sistema > Privacidade e Segurança > Gravação do Áudio do \
-    Sistema e da Tela e ligue este programa.";
+const SCREEN: &str = "Escolha um monitor no seletor do macOS a cada compartilhamento.";
 
 const NETWORK: &str = "O macOS não informa esta permissão: ele pergunta na primeira busca. Para \
     mudar depois, abra Ajustes do Sistema > Privacidade e Segurança > Rede Local.";
@@ -116,21 +111,6 @@ impl<P: Probe> Diagnoser<P> {
         };
         (missing, Some(if split { INPUT_SPLIT } else { INPUT }))
     }
-
-    fn screen(&self) -> (Availability, Option<&'static str>) {
-        if self.probe.screen() {
-            self.memory.screen_granted.store(true, Relaxed);
-            return (Availability::Granted, None);
-        }
-        let missing = if self.memory.screen_granted.load(Relaxed) {
-            Availability::Revoked
-        } else if self.memory.screen_asked.load(Relaxed) {
-            Availability::Denied
-        } else {
-            Availability::NotRequested
-        };
-        (missing, Some(SCREEN))
-    }
 }
 
 impl<P: Probe> Diagnosis for Diagnoser<P> {
@@ -151,7 +131,12 @@ impl<P: Probe> Diagnosis for Diagnoser<P> {
                 Some(NO_SESSION),
             ),
             Function::Control | Function::Receive => self.input(),
-            Function::ShareScreen => self.screen(),
+            Function::ShareScreen if self.probe.version() < Version(14, 0) => (
+                Availability::Unavailable(Missing::SystemVersion),
+                Some("Para escolher um monitor, use o macOS 14 ou posterior."),
+            ),
+            // A função é o seletor do sistema. A escolha do monitor só vale para aquele pedido.
+            Function::ShareScreen => (Availability::Granted, Some(SCREEN)),
         };
         let backend = match function {
             Function::Control | Function::Receive => Backend::CoreGraphics,
@@ -175,12 +160,8 @@ impl<P: Probe> Diagnosis for Diagnoser<P> {
         if self.probe.graphical_session() {
             match function {
                 Function::Control | Function::Receive => self.probe.ask_input(),
-                Function::ShareScreen => {
-                    self.memory.screen_asked.store(true, Relaxed);
-                    self.probe.ask_screen();
-                }
-                // O próprio sistema pergunta no primeiro uso da rede.
-                Function::Discover => {}
+                // Nem o diagnóstico nem o processo de entrada pedem acesso geral à tela.
+                Function::ShareScreen | Function::Discover => {}
             }
         }
         self.check(function)
@@ -209,14 +190,11 @@ mod tests {
         session: Cell<bool>,
         version: Version,
         input: Cell<Access>,
-        screen: Cell<bool>,
-        seen: [Cell<u32>; 4],
+        seen: [Cell<u32>; 2],
     }
 
     const INPUT_SEEN: usize = 0;
-    const SCREEN_SEEN: usize = 1;
-    const INPUT_ASKED: usize = 2;
-    const SCREEN_ASKED: usize = 3;
+    const INPUT_ASKED: usize = 1;
 
     impl Fake {
         fn new(version: Version, input: Access) -> Rc<Self> {
@@ -224,7 +202,6 @@ mod tests {
                 session: Cell::new(true),
                 version,
                 input: Cell::new(input),
-                screen: Cell::new(false),
                 seen: Default::default(),
             })
         }
@@ -233,8 +210,8 @@ mod tests {
             self.seen[what].set(self.seen[what].get() + 1);
         }
 
-        fn seen(&self) -> [u32; 4] {
-            [0, 1, 2, 3].map(|i| self.seen[i].get())
+        fn seen(&self) -> [u32; 2] {
+            [0, 1].map(|i| self.seen[i].get())
         }
     }
 
@@ -249,15 +226,8 @@ mod tests {
             self.count(INPUT_SEEN);
             self.input.get()
         }
-        fn screen(&self) -> bool {
-            self.count(SCREEN_SEEN);
-            self.screen.get()
-        }
         fn ask_input(&self) {
             self.count(INPUT_ASKED);
-        }
-        fn ask_screen(&self) {
-            self.count(SCREEN_ASKED);
         }
     }
 
@@ -337,9 +307,33 @@ mod tests {
         let c = d.check(Function::Control);
         assert_eq!(c.availability, Availability::NotRequested);
         assert!(c.help.is_some_and(|h| h.contains("adicione este programa")));
-        fake.screen.set(true);
         let c = d.check(Function::ShareScreen);
-        assert_eq!((c.availability, c.help), (Availability::Granted, None));
+        assert_eq!(
+            (c.availability, c.help),
+            (Availability::Granted, Some(SCREEN))
+        );
+    }
+
+    #[test]
+    fn o_seletor_precisa_do_macos_14_e_nunca_pede_acesso_geral() {
+        for major in [13, 14, 26, 27] {
+            let fake = Fake::new(Version(major, 0), Access::Denied);
+            let d = diagnoser(&fake);
+            let c = d.check(Function::ShareScreen);
+            assert_eq!(d.request(Function::ShareScreen), c);
+            if major < 14 {
+                assert_eq!(
+                    c.availability,
+                    Availability::Unavailable(Missing::SystemVersion)
+                );
+                assert_eq!(c.backend, None);
+            } else {
+                assert_eq!(c.backend, Some(Backend::ScreenCaptureKit));
+                assert!(c.availability.is_ready());
+                assert_eq!(c.help, Some(SCREEN));
+            }
+            assert_eq!(fake.seen(), [0, 0]);
+        }
     }
 
     #[test]
@@ -364,11 +358,11 @@ mod tests {
         let fake = Fake::new(Version(27, 2), Access::Denied);
         let d = diagnoser(&fake);
         d.check(Function::Discover);
-        assert_eq!(fake.seen(), [0, 0, 0, 0]);
+        assert_eq!(fake.seen(), [0, 0]);
         d.check(Function::ShareScreen);
-        assert_eq!(fake.seen(), [0, 1, 0, 0]);
+        assert_eq!(fake.seen(), [0, 0]);
         d.check(Function::Control);
-        assert_eq!(fake.seen(), [1, 1, 0, 0]);
+        assert_eq!(fake.seen(), [1, 0]);
     }
 
     #[test]
@@ -376,14 +370,14 @@ mod tests {
         let fake = Fake::new(Version(27, 2), Access::NeverAsked);
         let d = diagnoser(&fake);
         d.request(Function::Discover);
-        assert_eq!(&fake.seen()[INPUT_ASKED..], [0, 0]);
+        assert_eq!(fake.seen()[INPUT_ASKED], 0);
         d.request(Function::Receive);
-        assert_eq!(&fake.seen()[INPUT_ASKED..], [1, 0]);
+        assert_eq!(fake.seen()[INPUT_ASKED], 1);
         assert_eq!(
             d.request(Function::ShareScreen).availability,
-            Availability::Denied
+            Availability::Granted
         );
-        assert_eq!(&fake.seen()[INPUT_ASKED..], [1, 1]);
+        assert_eq!(fake.seen()[INPUT_ASKED], 1);
     }
 
     #[test]
@@ -399,7 +393,7 @@ mod tests {
                 (Availability::Unavailable(Missing::GraphicalSession), None)
             );
         }
-        assert_eq!(fake.seen(), [0, 0, 0, 0]);
+        assert_eq!(fake.seen(), [0, 0]);
         assert_eq!(
             d.check(Function::Discover).backend,
             Some(Backend::Mdns),
