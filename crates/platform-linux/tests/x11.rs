@@ -12,13 +12,15 @@ use std::time::{Duration, Instant};
 
 use apoio::desktop::Bus;
 use apoio::logind::{LEAVING, Logind};
-use apoio::x::{App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Server, WIDTH};
+use apoio::x::{
+    App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Saboteur, Server, WIDTH,
+};
 use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, libraries, recorder, report, until, witness};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
 use kkvm_platform::{
-    Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
-    Injector, KeyUsage, Limitation, Missing, Phase, Purpose, RepeatOwner, ScrollUnit, SessionKind,
-    Tap, TapState, Verdict,
+    Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, Held,
+    InjectError, Injector, KeyUsage, Limitation, Missing, Phase, Purpose, RepeatOwner, ScrollUnit,
+    SessionKind, Tap, TapState, Verdict,
 };
 use kkvm_platform_linux::detect::Environment;
 use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
@@ -850,6 +852,54 @@ fn modificador_deixado_por_outra_execucao_volta_a_funcionar() {
     second.key(SHIFT, Phase::Up, false).unwrap();
     app.until(Got::Release(CODE_SHIFT));
     assert!(!app.client.key_down(CODE_SHIFT));
+}
+
+/// Com o botão também é assim: sem soltar o antigo, o primeiro clique se perderia.
+#[test]
+fn botao_deixado_por_outra_execucao_volta_a_clicar() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let app = App::on(&server);
+    app.client.synthetic_button(1, true);
+    app.received();
+    let mut injector = injector(&server);
+    for _ in 0..2 {
+        injector.button(1, Phase::Down).unwrap();
+        injector.button(1, Phase::Up).unwrap();
+    }
+    let (down, up) = (Got::ButtonPress(1), Got::ButtonRelease(1));
+    assert_eq!(app.received(), [up, down, up, down, up]);
+}
+
+/// Quem chama esquece a tecla assim que a soltura dá certo. A recusa precisa aparecer nela, e não
+/// em uma chamada seguinte, quando ninguém mais tentaria soltar.
+#[test]
+fn soltura_recusada_e_avisada_na_hora() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, saboteur) = (server.client(), Saboteur::before(&server));
+    let mut injector = saboteur.platform().injector(&Cancel::default()).unwrap();
+    let all = [Held::Key(SHIFT), Held::Key(A), Held::Button(1)];
+    for held in all {
+        injector.hold(held, Phase::Down).unwrap();
+    }
+    saboteur.sabotage(true);
+    for held in all {
+        assert_eq!(injector.hold(held, Phase::Up), Err(InjectError::Rejected));
+    }
+    assert_eq!(saboteur.refused(), 3);
+    assert!(other.key_down(CODE_SHIFT) && other.key_down(CODE_A));
+    assert_eq!(other.buttons(), 1);
+    saboteur.sabotage(false);
+    injector.key(A, Phase::Up, false).unwrap();
+    assert!(!other.key_down(CODE_A), "aceita é o mesmo que solta");
+    injector.flush().unwrap();
+    // O que foi recusado e não se tentou de novo ainda é dele, e sai no fim.
+    drop(injector);
+    assert!(!other.key_down(CODE_SHIFT));
+    assert_eq!(other.buttons(), 0);
 }
 
 #[test]

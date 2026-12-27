@@ -13,6 +13,7 @@ use kkvm_platform::{
 use kkvm_wire::{SUBPIXEL, WHEEL_NOTCH};
 use x11rb::CURRENT_TIME;
 use x11rb::connection::Connection as _;
+use x11rb::cookie::VoidCookie;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xinput::{ConnectionExt as _, Device, EventMask, XIEventMask};
@@ -21,6 +22,7 @@ use x11rb::protocol::xproto::{
     KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::rust_connection::RustConnection;
 
 use super::devices::{Devices, Held, Origin};
 use super::{Fault, Link, SHARED};
@@ -42,7 +44,7 @@ pub(crate) struct X11Injector {
     devices: Option<Devices>,
     /// O que outra execução deixou pressionado no XTEST. O servidor ignoraria uma nova descida.
     stale: Held,
-    /// O servidor recusou algo desde o último [`Injector::flush`].
+    /// O servidor recusou algo que não foi conferido, desde o último [`Injector::flush`].
     rejected: bool,
     keys: Vec<u8>,
     buttons: Vec<u8>,
@@ -89,11 +91,22 @@ impl X11Injector {
         })
     }
 
-    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) -> Result<(), Fault> {
-        self.link
-            .conn
-            .xtest_fake_input(kind, detail, CURRENT_TIME, self.link.root, x, y, 0)?;
-        Ok(())
+    /// Pede sem esperar. Uma recusa que ninguém confere aparece em [`Injector::flush`].
+    fn fake(
+        &self,
+        kind: u8,
+        detail: u8,
+        x: i16,
+        y: i16,
+    ) -> Result<VoidCookie<'_, RustConnection>, Fault> {
+        let Link { conn, root } = &self.link;
+        Ok(conn.xtest_fake_input(kind, detail, CURRENT_TIME, *root, x, y, 0)?)
+    }
+
+    /// Solta e espera a resposta. Quem chama esquece a tecla assim que a soltura dá certo: uma
+    /// recusa que chegasse depois a deixaria presa.
+    fn lift(&self, kind: u8, detail: u8) -> Result<(), Fault> {
+        Ok(self.fake(kind, detail, 0, 0)?.check()?)
     }
 
     fn send(&self) -> Result<(), Fault> {
@@ -185,32 +198,37 @@ impl Injector for X11Injector {
         let code = to_x11(key)
             .filter(|code| (range.min_keycode..=range.max_keycode).contains(code))
             .ok_or(InjectError::Unmapped)?;
-        self.keys.retain(|held| *held != code);
-        if self.stale.take_key(code) && phase == Phase::Down {
+        if phase == Phase::Up {
+            self.lift(KEY_RELEASE_EVENT, code)?;
+            self.stale.take_key(code);
+            self.keys.retain(|held| *held != code);
+            return Ok(());
+        }
+        if self.stale.take_key(code) {
             self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
         }
-        let kind = match phase {
-            Phase::Down => {
-                self.keys.push(code);
-                KEY_PRESS_EVENT
-            }
-            Phase::Up => KEY_RELEASE_EVENT,
-        };
-        self.fake(kind, code, 0, 0)?;
+        if !self.keys.contains(&code) {
+            self.keys.push(code);
+        }
+        self.fake(KEY_PRESS_EVENT, code, 0, 0)?;
         Ok(self.send()?)
     }
 
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
         let code = button::to_x11(button).ok_or(InjectError::Unmapped)?;
-        self.buttons.retain(|held| *held != code);
-        let kind = match phase {
-            Phase::Down => {
-                self.buttons.push(code);
-                BUTTON_PRESS_EVENT
-            }
-            Phase::Up => BUTTON_RELEASE_EVENT,
-        };
-        self.fake(kind, code, 0, 0)?;
+        if phase == Phase::Up {
+            self.lift(BUTTON_RELEASE_EVENT, code)?;
+            self.stale.take_button(code);
+            self.buttons.retain(|held| *held != code);
+            return Ok(());
+        }
+        if self.stale.take_button(code) {
+            self.fake(BUTTON_RELEASE_EVENT, code, 0, 0)?;
+        }
+        if !self.buttons.contains(&code) {
+            self.buttons.push(code);
+        }
+        self.fake(BUTTON_PRESS_EVENT, code, 0, 0)?;
         Ok(self.send()?)
     }
 

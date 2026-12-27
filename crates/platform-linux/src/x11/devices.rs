@@ -128,14 +128,24 @@ impl Held {
 
     /// Esquece a tecla e diz se ela estava pressionada.
     pub(crate) fn take_key(&mut self, code: u8) -> bool {
-        let held = self.key(code);
-        self.keys[usize::from(code / 8)] &= !(1 << (code % 8));
-        held
+        take(&mut self.keys, code)
+    }
+
+    /// O mesmo, para um botão.
+    pub(crate) fn take_button(&mut self, code: u8) -> bool {
+        take(&mut self.buttons, code)
     }
 
     pub(crate) fn nothing(&self) -> bool {
         *self == Self::default()
     }
+}
+
+fn take(bits: &mut [u8; 32], code: u8) -> bool {
+    let (byte, bit) = (&mut bits[usize::from(code / 8)], 1 << (code % 8));
+    let held = *byte & bit != 0;
+    *byte &= !bit;
+    held
 }
 
 fn decimal(value: Fp3232) -> f64 {

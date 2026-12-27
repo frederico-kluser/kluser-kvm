@@ -1,8 +1,12 @@
 //! Servidor X11 descartável, dispositivo físico simulado e aplicativo de destino.
 
-use std::io::{BufRead, BufReader, IoSlice};
+use std::io::{BufRead, BufReader, IoSlice, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use kkvm_platform::Platform;
 use kkvm_platform_linux::detect::Environment;
@@ -13,8 +17,9 @@ use x11rb::protocol::xinput::{
     DEVICE_KEY_PRESS_EVENT, DEVICE_KEY_RELEASE_EVENT, DEVICE_MOTION_NOTIFY_EVENT,
 };
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, CreateWindowAux, EventMask, GrabMode, GrabStatus, InputFocus,
-    KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, Window, WindowClass,
+    BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ConnectionExt as _, CreateWindowAux, EventMask,
+    GrabMode, GrabStatus, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
+    Window, WindowClass,
 };
 use x11rb::protocol::xtest::{self, ConnectionExt as _};
 use x11rb::rust_connection::RustConnection;
@@ -109,6 +114,101 @@ impl Drop for Server {
     }
 }
 
+/// Fica entre o adaptador e o servidor e, quando mandado, estraga as solturas: elas chegam com um
+/// código que não existe. Quem recusa é o servidor, e a resposta dele só vem depois do pedido.
+pub struct Saboteur {
+    display: String,
+    sabotage: Arc<Sabotage>,
+}
+
+#[derive(Default)]
+struct Sabotage {
+    active: AtomicBool,
+    refused: AtomicU32,
+}
+
+impl Saboteur {
+    pub fn before(server: &Server) -> Self {
+        let client = server.client();
+        let xtest = client.conn.extension_information(xtest::X11_EXTENSION_NAME);
+        let opcode = xtest.unwrap().unwrap().major_opcode;
+        let socket = format!("/tmp/.X11-unix/X{}", &server.display[1..]);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sabotage = Arc::new(Sabotage::default());
+        let shared = Arc::clone(&sabotage);
+        std::thread::spawn(move || {
+            for adapter in listener.incoming() {
+                let (adapter, server) = (adapter.unwrap(), UnixStream::connect(&socket).unwrap());
+                let mut answers = server.try_clone().unwrap();
+                let mut back = adapter.try_clone().unwrap();
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut answers, &mut back);
+                    let _ = back.shutdown(Shutdown::Both);
+                });
+                let sabotage = Arc::clone(&shared);
+                std::thread::spawn(move || {
+                    let _ = sabotage.relay(adapter, &server, opcode);
+                    let _ = server.shutdown(Shutdown::Both);
+                });
+            }
+        });
+        Self {
+            // Por TCP, o número do display conta a partir da porta 6000.
+            display: format!("127.0.0.1:{}", port - 6_000),
+            sabotage,
+        }
+    }
+
+    pub fn platform(&self) -> Box<dyn Platform> {
+        kkvm_platform_linux::open(Environment {
+            display: Some(self.display.clone()),
+            ..Environment::default()
+        })
+    }
+
+    /// Passa a estragar as solturas, ou deixa de estragar.
+    pub fn sabotage(&self, active: bool) {
+        self.sabotage.active.store(active, Ordering::SeqCst);
+    }
+
+    /// Quantas solturas já foram estragadas.
+    pub fn refused(&self) -> u32 {
+        self.sabotage.refused.load(Ordering::SeqCst)
+    }
+}
+
+impl Sabotage {
+    /// Repassa os pedidos, um de cada vez, até alguém ir embora.
+    fn relay(&self, mut from: TcpStream, mut to: &UnixStream, opcode: u8) -> std::io::Result<()> {
+        let number = |bytes: &[u8]| usize::from(u16::from_ne_bytes([bytes[0], bytes[1]]));
+        // A apresentação traz o tamanho dos dois textos que vêm depois dela.
+        let mut hello = vec![0; 12];
+        from.read_exact(&mut hello)?;
+        let texts = [6, 8].map(|at| number(&hello[at..]).next_multiple_of(4));
+        hello.resize(12 + texts[0] + texts[1], 0);
+        from.read_exact(&mut hello[12..])?;
+        to.write_all(&hello)?;
+        loop {
+            // Código, detalhe e tamanho em palavras de quatro bytes.
+            let mut request = vec![0; 4];
+            from.read_exact(&mut request)?;
+            let size = 4 * number(&request[2..]);
+            request.resize(size, 0);
+            from.read_exact(&mut request[4..])?;
+            let release = request.starts_with(&[opcode, xtest::FAKE_INPUT_REQUEST])
+                && [KEY_RELEASE_EVENT, BUTTON_RELEASE_EVENT].contains(&request[4]);
+            if release && self.active.load(Ordering::SeqCst) {
+                // Quem não espera a resposta já seguiu adiante.
+                std::thread::sleep(Duration::from_millis(10));
+                request[5] = 0;
+                self.refused.fetch_add(1, Ordering::SeqCst);
+            }
+            to.write_all(&request)?;
+        }
+    }
+}
+
 /// Outro programa da mesma sessão.
 pub struct Client {
     pub conn: RustConnection,
@@ -183,25 +283,34 @@ impl Client {
     }
 
     /// Entrada fabricada pelo XTEST, como a de outros programas de automação.
+    fn synthetic(&self, kind: u8, detail: u8, x: i16, y: i16) {
+        self.conn
+            .xtest_fake_input(kind, detail, CURRENT_TIME, self.root, x, y, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+
     pub fn synthetic_key(&self, code: u8, down: bool) {
         let kind = if down {
             KEY_PRESS_EVENT
         } else {
             KEY_RELEASE_EVENT
         };
-        self.conn
-            .xtest_fake_input(kind, code, CURRENT_TIME, self.root, 0, 0, 0)
-            .unwrap()
-            .check()
-            .unwrap();
+        self.synthetic(kind, code, 0, 0);
+    }
+
+    pub fn synthetic_button(&self, code: u8, down: bool) {
+        let kind = if down {
+            BUTTON_PRESS_EVENT
+        } else {
+            BUTTON_RELEASE_EVENT
+        };
+        self.synthetic(kind, code, 0, 0);
     }
 
     pub fn synthetic_move(&self, dx: i16, dy: i16) {
-        self.conn
-            .xtest_fake_input(MOTION_NOTIFY_EVENT, 1, CURRENT_TIME, self.root, dx, dy, 0)
-            .unwrap()
-            .check()
-            .unwrap();
+        self.synthetic(MOTION_NOTIFY_EVENT, 1, dx, dy);
     }
 
     /// Janelas de primeiro nível visíveis, com largura.
@@ -412,7 +521,7 @@ impl App {
                 start.elapsed() < PATIENCE,
                 "{last:?} não chegou; antes veio {got:?}"
             );
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }

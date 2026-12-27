@@ -11,20 +11,22 @@ use std::time::{Duration, Instant};
 
 use apoio::janela::LabWindow;
 use apoio::processo::{Agent, controlling};
-use apoio::x::{App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, HEIGHT, Hands, Server, WIDTH};
+use apoio::x::{
+    App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, HEIGHT, Hands, Saboteur, Server, WIDTH,
+};
 use apoio::{A, F8, SHIFT, recorder, report, until};
 use kkvm_ipc::{Event, Order, Rehearsal};
-use kkvm_platform::{Cancel, CaptureOptions, Held, Phase, Purpose, ScrollUnit};
+use kkvm_platform::{Cancel, CaptureOptions, Held, Phase, Platform, Purpose, ScrollUnit};
 use kkvm_platform_linux::detect::Environment;
 use kkvm_wire::StopReason;
 use x11rb::protocol::xproto::{ConnectionExt as _, GrabStatus, InputFocus};
 
 /// O processo de verdade em cada servidor, do ensaio da tecla de saída ao controle em curso.
-fn session(near: &Server, far: &Server) -> (Agent, Agent) {
+fn session(near: &Server, far: Box<dyn Platform>) -> (Agent, Agent) {
     let hands = Hands::on(near);
     controlling(
         near.platform(),
-        far.platform(),
+        far,
         |a| {
             a.saw(&Event::Rehearsal(Rehearsal::Listening));
             hands.tap(CODE_F8);
@@ -57,7 +59,7 @@ fn um_computador_controla_o_outro() {
     until("ponteiro no canto", || desk.pointer() == (0, 0));
 
     let (local, hands) = (App::on(&near), Hands::on(&near));
-    let (a, b) = session(&near, &far);
+    let (a, b) = session(&near, far.platform());
     assert_eq!(local.client.try_keyboard(), GrabStatus::ALREADY_GRABBED);
     local.received();
 
@@ -123,7 +125,7 @@ fn quem_recebe_encerra_pelo_proprio_teclado() {
             return;
         };
         let (desk, hands) = (far.client(), Hands::on(&near));
-        let (a, b) = session(&near, &far);
+        let (a, b) = session(&near, far.platform());
         hands.press(CODE_A);
         until("tecla mantida", || desk.key_down(CODE_A));
         let own = Hands::on(&far);
@@ -140,6 +142,43 @@ fn quem_recebe_encerra_pelo_proprio_teclado() {
         own.release(code);
         assert!(!desk.key_down(CODE_A), "nenhuma tecla sobra");
     }
+}
+
+/// Se o servidor de quem recebe recusa uma soltura, a sessão acaba dizendo que a tecla ficou, e o
+/// processo que o painel abre em seguida insiste até ela sair.
+#[test]
+fn soltura_recusada_encerra_e_e_tentada_de_novo() {
+    let (Some(near), Some(far)) = (Server::start(), Server::start()) else {
+        return;
+    };
+    let (desk, hands) = (far.client(), Hands::on(&near));
+    let saboteur = Saboteur::before(&far);
+    let (a, b) = session(&near, saboteur.platform());
+    hands.press(CODE_A);
+    until("tecla mantida", || desk.key_down(CODE_A));
+    saboteur.sabotage(true);
+    hands.release(CODE_A);
+    let (end_a, end_b) = (a.ended(), b.ended());
+    for (end, by_peer) in [(end_a, true), (end_b, false)] {
+        assert_eq!(
+            (end.reason, end.by_peer),
+            (StopReason::InjectionLost, by_peer)
+        );
+    }
+    assert_eq!((end_b.released, end_b.kept, end_b.failed), (0, 0, 1));
+    a.exits();
+    b.exits();
+
+    let before = saboteur.refused();
+    let (nurse, _packets) = Agent::start(saboteur.platform());
+    nurse.order(Order::Release(vec![Held::Key(A)]));
+    until("insistência", || saboteur.refused() >= before + 3);
+    assert!(desk.key_down(CODE_A));
+    saboteur.sabotage(false);
+    let end = nurse.ended();
+    assert_eq!((end.released, end.kept, end.failed), (1, 0, 0));
+    assert!(!desk.key_down(CODE_A));
+    nurse.exits();
 }
 
 #[test]
