@@ -8,6 +8,7 @@ mod canvas;
 mod capture;
 mod codec;
 mod colors;
+mod explore;
 mod fake;
 mod measure;
 mod picker;

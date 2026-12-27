@@ -125,9 +125,10 @@ impl Canvas {
                 key.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
                 SendInput(&[key], size_of::<INPUT>() as i32);
                 let _ = SetForegroundWindow(self.window());
-                sleep(Duration::from_millis(20));
-                self.is_in_front()
             }
+            sleep(Duration::from_millis(20));
+            // Um seletor já pedido toma a frente em seguida, e tomá-la de volta o fecharia.
+            is_ours_in_front()
         });
     }
 
@@ -144,11 +145,9 @@ impl Canvas {
                 if let Ok(bar) = FindWindowW(w!("Shell_TrayWnd"), None) {
                     let _ = SetForegroundWindow(bar);
                 }
-                sleep(Duration::from_millis(20));
-                let mut process = 0;
-                GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process));
-                process != std::process::id()
             }
+            sleep(Duration::from_millis(20));
+            !is_ours_in_front()
         });
     }
 
@@ -195,6 +194,14 @@ impl Drop for Canvas {
             let _ = thread.join();
         }
     }
+}
+
+/// Se a janela da frente é deste programa.
+fn is_ours_in_front() -> bool {
+    let mut process = 0;
+    // SAFETY: só pergunta.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    process == std::process::id()
 }
 
 pub struct Animation {

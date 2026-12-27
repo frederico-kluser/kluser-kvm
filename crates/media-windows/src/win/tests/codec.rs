@@ -129,10 +129,8 @@ fn todo_tamanho_abre() {
         (3324, 622),
     ];
     for size in sizes {
-        let mut encoder = Encoder::open(&gpu, size, Quality::FULL).expect("codificador");
-        encoder
-            .prove(&gpu)
-            .unwrap_or_else(|e| panic!("{size:?}: {e}"));
+        let proven = Encoder::open(&gpu, size, Quality::FULL).and_then(|mut e| e.prove(&gpu));
+        proven.unwrap_or_else(|e| panic!("{size:?}: {e}"));
     }
 }
 

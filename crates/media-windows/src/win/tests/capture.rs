@@ -244,8 +244,8 @@ fn o_monitor_tem_ponteiro_e_borda() {
             .filter(|(x, y)| picture.rgb(*x, *y)[0].abs_diff(128) > 40)
             .count()
     };
-    canvas.show(22);
-    assert_eq!(gray(&wait_for(&gpu, &capture, 22)), 0);
+    canvas.show(23);
+    assert_eq!(gray(&wait_for(&gpu, &capture, 23)), 0);
     Pointer::put(x, y);
     let started = Instant::now();
     let pixels = loop {

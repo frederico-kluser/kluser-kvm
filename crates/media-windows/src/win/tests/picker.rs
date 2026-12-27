@@ -25,21 +25,21 @@ const PLACE: Area = Area {
 };
 
 /// O seletor aberto por este programa.
-struct Picker {
+pub struct Picker {
     automation: IUIAutomation,
     frame: HWND,
 }
 
 /// O que a pessoa pode escolher no filtro do alto.
 #[derive(Clone, Copy)]
-enum Kind {
+pub enum Kind {
     Window,
     Monitor,
 }
 
 impl Picker {
     /// Espera ele aparecer.
-    fn appears() -> Self {
+    pub fn appears() -> Self {
         let opening = eventually("seletor aberto", || !frames().is_empty());
         report(format_args!("seletor: aparece em {opening:?}"));
         // SAFETY: só cria o objeto.
@@ -112,7 +112,7 @@ impl Picker {
     }
 
     /// Escolhe algo e aperta OK.
-    fn choose(&self, kind: Kind, name: &str) {
+    pub fn choose(&self, kind: Kind, name: &str) {
         eventually("filtro aberto", || {
             let Some(filter) = self.button("ItemFilterComboBox") else {
                 return false;
@@ -127,9 +127,6 @@ impl Picker {
             };
             self.items("ComboBoxItem").len() > 1
         });
-        for (name, _) in self.items("ComboBoxItem") {
-            report(format_args!("seletor: filtro {name:?}"));
-        }
         let place = match kind {
             Kind::Window => 0,
             Kind::Monitor => 1,
@@ -155,42 +152,8 @@ fn select(item: &IUIAutomationElement) -> bool {
     }
 }
 
-fn share() -> Show {
+pub fn share() -> Show {
     Show::with(|outlet| System.share(Format::H264, outlet))
-}
-
-/// O que há no seletor. Só para quem escreve estes ensaios.
-#[test]
-fn explora_o_seletor() {
-    let Some(_turn) = screen() else { return };
-    let canvas = Canvas::open("Ensaio do seletor", PLACE);
-    canvas.show(1);
-    canvas.come_forward();
-    let show = share();
-    let picker = Picker::appears();
-    let list = |what: &str| {
-        for (kind, [class, name, id], _) in picker.parts() {
-            report(format_args!("{what}: {kind} [{class}] {name:?} #{id}"));
-        }
-    };
-    list("no começo");
-    let filter = picker.button("ItemFilterComboBox").expect("filtro");
-    // SAFETY: chamadas a um objeto vivo.
-    let opened = unsafe {
-        filter
-            .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
-            .and_then(|filter| filter.Expand())
-    };
-    report(format_args!("abrir o filtro: {opened:?}"));
-    sleep(Duration::from_millis(500));
-    list("com o filtro aberto");
-    let options = picker.items("ComboBoxItem");
-    if let Some((name, option)) = options.last() {
-        report(format_args!("filtro {name:?}: {}", select(option)));
-        sleep(Duration::from_millis(1_000));
-        list("com os monitores");
-    }
-    drop(show);
 }
 
 /// A pessoa escolhe o monitor: o lugar dele chega ao motor, e a imagem é a dele.
@@ -267,9 +230,13 @@ fn encerrar_fecha_o_seletor() {
         ));
         assert!(took < Duration::from_secs(3));
         // Nem fica aberto, nem aparece depois.
-        let until = Instant::now() + Duration::from_millis(700);
-        while Instant::now() < until {
-            assert!(frames().is_empty(), "sobrou um seletor");
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_millis(700) {
+            assert!(
+                frames().is_empty(),
+                "um seletor {:?} depois",
+                since.elapsed()
+            );
             sleep(Duration::from_millis(10));
         }
     }

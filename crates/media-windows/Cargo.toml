@@ -49,6 +49,8 @@ kkvm-lab.workspace = true
 # Só para os ensaios: a janela que é capturada, quem responde ao seletor e as contagens.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.101", features = [
+  "System",
+  "Win32_System_Diagnostics_ProcessSnapshotting",
   "Win32_Graphics_Dwm",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_ProcessStatus",

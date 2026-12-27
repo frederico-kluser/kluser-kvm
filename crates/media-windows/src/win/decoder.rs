@@ -172,8 +172,12 @@ impl Decoder {
             _ => self.media.memory(length)?,
         };
         let sample = self.media.sample()?;
-        // SAFETY: a amostra guarda uma referência ao lugar.
-        unsafe { sample.AddBuffer(&buffer) }?;
+        // SAFETY: a amostra guarda uma referência ao lugar. Um que volta ainda se diz cheio, e o decodificador
+        // só escreve onde há espaço.
+        unsafe {
+            buffer.SetCurrentLength(0)?;
+            sample.AddBuffer(&buffer)?;
+        }
         Ok(sample)
     }
 

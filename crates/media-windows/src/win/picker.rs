@@ -11,6 +11,7 @@
 
 use std::sync::Once;
 use std::sync::mpsc::{Sender, channel};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use kkvm_media::End;
@@ -136,6 +137,10 @@ impl Owner {
             }
         };
         if let Some(open) = open {
+            // Quem encerrou só volta quando não há mais nada à vista.
+            while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
+                sleep(Duration::from_millis(5));
+            }
             // SAFETY: devolve o teclado à janela que o tinha. Se ela já não existe, falha.
             let _ = unsafe { SetForegroundWindow(open.front) };
         }
@@ -199,12 +204,19 @@ impl Drop for Owner {
 }
 
 impl Open {
+    fn frames(&self) -> impl Iterator<Item = HWND> {
+        let all = frames().into_iter();
+        all.filter(|frame| !self.others.contains(frame))
+    }
+
+    fn is_shown(&self) -> bool {
+        self.frames().next().is_some()
+    }
+
     fn close(&self) {
-        for frame in frames() {
-            if !self.others.contains(&frame) {
-                // SAFETY: só põe uma mensagem na fila da moldura do nosso seletor.
-                let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-            }
+        for frame in self.frames() {
+            // SAFETY: só põe uma mensagem na fila da moldura do nosso seletor.
+            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
     }
 }
