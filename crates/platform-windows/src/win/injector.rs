@@ -11,6 +11,7 @@ use kkvm_platform::{
     InjectError, Injector, KeyUsage, Limitation, Monitor, Phase, RepeatOwner, ScrollUnit,
     denormalize,
 };
+use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
@@ -25,13 +26,28 @@ use super::sys;
 use crate::keys::{PAUSE, Stroke, is_control, stroke};
 use crate::pointer::{Fraction, Wheel};
 
+/// Última janela conferida, e se ela descarta o que vem daqui. Cada uma é consultada uma vez só.
+#[derive(Default)]
+struct Target(usize, bool);
+
+impl Target {
+    fn refuses(&mut self, window: HWND) -> bool {
+        if self.0 != window as usize {
+            *self = Self(window as usize, sys::outranks(window));
+        }
+        self.1
+    }
+}
+
 /// Aplica entrada com `SendInput`.
 pub struct SendInputInjector {
     /// Trocada nos ensaios para simular um sistema que aceita só uma parte.
     send: fn(&[INPUT]) -> usize,
     observer: Arc<Observer>,
-    /// Última janela em primeiro plano, e se ela recusa a nossa entrada.
-    front: (usize, bool),
+    /// Quem recebe as teclas.
+    front: Target,
+    /// Quem recebe os cliques: a janela sob o ponteiro, mesmo com outra em primeiro plano.
+    under: Target,
     /// Ctrl pressionados por este lado.
     controls: Vec<KeyUsage>,
     /// Pause muda de código com Ctrl. A subida precisa do mesmo código da descida.
@@ -47,7 +63,8 @@ impl SendInputInjector {
         Self {
             send: sys::send,
             observer,
-            front: (0, false),
+            front: Target::default(),
+            under: Target::default(),
             controls: Vec::new(),
             pause: None,
             fraction: Fraction::default(),
@@ -63,11 +80,7 @@ impl SendInputInjector {
 
     /// Se a janela em primeiro plano descarta o que vem daqui.
     fn is_blocked(&mut self) -> bool {
-        let window = sys::foreground();
-        if self.front.0 != window as usize {
-            self.front = (window as usize, sys::outranks(window));
-        }
-        self.front.1
+        self.front.refuses(sys::foreground())
     }
 
     fn apply(&mut self, inputs: &[INPUT]) -> Result<(), InjectError> {
@@ -170,9 +183,8 @@ impl Injector for SendInputInjector {
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
         let (down, up, data, vk) =
             button_event(button, sys::buttons_swapped()).ok_or(InjectError::Unmapped)?;
-        // O clique vai para quem está sob o ponteiro, mesmo com outra janela em primeiro plano. O estado
-        // do botão não serve de prova: ele muda até quando a janela não recebe nada.
-        if phase == Phase::Down && sys::outranks(sys::under_cursor()) {
+        // O estado do botão não serve de prova: ele muda até quando a janela não recebe nada.
+        if phase == Phase::Down && self.under.refuses(sys::under_cursor()) {
             return Err(InjectError::Rejected);
         }
         let flags = if phase == Phase::Down { down } else { up };

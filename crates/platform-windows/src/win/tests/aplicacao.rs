@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver as Lines, Sender};
 
 use kkvm_input_map::{ALL, button};
-use kkvm_platform::{Cancel, DeviceError, InjectError, Injector, Platform, RepeatOwner};
+use kkvm_platform::{Cancel, DeviceError, InjectError, Injector, RepeatOwner, SessionKind};
 use kkvm_receiver::{Limits, Receiver, Released, Status};
 use kkvm_wire::{Anchor, Body, Lane, Packet, PointerMode, StopReason};
 use windows_sys::Win32::Foundation::POINT;
@@ -598,18 +598,24 @@ fn recusa_no_meio_limpa_so_o_que_foi_aplicado() {
 #[test]
 fn plataforma_abre_e_respeita_a_desistencia() {
     let Some(_stage) = stage() else { return };
-    let platform = crate::win::Windows;
-    let cancel = Cancel::default();
-    let injector = platform.injector(&cancel).unwrap();
-    let RepeatOwner::Receiver { delay, interval } = injector.repeat() else {
-        panic!("quem recebe repete");
-    };
-    assert!((250..=1_000).contains(&delay.as_millis()));
-    assert!((33..=400).contains(&interval.as_millis()));
-    cancel.cancel();
-    assert_eq!(
-        platform.injector(&cancel).err(),
-        Some(DeviceError::Declined)
-    );
-    assert!(platform.capture().is_ok() && platform.local_watch().is_ok());
+    let here = std::thread::current().id();
+    let code = crate::run(move |platform| {
+        assert_eq!(std::thread::current().id(), here, "roda aqui mesmo");
+        let cancel = Cancel::default();
+        let injector = platform.injector(&cancel).unwrap();
+        let RepeatOwner::Receiver { delay, interval } = injector.repeat() else {
+            panic!("quem recebe repete");
+        };
+        assert!((250..=1_000).contains(&delay.as_millis()));
+        assert!((33..=400).contains(&interval.as_millis()));
+        cancel.cancel();
+        assert_eq!(
+            platform.injector(&cancel).err(),
+            Some(DeviceError::Declined)
+        );
+        assert!(platform.capture().is_ok() && platform.local_watch().is_ok());
+        assert_eq!(platform.diagnosis().session(), SessionKind::WindowsDesktop);
+        7
+    });
+    assert_eq!(code, 7);
 }

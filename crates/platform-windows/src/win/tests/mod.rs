@@ -235,19 +235,13 @@ fn nudge(dx: i32, dy: i32) {
     assert_eq!(sys::send(&[input]), 1);
 }
 
-/// Leva o ponteiro a um pixel. Em uma máquina lenta, a primeira tentativa já ficou sem efeito.
+/// Leva o ponteiro a um pixel e espera: logo depois de um movimento, `SetCursorPos` às vezes só vale
+/// dezenas de milissegundos mais tarde.
 #[track_caller]
 fn put_cursor(x: i32, y: i32) {
-    let mut tries = 0;
-    eventually("ponteiro no lugar", || {
-        tries += 1;
-        // SAFETY: só move o ponteiro.
-        unsafe { SetCursorPos(x, y) };
-        sys::cursor() == Some((x, y))
-    });
-    if tries > 1 {
-        report(format_args!("ponteiro no lugar só na tentativa {tries}"));
-    }
+    // SAFETY: só move o ponteiro.
+    unsafe { SetCursorPos(x, y) };
+    eventually("ponteiro no lugar", || sys::cursor() == Some((x, y)));
 }
 
 /// Traz uma janela para a frente. O Windows só obedece a quem recebeu a última entrada, e uma tecla

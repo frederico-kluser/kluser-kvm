@@ -50,7 +50,7 @@ fn repete() {
         let mut failures: BTreeMap<String, u32> = BTreeMap::new();
         let mut runs = 0;
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(5 * 60) {
+        while started.elapsed() < Duration::from_secs(4 * 60) {
             runs += 1;
             let done = Command::new(std::env::current_exe().unwrap())
                 .args(["win::tests", "--skip", "sonda"])
@@ -58,7 +58,7 @@ fn repete() {
                 .output()
                 .unwrap();
             let text = String::from_utf8_lossy(&done.stdout);
-            for line in text.lines().filter(|l| l.contains("tentativa")) {
+            for line in text.lines().filter(|l| l.starts_with("medida:")) {
                 say(format_args!("carga {load}, rodada {runs}: {line}"));
             }
             if done.status.success() {
@@ -99,19 +99,21 @@ fn ponteiro() {
     }
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     see_real_pixels();
-    for (after_move, load) in [(false, 0), (true, 0), (false, 8), (true, 8)] {
+    for (absolute, load) in [(false, 0), (true, 0), (false, 8), (true, 8)] {
         let _load = Load::start(load);
         let (mut refused, mut late, mut never) = (0, 0, 0);
         let mut worst = Duration::ZERO;
         for step in 0..4_000 {
             let target = (300 + step % 200, 300 + step % 90);
             let before = sys::cursor();
-            if after_move {
-                nudge(1, 0);
-            }
+            nudge(1, 0);
             let moved = sys::cursor();
-            // SAFETY: só move o ponteiro.
-            let ok = unsafe { SetCursorPos(target.0, target.1) };
+            let ok = if absolute {
+                sys::send(&[sys::move_to_pixel(target.0, target.1, sys::OWN)]) as i32
+            } else {
+                // SAFETY: só move o ponteiro.
+                unsafe { SetCursorPos(target.0, target.1) }
+            };
             let started = Instant::now();
             let first = sys::cursor();
             refused += u32::from(ok == 0);
@@ -136,8 +138,8 @@ fn ponteiro() {
             }
         }
         say(format_args!(
-            "PONTEIRO depois de mover: {after_move}, carga {load}: recusas {refused}, tardios {late}, \
-             nunca {never}, pior espera {worst:?}"
+            "PONTEIRO por SendInput absoluto: {absolute}, carga {load}: recusas {refused}, tardios \
+             {late}, nunca {never}, pior espera {worst:?}"
         ));
     }
 }
