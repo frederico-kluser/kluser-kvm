@@ -1,0 +1,145 @@
+@@ fim-sem-motivo | src/win/mod.rs | share:: picker::
+<<<
+        outlet.end(End::Cancelled);
+
+===
+
+>>>
+@@ panico-sem-fim | src/win/mod.rs | share::uma_falha
+<<<
+        self.line.finish();
+
+===
+
+>>>
+@@ vp8-aceito | src/win/mod.rs | share::so_ha
+<<<
+            Format::Vp8 => Err(End::Unsupported),
+
+===
+            Format::Vp8 => share::show(outlet, line),
+
+>>>
+@@ cores-sem-meio-pixel | src/win/converter.rs | colors::
+<<<
+    float2 at = c.at - float2(texel.x / 2, 0);
+
+===
+    float2 at = c.at;
+
+>>>
+@@ sem-curva | src/win/converter.rs | colors:: capture::a_luz
+<<<
+    c = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055;
+
+===
+
+>>>
+@@ sem-branco | src/win/converter.rs | colors::
+<<<
+    c = saturate(c / white);
+
+===
+    c = saturate(c);
+
+>>>
+@@ faixa-inteira | src/win/converter.rs | colors::
+<<<
+    return (16 + 219 * dot(rgb, weights)) / 255;
+
+===
+    return dot(rgb, weights);
+
+>>>
+@@ sobras-na-imagem | src/win/converter.rs | colors::
+<<<
+    c.at = at * used;
+
+===
+    c.at = at;
+
+>>>
+@@ tela-apaga | src/win/pace.rs | share::a_tela_fica
+<<<
+            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+
+===
+
+>>>
+@@ janela-com-nome-de-monitor | src/place.rs | place::
+<<<
+        Offer::Window(title) => (title == name).then_some(None),
+
+===
+        Offer::Window(_) => None,
+
+>>>
+@@ monitor-trocado | src/place.rs | place::
+<<<
+same.handle == chosen.handle && fills(same.area, size)
+===
+fills(same.area, size)
+>>>
+@@ dois-iguais | src/place.rs | place::
+<<<
+found.next().is_none() && fills
+===
+fills
+>>>
+@@ fora-de-ordem-passa | src/annexb.rs | annexb::
+<<<
+        if is_bidirectional(first) {
+
+===
+        if is_bidirectional(first) && false {
+
+>>>
+@@ sps-cru | src/annexb.rs | annexb::
+<<<
+if let Some(declared) = sps::declare(unit) {
+===
+if let Some(declared) = Some(unit.to_vec()) {
+>>>
+@@ chave-sem-pps | src/annexb.rs | annexb::
+<<<
+if key && !headers.iter().any(|unit| kind(unit) == PPS) {
+===
+if key && headers.is_empty() {
+>>>
+@@ reordenacao-calada | src/sps.rs | sps:: annexb::
+<<<
+    out.number(0);
+    out.number(sps.references.max(1));
+
+===
+    out.number(1);
+    out.number(sps.references.max(1));
+
+>>>
+@@ lado-sem-limite | src/size.rs | size::
+<<<
+    let room = area * u64::from(LARGEST).pow(2) / longest.pow(2);
+
+===
+    let room = area.max(longest);
+
+>>>
+@@ prova-tolerante | src/proof.rs | proof::
+<<<
+const TOLERANCE: u8 = 12;
+===
+const TOLERANCE: u8 = 200;
+>>>
+@@ igual-so-na-luz | src/proof.rs | proof::
+<<<
+(0..one.layout.planes()).all(
+===
+(0..1).all(
+>>>
+@@ textura-presa | src/win/converter.rs | capture:: share::a_rede
+<<<
+            context.ClearState();
+
+===
+
+>>>
