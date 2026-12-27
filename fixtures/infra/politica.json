@@ -1,0 +1,17 @@
+{
+  "zone": "example.com",
+  "host": "kvm.example.com",
+  "port": 19445,
+  "machine": "servidor-a",
+  "manager": "gerenciador-de-rotas",
+  "note": "sinalizador do kvm",
+  "persist": false,
+  "reserved_hosts": ["status.example.com"],
+  "reserved_ports": [3000, 8080],
+  "known_unregistered": ["legado.example.com"],
+  "emergency": {
+    "hosts": ["parada.example.com"],
+    "ports": [9999],
+    "note_markers": ["nunca acessar"]
+  }
+}

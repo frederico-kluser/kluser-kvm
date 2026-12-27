@@ -1,0 +1,295 @@
+[
+  {
+    "caso": "configuração segura, com credencial no inventário que não pode aparecer",
+    "motivos": []
+  },
+  {
+    "caso": "consulta de rotas falhou e o comando terminou bem",
+    "inventario": { "live": [] },
+    "motivos": ["inventario-vazio"]
+  },
+  {
+    "caso": "uma rota servida não aparece na lista",
+    "inventario": { "live": { "docs.example.com": null, "manual.example.com": null } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "registro sem as rotas que estão no ar",
+    "inventario": { "registry": { "routes": { "painel": null } } },
+    "motivos": ["inventario-contraditorio"]
+  },
+  {
+    "caso": "registro cita uma rota desta máquina que não está no ar",
+    "inventario": { "registry": { "routes": { "remoto": { "machine": "servidor-a" } } } },
+    "motivos": ["inventario-contraditorio"]
+  },
+  {
+    "caso": "linha sem destino",
+    "inventario": { "live": { "docs.example.com": { "upstream": null } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "destino sem porta legível",
+    "inventario": { "live": { "docs.example.com": { "upstream": "http://127.0.0.1:abc" } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "linha com alias que não é um nome",
+    "inventario": { "live": { "manual.example.com": { "alias_of": 3 } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "linha sem nome",
+    "inventario": { "live": { "": { "upstream": "http://127.0.0.1:1", "dns": "cname", "gate": false, "persist": true, "live": false } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "linha de outra zona",
+    "inventario": { "live": { "docs.example.com": { "zone": "example.net" } } },
+    "motivos": ["zona-divergente"]
+  },
+  {
+    "caso": "registro em formato desconhecido",
+    "inventario": { "registry": { "routes": [] } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "registro sem o destino de uma rota",
+    "inventario": { "registry": { "routes": { "remoto": { "upstream": null } } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "nota ilegível, que poderia marcar uma emergência",
+    "inventario": { "registry": { "routes": { "remoto": { "note": ["kill-switch"] } } } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "registro com o mesmo nome em duas entradas",
+    "inventario": { "registry": { "routes": { "outra": { "host": "Remoto.example.com", "upstream": "http://127.0.0.1:1", "machine": "servidor-b" } } } },
+    "motivos": ["inventario-contraditorio"]
+  },
+  {
+    "caso": "registro e rota viva com portas diferentes",
+    "inventario": { "registry": { "routes": { "painel": { "upstream": "http://127.0.0.1:3001" } } } },
+    "motivos": ["inventario-contraditorio"]
+  },
+  {
+    "caso": "roteador sem a lista do que serve",
+    "inventario": { "router": { "routes": null } },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "resposta sem a parte do roteador",
+    "inventario": { "router": null },
+    "motivos": ["inventario-parcial"]
+  },
+  {
+    "caso": "roteador parado",
+    "inventario": { "router": { "pid": null, "ready": false, "connections": 0 } },
+    "motivos": ["roteador-parado"]
+  },
+  {
+    "caso": "roteador sem conexão com a borda",
+    "inventario": { "router": { "connections": 0 } },
+    "motivos": ["roteador-parado"]
+  },
+  {
+    "caso": "inventário de outra zona",
+    "inventario": { "registry": { "domain": "example.net" } },
+    "motivos": ["zona-divergente"]
+  },
+  {
+    "caso": "nome ocupado por rota viva",
+    "inventario": {
+      "live": { "kvm.example.com": { "upstream": "http://127.0.0.1:4000", "dns": "cname", "gate": false, "persist": true, "live": true, "alias_of": null } },
+      "registry": { "routes": { "kvm": { "host": "kvm.example.com", "upstream": "http://127.0.0.1:4000", "note": "", "machine": "servidor-a" } } },
+      "router": { "routes": ["docs.example.com", "kvm.example.com", "legado.example.com", "manual.example.com", "painel.example.com", "parada.example.com"] }
+    },
+    "motivos": ["nome-ocupado"]
+  },
+  {
+    "caso": "nome ocupado em outra máquina, com maiúscula e ponto final",
+    "inventario": { "registry": { "routes": { "remoto": { "host": "KVM.example.com." } } } },
+    "motivos": ["nome-ocupado"]
+  },
+  {
+    "caso": "porta em uso por outra rota",
+    "inventario": { "live": { "legado.example.com": { "upstream": "http://localhost:19445/app" } } },
+    "motivos": ["porta-ocupada"]
+  },
+  {
+    "caso": "porta reservada para outro serviço",
+    "politica": { "port": 8080 },
+    "proposta": { "upstream": "http://127.0.0.1:8080" },
+    "motivos": ["porta-reservada"]
+  },
+  {
+    "caso": "porta diferente da combinada",
+    "proposta": { "upstream": "http://127.0.0.1:19446" },
+    "motivos": ["porta-inesperada"]
+  },
+  {
+    "caso": "nota crítica em uma rota que usa a mesma porta",
+    "inventario": {
+      "registry": { "routes": { "docs": { "note": "KILL-SWITCH da casa", "upstream": "http://127.0.0.1:19445" } } },
+      "live": { "docs.example.com": { "upstream": "http://127.0.0.1:19445" }, "manual.example.com": { "upstream": "http://127.0.0.1:19445" } }
+    },
+    "motivos": ["porta-ocupada", "destino-de-emergencia"]
+  },
+  {
+    "caso": "proposta aponta para o nome de emergência",
+    "politica": { "host": "parada.example.com" },
+    "proposta": { "host": "parada.example.com" },
+    "motivos": ["destino-de-emergencia", "nome-ocupado"]
+  },
+  {
+    "caso": "proposta aponta para a porta de emergência",
+    "politica": { "port": 9999 },
+    "proposta": { "upstream": "http://127.0.0.1:9999" },
+    "motivos": ["destino-de-emergencia", "porta-ocupada"]
+  },
+  {
+    "caso": "proposta marcada como emergência, com o acento em um caractere separado",
+    "politica": { "note": "EMERGE\u0302NCIA" },
+    "proposta": { "note": "EMERGE\u0302NCIA" },
+    "motivos": ["destino-de-emergencia"]
+  },
+  {
+    "caso": "nota crítica conhecida só pela política",
+    "inventario": {
+      "registry": { "routes": { "docs": { "note": "Nunca Acessar", "upstream": "http://127.0.0.1:19445" } } },
+      "live": { "docs.example.com": { "upstream": "http://127.0.0.1:19445" }, "manual.example.com": { "upstream": "http://127.0.0.1:19445" } }
+    },
+    "motivos": ["porta-ocupada", "destino-de-emergencia"]
+  },
+  {
+    "caso": "registro de nomes diferente do que o roteador diz",
+    "inventario": { "live": { "painel.example.com": { "dns": "curinga" } } },
+    "motivos": ["dns-divergente"]
+  },
+  {
+    "caso": "rota nova dependeria do curinga",
+    "proposta": { "dns": "curinga" },
+    "motivos": ["curinga"]
+  },
+  {
+    "caso": "publicação mudaria o curinga",
+    "proposta": { "wildcard": true },
+    "motivos": ["curinga"]
+  },
+  {
+    "caso": "nome curinga",
+    "politica": { "host": "*.example.com" },
+    "proposta": { "host": "*.example.com" },
+    "motivos": ["curinga", "nome-invalido"]
+  },
+  {
+    "caso": "nome parecido com o combinado",
+    "proposta": { "host": "kvm2.example.com" },
+    "motivos": ["nome-inesperado"]
+  },
+  {
+    "caso": "nome em maiúsculas não é o nome exato",
+    "proposta": { "host": "KVM.example.com" },
+    "motivos": ["nome-inesperado", "nome-invalido"]
+  },
+  {
+    "caso": "nome de outra zona que termina igual",
+    "politica": { "host": "kvm.outra-example.com" },
+    "proposta": { "host": "kvm.outra-example.com" },
+    "motivos": ["nome-invalido"]
+  },
+  {
+    "caso": "dois níveis abaixo da zona",
+    "politica": { "host": "a.kvm.example.com" },
+    "proposta": { "host": "a.kvm.example.com" },
+    "motivos": ["nome-invalido"]
+  },
+  {
+    "caso": "raiz da zona",
+    "politica": { "host": "example.com" },
+    "proposta": { "host": "example.com" },
+    "motivos": ["nome-invalido", "nome-reservado"]
+  },
+  {
+    "caso": "nome protegido pela política",
+    "politica": { "host": "status.example.com" },
+    "proposta": { "host": "status.example.com" },
+    "motivos": ["nome-reservado"]
+  },
+  {
+    "caso": "nome adicional na mesma rota",
+    "proposta": { "aliases": ["kvm-antigo.example.com"] },
+    "motivos": ["alias"]
+  },
+  {
+    "caso": "destino em todas as interfaces",
+    "proposta": { "upstream": "http://0.0.0.0:19445" },
+    "motivos": ["destino-invalido"]
+  },
+  {
+    "caso": "destino na rede local",
+    "proposta": { "upstream": "http://192.0.2.7:19445" },
+    "motivos": ["destino-invalido"]
+  },
+  {
+    "caso": "destino por nome, que depende de como ele é resolvido",
+    "proposta": { "upstream": "http://localhost:19445" },
+    "motivos": ["destino-invalido"]
+  },
+  {
+    "caso": "credencial no destino",
+    "proposta": { "upstream": "http://pessoa:CREDENCIAL-FICTICIA@127.0.0.1:19445" },
+    "motivos": ["destino-invalido"]
+  },
+  {
+    "caso": "senha no endereço",
+    "proposta": { "link_password": true },
+    "motivos": ["senha-no-endereco"]
+  },
+  {
+    "caso": "rota sem a porta de entrada do domínio",
+    "proposta": { "login_exempt": true },
+    "motivos": ["login-dispensado"]
+  },
+  {
+    "caso": "outra máquina, outro gerenciador, outra persistência e outra nota",
+    "proposta": { "machine": "servidor-b", "manager": "script", "persist": true, "note": "teste" },
+    "motivos": ["maquina-inesperada", "gerenciador-inesperado", "persistencia-inesperada", "nota-inesperada"]
+  },
+  {
+    "caso": "campo desconhecido na proposta",
+    "proposta": { "forcar": true },
+    "motivos": ["proposta-malformada"]
+  },
+  {
+    "caso": "campo ausente na proposta",
+    "proposta": { "dns": null },
+    "motivos": ["proposta-malformada"]
+  },
+  {
+    "caso": "verdadeiro no lugar de um número",
+    "politica": { "port": true },
+    "motivos": ["politica-malformada"]
+  },
+  {
+    "caso": "política para uma porta de sistema",
+    "politica": { "port": 443 },
+    "motivos": ["politica-malformada"]
+  },
+  {
+    "caso": "política sem zona",
+    "politica": { "zone": "" },
+    "motivos": ["politica-malformada"]
+  },
+  {
+    "caso": "política sem a nota que identifica a implantação",
+    "politica": { "note": " " },
+    "motivos": ["politica-malformada"]
+  },
+  {
+    "caso": "política sem as rotas de emergência",
+    "politica": { "emergency": null },
+    "motivos": ["politica-malformada"]
+  }
+]
