@@ -122,9 +122,5 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction"] }
 
-[[test]]
-name = "sistema"
-harness = false
-
 [lints]
 workspace = true
