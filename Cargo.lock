@@ -659,6 +659,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-platform-macos"
+version = "0.0.0"
+dependencies = [
+ "kkvm-input-map",
+ "kkvm-platform",
+]
+
+[[package]]
 name = "kkvm-receiver"
 version = "0.0.0"
 dependencies = [
