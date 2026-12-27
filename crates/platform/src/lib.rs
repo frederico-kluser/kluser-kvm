@@ -132,6 +132,24 @@ pub trait Capture: Send {
     }
 }
 
+/// Tecla ou botão mantido em quem recebe. O conteúdo não aparece em registros.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Held {
+    /// Tecla.
+    Key(KeyUsage),
+    /// Botão do mouse, na numeração HID.
+    Button(u8),
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Key(_) => "Key(..)",
+            Self::Button(_) => "Button(..)",
+        })
+    }
+}
+
 /// Falha ao aplicar um evento.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InjectError {
@@ -162,6 +180,13 @@ pub trait Injector: Send {
     fn key(&mut self, key: KeyUsage, phase: Phase, repeat: bool) -> Result<(), InjectError>;
     /// Botão, na numeração HID.
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError>;
+    /// Tecla ou botão, sem repetição.
+    fn hold(&mut self, held: Held, phase: Phase) -> Result<(), InjectError> {
+        match held {
+            Held::Key(key) => self.key(key, phase, false),
+            Held::Button(button) => self.button(button, phase),
+        }
+    }
     /// Deslocamento em 1/256 de pixel. A fração que o sistema não aplica fica acumulada.
     fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError>;
     /// Posição normalizada de zero a `u32::MAX` sobre um monitor.

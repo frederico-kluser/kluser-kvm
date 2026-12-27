@@ -11,10 +11,14 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Mapa de teclas contra as fontes dos sistemas | comprovado | `crates/input-map/tests` |
 | Tecla de saída e supervisão | comprovado em simulação | `crates/guard/tests` |
 | Soltura garantida e falha unilateral | comprovado em simulação | `crates/receiver/tests` |
+| Processo que opera a entrada, com os dois lados, rede ruim, painel travado e processo morto | comprovado em simulação | `crates/agent/src/ensaio.rs`, `crates/agent/tests/processo.rs` |
 | Adaptadores de macOS, Windows, Wayland e X11 | pendente | |
 | Identidade, pareamento e negociação assinada | comprovado em simulação | `crates/{identity,pairing,signaling-protocol}/tests`, `fixtures/signaling` |
 | Cofre de senhas de cada sistema | pendente | ensaio em `crates/identity/examples/cofre.rs` |
-| Transporte, descoberta e modo somente LAN | pendente | |
+| Transporte com perda, corte e canal extra | comprovado em simulação | `crates/transport/tests` |
+| Transporte por soquetes reais | comprovado em um só computador | `crates/net/tests/loopback.rs` |
+| Descoberta e negociação direta, sem internet | comprovado em um só computador | `crates/{discovery,lan-signaling}/tests` |
+| Descoberta e modo somente LAN entre computadores | pendente | |
 | Interface | pendente | |
 | Sinalizador e modo online | pendente | |
 | Retorno de tela | pendente | |

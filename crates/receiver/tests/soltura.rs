@@ -368,6 +368,50 @@ fn descartar_o_receptor_solta_tudo() {
     assert_eq!(fake.down(), 0);
 }
 
+#[test]
+fn nada_e_aplicado_antes_da_ativacao() {
+    for name in ["tecla", "movimento"] {
+        let fake = Fake::default();
+        let mut out = Outbound::new(1, MODE, SendPolicy::default());
+        let mut r = Receiver::waiting(1, fake.clone(), Limits::default(), ms(0));
+        // A via confiável já anda, sem prazo nem efeito.
+        send(&mut r, ms(5_000), &out.sync()).unwrap();
+        assert_eq!(r.progress().2, 1);
+        let early = if name == "tecla" {
+            out.edge(key(A, Phase::Down))
+        } else {
+            out.move_by(256, 0);
+            out.poll_motion(ms(1)).unwrap()
+        };
+        assert_eq!(
+            send(&mut r, ms(5_000), &early),
+            Err(StopReason::Protocol),
+            "{name}"
+        );
+        assert!(fake.with(|s| s.log.is_empty() && s.moves == (0, 0)));
+    }
+}
+
+#[test]
+fn ativar_admite_no_modo_combinado_e_comeca_a_contar_o_prazo() {
+    let fake = Fake::default();
+    let mut out = Outbound::new(1, MODE, SendPolicy::default());
+    let mut r = Receiver::waiting(1, fake.clone(), Limits::default(), ms(0));
+    let mode = PointerMode::Absolute;
+    let ask = out.reliable(Body::Activate { mode });
+    assert_eq!(
+        send(&mut r, ms(9_000), &ask),
+        Ok(Notice::Control(Body::Activate { mode }))
+    );
+    r.activate(mode, ms(9_000));
+    out.set_mode(mode);
+    out.move_to(0, 0, 7, 7);
+    send(&mut r, ms(9_001), &out.edge(key(A, Phase::Down))).unwrap();
+    assert_eq!(fake.down(), 1);
+    assert_eq!(r.tick(ms(9_500)), Err(StopReason::Timeout));
+    assert_eq!(fake.down(), 0);
+}
+
 /// Enlace simulado com bloqueio por sentido e por via.
 struct Link {
     delay: u64,
