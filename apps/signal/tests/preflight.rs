@@ -11,7 +11,7 @@ fn testes_do_verificador() {
         let version = Command::new(name).arg("--version").output();
         version.is_ok_and(|output| output.status.success())
     };
-    let Some(python) = ["python3", "python"].iter().find(works) else {
+    let Some(python) = ["python3", "python"].into_iter().find(works) else {
         assert!(std::env::var_os("CI").is_none(), "o CI precisa de Python 3");
         eprintln!("sem Python 3 neste computador: verificador não testado");
         return;

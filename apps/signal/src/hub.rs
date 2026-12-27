@@ -170,7 +170,8 @@ struct Side {
     id: PeerId,
     sequence: u32,
     last: Hash,
-    lease: Option<Duration>,
+    /// Só conta depois da primeira renovação de qualquer um dos dois.
+    lease: Duration,
     relay: Slot,
 }
 
@@ -192,7 +193,7 @@ impl Side {
             id,
             sequence: 0,
             last: Hash::default(),
-            lease: None,
+            lease: Duration::ZERO,
             relay: Slot::Empty,
         }
     }
@@ -205,8 +206,8 @@ impl Session {
         match self.stage {
             Stage::Invited { until } | Stage::Answered { until } => until,
             Stage::Running { ends } => {
-                let leases = self.sides.iter().filter_map(|side| side.lease);
-                leases.fold(ends, Duration::min)
+                let [a, b] = &self.sides;
+                ends.min(a.lease).min(b.lease)
             }
         }
     }
@@ -569,14 +570,19 @@ impl Hub {
     pub fn renew(&mut self, me: &PeerId, id: &SessionId, now: Moment) -> Result<Lease, Problem> {
         self.expire(now);
         let session = self.answered(me, id)?;
+        let until = now.mono + LEASE;
         let ends = match session.stage {
             Stage::Running { ends } => ends,
-            _ => now.mono + SESSION_LIMIT,
+            _ => {
+                // O outro lado também tem de começar a renovar.
+                session.sides.iter_mut().for_each(|side| side.lease = until);
+                now.mono + SESSION_LIMIT
+            }
         };
         session.stage = Stage::Running { ends };
-        let until = ends.min(now.mono + LEASE);
+        let until = ends.min(until);
         let (side, _) = session.sides_of(me).ok_or(Refusal::NotAvailable)?;
-        side.lease = Some(until);
+        side.lease = until;
         Ok(Lease {
             valid_for_ms: millis(until - now.mono),
             session_ends_in_ms: millis(ends - now.mono),

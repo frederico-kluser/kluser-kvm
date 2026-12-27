@@ -605,6 +605,18 @@ fn sem_renovar_a_sessao_acaba_para_os_dois_e_nao_volta() {
 }
 
 #[test]
+fn quem_nunca_comeca_a_renovar_tambem_encerra() {
+    let mut w = World::new();
+    w.negotiate();
+    let a = w.a.id();
+    w.hub.renew(&a, &S, w.now).unwrap();
+    w.pass(LEASE - INSTANT);
+    w.hub.renew(&a, &S, w.now).unwrap();
+    w.pass(INSTANT);
+    assert_eq!(refusal(w.hub.renew(&a, &S, w.now)), Refusal::NotAvailable);
+}
+
+#[test]
 fn nenhuma_renovacao_passa_de_uma_hora() {
     let mut w = World::new();
     w.negotiate();
