@@ -37,6 +37,8 @@ pub struct Snapshot {
     pub abilities: Option<Abilities>,
     /// Aviso para a pessoa.
     pub notice: Option<Notice>,
+    /// Se este programa sabe pedir e compartilhar a imagem da tela.
+    pub video: bool,
 }
 
 /// Identidade desta instalação.

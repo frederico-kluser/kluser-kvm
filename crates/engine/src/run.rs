@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::lan::{self, Reception, Search};
+use crate::lan::{self, Reception, Search, Spotted};
 use crate::meeting::{self, Meeting, Met};
 use crate::process::Worker;
 use crate::session::{self, Accepted, Session};
@@ -41,10 +41,18 @@ pub(crate) enum Inside {
     Decided(u32, SocketAddr, Result<Vec<u8>, LanError>),
     Answered(Epoch, Result<Accepted, Failure>),
     Agreed(Epoch, Box<Result<(Agreement, Wire), Failure>>),
-    Identified(String, Result<PeerId, LanError>),
+    Identified(Asked, Result<PeerId, LanError>),
     Networks(Vec<Interface>),
     /// Quantas teclas outro processo não conseguiu soltar.
     Released(u32),
+}
+
+/// De quem é uma resposta sobre quem está em um endereço.
+pub(crate) enum Asked {
+    /// De um anúncio, pelo identificador dele.
+    Announced(String),
+    /// Do endereço que a pessoa digitou.
+    Typed(SocketAddr),
 }
 
 /// Processo que consulta as permissões, fora de qualquer sessão.
@@ -61,6 +69,7 @@ pub(crate) struct Core {
     pub launcher: Box<dyn Launcher>,
     networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     port: u16,
+    pub video: bool,
 
     pub clock: Clock,
     pub inside: UnboundedSender<Inside>,
@@ -76,6 +85,8 @@ pub(crate) struct Core {
     relist: Instant,
     pub reception: Option<Reception>,
     pub search: Option<Search>,
+    /// Computador procurado pelo endereço.
+    pub typed: Option<Spotted>,
     pub meeting: Option<Meeting>,
     /// Pareamentos começados, para reconhecer uma resposta atrasada.
     pub tickets: u32,
@@ -88,6 +99,8 @@ pub(crate) struct Core {
     pub quarantine: Option<Instant>,
     /// Se a janela está na frente.
     pub focused: bool,
+    /// Desde quando a janela não aparece.
+    pub hidden: Option<Instant>,
     doctor: Option<Doctor>,
 
     pub abilities: Option<Abilities>,
@@ -107,6 +120,7 @@ impl Core {
             launcher: config.launcher,
             networks: config.networks,
             port: config.port,
+            video: config.video,
             clock: Clock::start(),
             inside,
             farewells: JoinSet::new(),
@@ -117,6 +131,7 @@ impl Core {
             relist: Instant::now() + RELIST,
             reception: None,
             search: None,
+            typed: None,
             meeting: None,
             tickets: 0,
             machine: Machine::new(config.limits),
@@ -125,6 +140,7 @@ impl Core {
             rtt_shown: Instant::now(),
             quarantine: None,
             focused: true,
+            hidden: None,
             doctor: None,
             abilities: None,
             outcome: None,
@@ -192,13 +208,20 @@ impl Core {
             interface: self.network().map(|i| i.name),
             searching: self.search.is_some(),
             receiving: self.reception.as_ref().map(Reception::view),
-            computers: lan::computers(&self.me.id(), &self.peers, self.search.as_ref()),
+            computers: lan::computers(&self.me.id(), &self.peers, &self.spotted()),
             pairing: self.meeting_view(),
             session: self.session_view(),
             outcome: self.outcome.clone(),
             abilities: self.abilities.clone(),
             notice: self.notice.clone(),
+            video: self.video,
         }
+    }
+
+    /// Computadores a mostrar além dos pareados. O endereço digitado vem primeiro.
+    pub fn spotted(&self) -> Vec<&Spotted> {
+        let announced = self.search.iter().flat_map(Search::spotted);
+        self.typed.iter().chain(announced).collect()
     }
 
     pub fn problem(&mut self, failure: Failure) {
@@ -240,11 +263,13 @@ impl Core {
                 self.settings.network = Some(name);
                 self.keep_settings();
                 self.reception = None;
+                self.typed = None;
                 self.confirm(false);
                 self.restart_search();
             }
             Command::Search(true) if self.search.is_none() => self.start_search(),
             Command::Search(false) => self.search = None,
+            Command::Look(address) if self.session.is_none() => self.look(address),
             Command::Receive { pairing } => self.receive(pairing),
             Command::StopReceiving => self.reception = None,
             Command::Pair(address) => self.pair(address),
@@ -268,6 +293,7 @@ impl Core {
             Command::ExitKey(_)
             | Command::Network(_)
             | Command::Search(true)
+            | Command::Look(_)
             | Command::Diagnose
             | Command::Quit => {}
         }
@@ -280,11 +306,12 @@ impl Core {
             Inside::Decided(ticket, address, answer) => self.host_decided(ticket, address, answer),
             Inside::Answered(epoch, answer) => self.answered(epoch, answer),
             Inside::Agreed(epoch, result) => self.agreed(epoch, *result),
-            Inside::Identified(instance, who) => {
+            Inside::Identified(Asked::Announced(instance), who) => {
                 if let Some(search) = &mut self.search {
                     search.identified(&instance, who);
                 }
             }
+            Inside::Identified(Asked::Typed(address), who) => self.found_at(address, who),
             Inside::Networks(found) => {
                 self.listing = None;
                 self.networks_are(found);
@@ -403,9 +430,34 @@ impl Core {
             let (instance, addresses) = (found.instance.clone(), found.addresses.clone());
             Task::spawn(async move {
                 let who = lan::identify(interface, addresses).await;
-                let _ = inside.send(Inside::Identified(instance, who));
+                let _ = inside.send(Inside::Identified(Asked::Announced(instance), who));
             })
         });
+    }
+
+    /// Pergunta quem está em um endereço digitado.
+    fn look(&mut self, address: SocketAddr) {
+        let Some(interface) = self.network() else {
+            return self.problem(Failure::NoNetwork);
+        };
+        self.notice = None;
+        let inside = self.inside.clone();
+        let asking = Task::spawn(async move {
+            let who = lan::identify(interface, vec![address]).await;
+            let _ = inside.send(Inside::Identified(Asked::Typed(address), who));
+        });
+        self.typed = Some(Spotted::typed(address, asking));
+    }
+
+    fn found_at(&mut self, address: SocketAddr, who: Result<PeerId, LanError>) {
+        let Some(typed) = self.typed.as_mut().filter(|t| t.is_at(address)) else {
+            return;
+        };
+        if who == Ok(self.me.id()) {
+            self.typed = None;
+            return self.problem(Failure::OwnAddress);
+        }
+        typed.identified(who);
     }
 
     fn list_networks(&mut self) {

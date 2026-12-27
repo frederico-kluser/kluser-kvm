@@ -43,6 +43,9 @@ const RELEASE: Duration = Duration::from_secs(3);
 /// Depois de uma sessão recebida, um clique na fila ainda pode ter vindo de quem controlava.
 const QUARANTINE: Duration = Duration::from_secs(1);
 
+/// Tempo para o aviso de que este computador está sendo controlado voltar à tela.
+const UNSEEN: Duration = Duration::from_secs(3);
+
 /// Etapa da conversa que abre a sessão.
 enum Talk {
     /// Quem controla pergunta, em uma tarefa própria. Soltar desiste.
@@ -301,7 +304,7 @@ impl Core {
         };
         let addresses = match at {
             Some(address) => vec![address],
-            None => addresses_of(&peer, &self.peers, self.search.as_ref()),
+            None => addresses_of(&peer, &self.peers, &self.spotted()),
         };
         if addresses.is_empty() {
             return self.problem(Failure::NotFound);
@@ -311,7 +314,10 @@ impl Core {
         };
         self.notice = None;
         self.outcome = None;
-        let wants = Grants { input: true, video };
+        let wants = Grants {
+            input: true,
+            video: video && self.video,
+        };
         let me = Arc::clone(&self.me);
         let asking = ask(interface.clone(), addresses, me, peer, wants, self.clock);
         let inside = self.inside.clone();
@@ -444,7 +450,7 @@ impl Core {
         let epoch = session.epoch;
         let grants = Grants {
             input: true,
-            video: grants.video && session.grants.video,
+            video: grants.video && session.grants.video && self.video,
         };
         let Talk::Deciding(invited, reply) = std::mem::replace(&mut session.talk, Talk::Settled)
         else {
@@ -573,6 +579,7 @@ impl Core {
         // Ninguém mais precisa encontrar este computador, nem ele aos outros.
         self.reception = None;
         self.search = None;
+        self.typed = None;
         self.drive(&[Step::TransportUp { epoch }]);
         self.beat();
     }
@@ -730,6 +737,10 @@ impl Core {
     /// A janela saiu da frente ou deixou de ser vista.
     pub(crate) fn window(&mut self, focused: bool, visible: bool) {
         self.focused = focused;
+        self.hidden = match visible {
+            true => None,
+            false => self.hidden.or(Some(Instant::now())),
+        };
         let captures = |s: &Session| s.role == Role::Controller;
         let controlling = self.session.as_ref().is_some_and(captures)
             && matches!(self.machine.state(), State::Armed | State::Active);
@@ -927,6 +938,10 @@ impl Core {
                 None => Failure::Refused(RefusalReason::TimedOut),
             };
             return self.stop(Cause::LinkLost, Some(failure));
+        }
+        let unseen = self.hidden.is_some_and(|since| since.elapsed() > UNSEEN);
+        if running && session.role == Role::Receiver && unseen {
+            return self.stop(Cause::LocalStop, Some(Failure::WarningHidden));
         }
         if running {
             self.beat();

@@ -50,6 +50,8 @@ pub enum Command {
     Network(String),
     /// Ligar ou desligar a procura.
     Search(bool),
+    /// Procurar quem está em um endereço digitado.
+    Look(SocketAddr),
     /// Ficar visível e aceitar pedidos por dois minutos. `pairing` aceita também computadores novos.
     Receive {
         /// Se aceita computadores ainda não pareados.
@@ -117,6 +119,8 @@ pub struct Config {
     pub port: u16,
     /// Prazos da sessão.
     pub limits: Limits,
+    /// Se esta versão sabe pedir e compartilhar a imagem da tela.
+    pub video: bool,
     /// Chamada quando há um retrato novo.
     pub notify: Box<dyn Fn() + Send>,
 }
@@ -137,6 +141,7 @@ impl Config {
             networks: Arc::new(Interface::list),
             port: kkvm_lan_signaling::PORT,
             limits: Limits::default(),
+            video: false,
             notify: Box::new(|| {}),
         }
     }

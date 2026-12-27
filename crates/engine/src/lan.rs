@@ -116,11 +116,44 @@ enum Who {
     Silent(LanError),
 }
 
-struct Spotted {
+/// Computador a mostrar, anunciado ou procurado pelo endereço.
+pub(crate) struct Spotted {
     found: Found,
     who: Who,
     /// Pergunta em andamento, que termina se o anúncio sumir.
     _asking: Option<Task>,
+}
+
+impl Spotted {
+    /// Procurado pelo endereço. Sem anúncio, só tentando se sabe se ele aceita parear.
+    pub fn typed(address: SocketAddr, asking: Task) -> Self {
+        Self {
+            found: Found {
+                instance: String::new(),
+                name: address.to_string(),
+                pairing: true,
+                compatible: true,
+                addresses: vec![address],
+            },
+            who: Who::Asking,
+            _asking: Some(asking),
+        }
+    }
+
+    pub fn is_at(&self, address: SocketAddr) -> bool {
+        self.found.addresses == [address]
+    }
+
+    pub fn identified(&mut self, who: Result<PeerId, LanError>) {
+        self.who = match who {
+            Ok(peer) => Who::Proved(peer),
+            Err(error) => Who::Silent(error),
+        };
+    }
+
+    fn is(&self, peer: &PeerId) -> bool {
+        matches!(&self.who, Who::Proved(id) if id == peer)
+    }
 }
 
 /// Procura em andamento.
@@ -171,24 +204,14 @@ impl Search {
     }
 
     pub fn identified(&mut self, instance: &str, who: Result<PeerId, LanError>) {
-        if let Some(spotted) = self
-            .spotted
-            .iter_mut()
-            .find(|s| s.found.instance == instance)
-        {
-            spotted.who = match who {
-                Ok(peer) => Who::Proved(peer),
-                Err(error) => Who::Silent(error),
-            };
+        let mut spotted = self.spotted.iter_mut();
+        if let Some(spotted) = spotted.find(|s| s.found.instance == instance) {
+            spotted.identified(who);
         }
     }
 
-    /// Onde um par foi visto.
-    fn at(&self, peer: &PeerId) -> Option<&Found> {
-        self.spotted
-            .iter()
-            .find(|s| matches!(&s.who, Who::Proved(id) if id == peer))
-            .map(|s| &s.found)
+    pub fn spotted(&self) -> &[Spotted] {
+        &self.spotted
     }
 }
 
@@ -219,24 +242,24 @@ pub(crate) async fn identify(
 pub(crate) fn addresses_of(
     peer: &PeerId,
     peers: &TrustStore,
-    search: Option<&Search>,
+    spotted: &[&Spotted],
 ) -> Vec<SocketAddr> {
-    match search.and_then(|s| s.at(peer)) {
-        Some(found) => found.addresses.clone(),
+    match spotted.iter().find(|s| s.is(peer)) {
+        Some(spotted) => spotted.found.addresses.clone(),
         None => peers.get(peer).and_then(|p| p.hint).into_iter().collect(),
     }
 }
 
 /// Lista para a tela: primeiro os pareados, depois quem mais apareceu.
-pub(crate) fn computers(me: &PeerId, peers: &TrustStore, search: Option<&Search>) -> Vec<Computer> {
+pub(crate) fn computers(me: &PeerId, peers: &TrustStore, spotted: &[&Spotted]) -> Vec<Computer> {
     let known = peers.iter().map(|peer| {
-        let seen = search.and_then(|s| s.at(&peer.id));
+        let seen = spotted.iter().find(|s| s.is(&peer.id));
         Computer {
             peer: Some(peer.id),
             nickname: peer.nickname.clone(),
             short_id: Some(kkvm_pairing::short_id(&peer.id)),
             address: seen
-                .and_then(|f| f.addresses.first().copied())
+                .and_then(|s| s.found.addresses.first().copied())
                 .or(peer.hint),
             standing: match seen {
                 Some(_) => Standing::Available,
@@ -244,13 +267,15 @@ pub(crate) fn computers(me: &PeerId, peers: &TrustStore, search: Option<&Search>
             },
         }
     });
-    let others = search.into_iter().flat_map(|s| &s.spotted).filter_map(|s| {
+    let others = spotted.iter().enumerate().filter_map(|(n, s)| {
         let standing = match &s.who {
             _ if !s.found.compatible => Standing::Incompatible,
             Who::Asking => Standing::Checking,
             Who::Silent(error) => Standing::Silent(*error),
             // Este próprio computador, ou um par que já está na lista.
             Who::Proved(id) if id == me || peers.get(id).is_some() => return None,
+            // Procurado pelo endereço e também anunciado.
+            Who::Proved(id) if spotted[..n].iter().any(|s| s.is(id)) => return None,
             Who::Proved(_) => Standing::Stranger(s.found.pairing),
         };
         Some(Computer {

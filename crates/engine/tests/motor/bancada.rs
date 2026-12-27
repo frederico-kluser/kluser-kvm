@@ -140,6 +140,7 @@ impl Side {
             // Cada lado usa uma porta livre qualquer.
             port: 0,
             limits,
+            video: true,
             ..Config::new(identity, peers, settings, Box::new(launcher))
         });
         let engine = Arc::new(engine.expect("motor"));

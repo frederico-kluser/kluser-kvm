@@ -125,3 +125,27 @@ fn esquecer_um_par_fecha_a_porta_para_ele() {
     assert_eq!(outcome.failure, Some(Failure::Lan(LanError::NotPaired)));
     assert!(b.view().session.is_none());
 }
+
+#[test]
+fn um_desconhecido_aparece_pelo_endereco() {
+    let (a, b) = (Side::new("Mesa"), Side::new("Sala"));
+    let at = b.receive(true);
+    a.ask(Command::Look(at));
+    let view = a.wait(
+        "o computador",
+        |v| matches!(&*v.computers, [c] if c.standing == Standing::Stranger(true)),
+    );
+    let found = &view.computers[0];
+    assert_eq!((found.peer, found.address), (None, Some(at)));
+
+    b.ask(Command::StopReceiving);
+    b.wait("porta fechada", |v| v.receiving.is_none());
+    until("a porta fechar", || {
+        a.ask(Command::Look(at));
+        let view = a.wait(
+            "resposta",
+            |v| matches!(&*v.computers, [c] if c.standing != Standing::Checking),
+        );
+        view.computers[0].standing == Standing::Silent(LanError::NotReceiving)
+    });
+}

@@ -7,7 +7,7 @@ use crate::bancada::{
     A, EXIT, INPUT, SHIFT, Side, arm, ask, begin, connect, controlling, group, paired, press,
     rehearse, release, until,
 };
-use kkvm_engine::{Command, Failure, Stage};
+use kkvm_engine::{Command, Failure, Notice, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
 use kkvm_lan_signaling::LanError;
 use kkvm_platform::{DeviceError, Function, Held, Phase};
@@ -378,4 +378,53 @@ fn enderecos_sem_ninguem() {
     connect(None);
     a.wait("aviso", |v| v.notice.is_some());
     assert!(a.view().session.is_none());
+}
+
+#[test]
+fn o_endereco_digitado_vale_como_encontrado() {
+    let [a, b] = paired();
+    let at = b.receive(false);
+    a.ask(Command::Look(at));
+    let view = a.wait("o computador", |v| {
+        v.computers[0].standing == Standing::Available
+    });
+    assert_eq!(
+        (view.computers.len(), view.computers[0].address),
+        (1, Some(at))
+    );
+    a.ask(Command::Connect {
+        peer: b.id,
+        at: None,
+        video: false,
+    });
+    b.wait_stage(Stage::Invited);
+    a.ask(Command::Stop);
+    b.wait_end();
+
+    b.ask(Command::Look(at));
+    let own = Failure::OwnAddress;
+    b.wait("aviso", |v| v.notice == Some(Notice::Problem(own.clone())));
+    assert_eq!(b.view().computers.len(), 1);
+}
+
+#[test]
+fn o_aviso_escondido_encerra_a_recepcao() {
+    let [a, b] = controlling();
+    let window = |visible| {
+        b.ask(Command::Window {
+            // Quem recebe usa outras janelas à vontade.
+            focused: false,
+            visible,
+        });
+    };
+    // “Mostrar a área de trabalho” minimiza, e o programa se restaura.
+    window(false);
+    std::thread::sleep(Duration::from_millis(500));
+    window(true);
+    std::thread::sleep(Duration::from_millis(3_500));
+    a.wait_stage(Stage::Active);
+    window(false);
+    assert_eq!(b.wait_end().failure, Some(Failure::WarningHidden));
+    assert_eq!(a.wait_end().cause, Cause::PeerStop);
+    both_free(&a, &b);
 }

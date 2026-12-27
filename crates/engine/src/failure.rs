@@ -29,6 +29,10 @@ pub enum Failure {
     CannotReceive,
     /// A janela saiu da frente durante o controle.
     WindowLost,
+    /// Este computador estava sendo controlado sem que o aviso aparecesse.
+    WarningHidden,
+    /// O endereço digitado é deste computador.
+    OwnAddress,
     /// Outra falha, com o texto do sistema.
     Other(String),
 }
@@ -62,6 +66,12 @@ impl std::fmt::Display for Failure {
             }
             Self::WindowLost => {
                 "A janela saiu da frente, e o teclado e o mouse voltaram para este computador."
+            }
+            Self::WarningHidden => {
+                "A janela com o aviso de controle ficou escondida, e a sessão foi encerrada."
+            }
+            Self::OwnAddress => {
+                "Esse endereço é deste computador. Digite o que aparece no outro, em Receber."
             }
             Self::NotFound => {
                 "Este computador não foi visto na rede. Ative a recepção nele ou digite o endereço."
