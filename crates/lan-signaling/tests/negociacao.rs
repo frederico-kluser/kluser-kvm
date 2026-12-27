@@ -50,6 +50,12 @@ async fn silence(host: &mut Host) {
     );
 }
 
+/// Tempo para o contato perceber que a conexão ociosa caiu. Antes disso, um pedido pode já ter saído, e
+/// então ele não é repetido.
+async fn noticed() {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
 async fn call(address: SocketAddr, me: &Identity, peer: PeerId) -> Result<Client, LanError> {
     Client::connect(&here(), address, me, Expect::Peer(peer)).await
 }
@@ -244,7 +250,7 @@ async fn sair_da_recepcao_fecha_a_porta() {
     let (host, address) = receiving(&b, &admission);
     let mut client = call(address, &a, b.id()).await.expect("conecta");
     drop(host);
-    tokio::task::yield_now().await;
+    noticed().await;
     assert_eq!(
         client.ask(Topic::Invite, vec![1]).await,
         Err(LanError::NotReceiving)
@@ -262,6 +268,7 @@ async fn sair_da_recepcao_fecha_a_porta() {
     });
     assert_eq!(answer, Ok(vec![2]));
     drop(host);
+    noticed().await;
     let _other = Host::open(&here(), address.port(), &Identity::ephemeral(), admission);
     assert_eq!(
         client.ask(Topic::Invite, vec![1]).await,
