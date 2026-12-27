@@ -240,15 +240,16 @@ impl Adaptation {
 impl Adaptation {
     /// Provisório.
     pub fn peek(&mut self, now: Instant) -> String {
+        let (queue, base, age) = (self.queue(now), self.base.get(now), self.age(now));
         format!(
             "degrau {} paciência {:?} limite {:?} fila {:?} último {:?} base {:?} idade {:?} apertado {:?} estreito {:?} calmo {:?}",
             self.step,
             self.patience,
             self.limit.as_ref().map(|l| l.at(now)),
-            self.queue(now),
+            queue,
             self.last,
-            self.base.get(now),
-            self.age(now),
+            base,
+            age,
             self.pressed.0.map(|at| now - at),
             self.tight.0.map(|at| now - at),
             self.calm.0.map(|at| now - at),
