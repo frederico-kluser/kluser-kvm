@@ -18,10 +18,16 @@
 //! # use std::sync::Arc;
 //! # use kkvm_identity::{Identity, PeerId};
 //! # use kkvm_online::{OnlineError, Server, ServerProfile};
-//! # async fn exemplo(eu: Arc<Identity>, pareados: &[PeerId]) -> Result<(), Box<dyn std::error::Error>> {
-//! let servidor = Server::new(ServerProfile::new("https://kvm.example.com", None)?)?;
+//! # async fn exemplo(
+//! #     perfil: ServerProfile,
+//! #     digitado: &str,
+//! #     eu: Arc<Identity>,
+//! #     pareados: &[PeerId],
+//! # ) -> Result<(), OnlineError> {
+//! let servidor = Server::new(perfil)?;
 //! let borda = match servidor.knock().await {
-//!     Err(OnlineError::CodeNeeded) => servidor.enter("123456").await?,
+//!     // Aqui o programa mostra o formulário e espera a pessoa digitar.
+//!     Err(OnlineError::CodeNeeded) => servidor.enter(digitado).await?,
 //!     resposta => resposta?,
 //! };
 //! let instalacao = borda.authenticate(eu).await?;
