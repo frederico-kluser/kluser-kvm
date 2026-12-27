@@ -147,6 +147,8 @@ fn a_captura_retem_tudo_e_a_saida_devolve() {
     assert!(seen.ends_with(&expected), "{seen:?}");
     hands.press(F8);
     log.until(Seen::State(TapState::Disengaged));
+    // O que ainda estava pressionado é solto depois do aviso.
+    log.until(Seen::Key(F8, Phase::Up, Some(false)));
     hands.release(F8);
 
     // Cruzar de novo não recomeça nada, e o teclado volta a ser do aplicativo.
@@ -190,8 +192,7 @@ fn a_borda_entre_monitores_nao_captura() {
     hands.tap(B);
     window.until("tecla KeyB sobe");
     assert!(log.rest().is_empty());
-    hands.cross();
-    log.engaged();
+    begin(&mut hands, &log);
 }
 
 /// O KDE reserva Meta+Shift+Esc para tomar a entrada de volta de qualquer programa.
@@ -271,6 +272,7 @@ fn a_saida_e_rapida() {
         let (tap, log) = recorder();
         capture.start(CONTROL, tap).unwrap();
         begin(&mut hands, &log);
+        window.until("foco 1");
         let spent = back(&mut hands, &window, |hands| hands.press(F8));
         hands.release(F8);
         spent
@@ -281,7 +283,7 @@ fn a_saida_e_rapida() {
     );
 }
 
-/// Quanto o aplicativo daqui demora a receber teclas depois de `free`.
+/// Quanto o aplicativo daqui, já com o foco, demora a receber teclas depois de `free`.
 fn back(hands: &mut Hands, window: &LabWindow, free: impl FnOnce(&mut Hands)) -> Duration {
     // O que ele já tinha recebido não conta.
     while window.sees("", Duration::ZERO) {}
@@ -367,6 +369,7 @@ fn morte_de_quem_controla_devolve_o_uso_local() {
             lines.any(|line| line.ends_with("presa")) && sender.send(()).is_ok()
         });
         hands.begin(|within| held.recv_timeout(within).is_ok());
+        window.until("foco 1");
         let spent = back(&mut hands, &window, |_| child.kill().unwrap());
         child.wait().unwrap();
         spent
