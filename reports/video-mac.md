@@ -20,7 +20,7 @@ De onde vem cada evidência:
   sistema. Um programa provisório, já retirado, apertou os botões no lugar da pessoa.
 - **medição**: programas avulsos, já retirados, que só observaram como o macOS se comporta.
 
-No CI, os testes e os ensaios estão na execução 52081743191. As medições estão em 52066401815, 52067596379 e
+No CI, os testes e os ensaios estão na execução 52086523956. As medições estão em 52066401815, 52067596379 e
 52069832174. O GitHub apaga esses registros depois de alguns meses.
 
 **Nenhuma pessoa escolheu a tela, nenhum monitor físico foi capturado e nenhum tempo daqui vale para um Mac de
@@ -63,29 +63,29 @@ No runner, com `--release` e uma imagem diferente a cada quadro. Cada célula te
 
 | Trecho | 1080p a 60 | 720p a 30 |
 | --- | --- | --- |
-| Comprimir uma imagem em que tudo se move (`medir`) | 18,0 / 41,2 / 57,3 | 6,9 / 13,2 / 25,2 |
-| Abrir o quadro dela (`medir`) | 3,8 / 6,5 / 16,3 | 2,6 / 9,7 / 27,1 |
-| Da tela ao quadro comprimido (`cena`) | 11,7 / 20,3 / 40,8 | 19,9 / 29,0 / 30,2 |
-| Do quadro à imagem aberta (`cena`) | 3,8 / 5,6 / 8,0 | 2,7 / 3,7 / 5,3 |
-| Da janela à imagem aberta (`cena`) | 27,7 / 38,6 / 60,7 | 47,1 / 50,7 / 52,4 |
+| Comprimir uma imagem em que tudo se move (`medir`) | 22,9 / 59,4 / 89,4 | 7,8 / 15,1 / 28,3 |
+| Abrir o quadro dela (`medir`) | 4,2 / 10,9 / 19,3 | 3,5 / 13,1 / 22,9 |
+| Da tela ao quadro comprimido (`cena`) | 11,7 / 18,8 / 39,7 | 19,6 / 32,0 / 112,6 |
+| Do quadro à imagem aberta (`cena`) | 3,3 / 5,2 / 8,5 | 2,8 / 7,8 / 24,7 |
+| Da janela à imagem aberta (`cena`) | 19,7 / 30,2 / 51,3 | 34,3 / 56,6 / 178,9 |
 
 | Gasto | 1080p a 60 | 720p a 30 |
 | --- | --- | --- |
-| Quadros por segundo, em `medir` e em `cena` | 59,8 e 59,9 | 30,0 e 30,0 |
+| Quadros por segundo, em `medir` e em `cena` | 59,7 e 59,2 | 29,9 e 29,2 |
 | Rede, em `medir` e em `cena` | 7,5 e 0,2 Mbit/s | 2,0 e 0,1 Mbit/s |
-| Processador em `medir`: programa, serviço que comprime e serviço que abre | 10%, 8% e 0% de um núcleo | 3%, 4% e 0% |
-| Processador em `cena`, idem | 23%, 9% e 0% | 12%, 6% e 0% |
+| Processador em `medir`: programa, serviço que comprime e serviço que abre | 12%, 11% e 0% de um núcleo | 4%, 5% e 0% |
+| Processador em `cena`, idem | 19%, 8% e 0% | 13%, 7% e 0% |
 
 - **Nada disto vale para um Mac de verdade.** A placa é a do computador que hospeda o runner, e o tempo varia com
-  o que mais ela faz: em quatro execuções, a mediana da compressão em 1080p foi de 17 a 28 ms.
+  o que mais ela faz: em cinco execuções, a mediana da compressão em 1080p foi de 17 a 28 ms.
 - `medir` não captura. `cena` captura uma janela simples que muda 120 vezes por segundo, e o programa gasta também
   para desenhá-la e conferir cada imagem.
 - A 30 por segundo, boa parte do tempo é a imagem mais nova à espera da vez.
 - O primeiro quadro demora mais, às vezes 0,5 s, enquanto o sistema abre o codificador.
 - Em 1080p a 60, na mesma medição, o codificador comum da placa levou 12,7 / 20,0 / 22,7 ms, e o de software,
   171 / 204 / 214 ms. O de software serve para não ficar sem imagem, mas o atraso se nota.
-- Depois de 2 s de rede parada, saíram os dois quadros que já tinham a vez, e o seguinte tinha 20 ms.
-- Depois de um quadro perdido, a imagem voltou em 68 ms.
+- Depois de 2 s de rede parada, saíram os dois quadros que já tinham a vez, e o seguinte tinha 47 ms.
+- Depois de um quadro perdido, a imagem voltou em 37 ms.
 - Uso da placa: não medido. O runner não o informa.
 
 ## Cópias
@@ -105,9 +105,10 @@ O tamanho e a cor da captura já saem do sistema como o codificador os quer (`42
 - **O macOS não deixa um programa fechar o seletor.** Ao desistir com ele aberto, ninguém mais ouve a
   resposta, e nada é capturado. Mas ele continua na tela até a pessoa cancelar ou escolher, e a interface
   deveria dizer isso. A API não tem como fechá-lo. Foi tentado, sem efeito: desativar o seletor, retirar quem o
-  ouve, limitar a zero as capturas, pedir de novo e até terminar o programa.
-- Encerrar para a captura e espera por ela, também na thread da interface. No ensaio levou de 6 a 47 ms,
-  e em 50 vezes seguidas a mediana foi 8 ms e o máximo, 21 ms. Se o sistema não responde, ela desiste em até 2 s.
+  ouve, limitar a zero as capturas, não permitir nenhum tipo de conteúdo, pedir de novo, ativar ou esconder o
+  programa, pôr uma janela nossa na frente e até terminar o programa.
+- Encerrar para a captura e espera por ela, também na thread da interface. No ensaio levou de 7 a 41 ms,
+  e em 50 vezes seguidas a mediana foi 9 ms e o máximo, 62 ms. Se o sistema não responde, ela desiste em até 2 s.
 - Enquanto a tela é mostrada, ela não apaga por falta de uso, porque isso encerraria a captura. O pedido
   aparece em `pmset -g assertions` como “Mostrando a tela a outro computador” e some no fim.
 - O lugar do monitor vem em cada imagem, e só vale se algum monitor aceso ocupa exatamente esse lugar. Durante
