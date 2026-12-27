@@ -1,0 +1,271 @@
+//! O seletor do sistema, onde a pessoa escolhe o que mostrar.
+//!
+//! Ele tem quatro hábitos que o Windows não documenta:
+//!
+//! - a janela-dona precisa estar à vista e na frente das outras. Se não está, ele termina sozinho em poucos
+//!   milissegundos, sem aparecer, como se a pessoa o tivesse fechado. Por isso a dona é uma janela sem tamanho, e
+//!   o seletor só é pedido quando ela chega à frente;
+//! - cancelar a operação ou destruir a dona não o fecha. Só a moldura dele, que é uma janela do Explorer, atende
+//!   a um pedido de fechar;
+//! - ele aparece no meio da dona. Ela fica no meio da janela deste programa, onde a pessoa está olhando;
+//! - pedido um segundo depois de outro fechar, ele às vezes vem vazio, e fica assim ou some sozinho. Nada é reaberto
+//!   aqui: acaba como uma desistência, e a pessoa pede de novo.
+
+use std::sync::Once;
+use std::sync::mpsc::{Sender, channel};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use kkvm_media::End;
+use windows::Foundation::IAsyncOperation;
+use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCapturePicker};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Shell::IInitializeWithWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
+    GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, MSG,
+    PostMessageW, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP, WM_CLOSE,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::{BOOL, HRESULT, HSTRING, Interface, Result, w};
+
+use super::library::Apartment;
+use super::share::{Line, end_of};
+
+/// Título da dona. O seletor o mostra no alto dele, depois de “Capturar com”.
+const TITLE: &str = "Kluser KVM";
+/// Há algo a ver: a pessoa respondeu, ou mandaram fechar.
+const LOOK: u32 = WM_APP;
+/// De quanto em quanto tempo olhar mesmo sem aviso, para abrir ou fechar assim que der.
+const AGAIN_MS: u32 = 50;
+/// Depois disto o seletor não vai mais fechar.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Abre o seletor e espera a pessoa.
+pub fn pick(line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
+    let _com = Apartment::enter().map_err(|e| end_of(&e))?;
+    let owner = Owner::new().map_err(|e| end_of(&e))?;
+    line.opens_picker(Some(owner.window));
+    let answer = owner.ask(line);
+    line.opens_picker(None);
+    answer
+}
+
+/// Faz a thread do seletor olhar se há o que fazer. Serve para qualquer thread.
+pub fn wake(owner: HWND) {
+    // SAFETY: só põe uma mensagem na fila. Se a janela já não existe, falha.
+    let _ = unsafe { PostMessageW(Some(owner), LOOK, WPARAM(0), LPARAM(0)) };
+}
+
+/// Janela-dona do seletor.
+struct Owner {
+    window: HWND,
+}
+
+/// Um seletor pedido ao sistema.
+struct Open {
+    /// O pedido vive até a resposta.
+    _asked: IAsyncOperation<GraphicsCaptureItem>,
+    /// Janela deste programa que estava na frente, e que volta a ficar.
+    front: HWND,
+    /// Molduras que já existiam, de outra cópia deste programa.
+    others: Vec<HWND>,
+}
+
+impl Owner {
+    fn new() -> Result<Self> {
+        static CLASS: Once = Once::new();
+        let class = w!("KluserKvmSeletor");
+        // SAFETY: a classe e a janela são deste módulo, com textos que vivem até o fim das chamadas.
+        unsafe {
+            let module = GetModuleHandleW(None)?.into();
+            CLASS.call_once(|| {
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(procedure),
+                    hInstance: module,
+                    lpszClassName: class,
+                    ..Default::default()
+                });
+            });
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class,
+                &HSTRING::from(TITLE),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(module),
+                None,
+            )?;
+            SetTimer(Some(window), 1, AGAIN_MS, None);
+            Ok(Self { window })
+        }
+    }
+
+    /// Atende a janela até a pessoa responder ou alguém mandar parar.
+    fn ask(&self, line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
+        let (tell, answers) = channel();
+        let mut open: Option<Open> = None;
+        let mut stopping: Option<Instant> = None;
+        let mut message = MSG::default();
+        let answer = loop {
+            if line.is_stopped() {
+                let since = *stopping.get_or_insert_with(Instant::now);
+                match &open {
+                    // O seletor pode ainda estar aparecendo: repete até ele responder.
+                    Some(open) if since.elapsed() < PATIENCE => open.close(),
+                    _ => return Err(End::Cancelled),
+                }
+            } else if open.is_none()
+                && let Some(front) = self.come_forward()
+            {
+                let others = frames();
+                let asked = self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
+                open = Some(Open {
+                    _asked: asked,
+                    front,
+                    others,
+                });
+            }
+            // SAFETY: a mensagem é nossa, e a fila é a desta thread.
+            unsafe {
+                if !GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    return Err(End::Failed);
+                }
+                DispatchMessageW(&message);
+            }
+            if let Ok(answer) = answers.try_recv() {
+                break answer;
+            }
+        };
+        if let Some(open) = open {
+            // Quem encerrou só volta quando não há mais nada à vista.
+            while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
+                sleep(Duration::from_millis(5));
+            }
+            // SAFETY: devolve o teclado à janela que o tinha. Se ela já não existe, falha.
+            let _ = unsafe { SetForegroundWindow(open.front) };
+        }
+        match answer {
+            // Uma escolha feita enquanto alguém mandava parar não vale.
+            _ if line.is_stopped() => Err(End::Cancelled),
+            // Sem escolha, o sistema devolve nada, sem erro.
+            Err(e) if e.code() == HRESULT(0) => Err(End::Cancelled),
+            answer => answer.map_err(|e| end_of(&e)),
+        }
+    }
+
+    fn open_picker(
+        &self,
+        tell: Sender<Result<GraphicsCaptureItem>>,
+    ) -> Result<IAsyncOperation<GraphicsCaptureItem>> {
+        let picker = GraphicsCapturePicker::new()?;
+        // SAFETY: a janela é desta thread e vive mais que o seletor.
+        unsafe {
+            picker
+                .cast::<IInitializeWithWindow>()?
+                .Initialize(self.window)
+        }?;
+        // Um número, porque o tipo não muda de thread.
+        let window = self.window.0 as isize;
+        let asked = picker.PickSingleItemAsync()?;
+        asked.when(move |answer| {
+            let _ = tell.send(answer);
+            wake(HWND(window as *mut _));
+        })?;
+        Ok(asked)
+    }
+
+    /// Põe a dona na frente, no meio da janela que a pessoa está usando, e devolve essa janela. `None` enquanto
+    /// ela não é deste programa: o Windows não deixa tomar a frente de outro, e o seletor espera a pessoa voltar.
+    fn come_forward(&self) -> Option<HWND> {
+        // SAFETY: chamadas sobre a nossa janela, e perguntas sobre a que está na frente.
+        unsafe {
+            let front = GetForegroundWindow();
+            let (mut process, mut place) = (0, RECT::default());
+            GetWindowThreadProcessId(front, Some(&mut process));
+            if process != GetCurrentProcessId() {
+                return None;
+            }
+            GetWindowRect(front, &mut place).ok()?;
+            let x = i32::midpoint(place.left, place.right);
+            let y = i32::midpoint(place.top, place.bottom);
+            let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            SetWindowPos(self.window, None, x, y, 0, 0, how).ok()?;
+            let _ = SetForegroundWindow(self.window);
+            if GetForegroundWindow() == self.window {
+                return Some(front);
+            }
+            let _ = ShowWindow(self.window, SW_HIDE);
+            None
+        }
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        // SAFETY: a janela é desta thread, porque `Owner` não sai dela.
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
+}
+
+impl Open {
+    fn frames(&self) -> impl Iterator<Item = HWND> {
+        let all = frames().into_iter();
+        all.filter(|frame| !self.others.contains(frame))
+    }
+
+    fn is_shown(&self) -> bool {
+        self.frames().next().is_some()
+    }
+
+    fn close(&self) {
+        for frame in self.frames() {
+            // SAFETY: só põe uma mensagem na fila da moldura do nosso seletor.
+            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
+/// Molduras de seletores com a nossa dona. O título delas leva o da dona, e o resto muda com o idioma.
+pub fn frames() -> Vec<HWND> {
+    unsafe extern "system" fn add(window: HWND, to: LPARAM) -> BOOL {
+        let (mut class, mut title) = ([0; 64], [0; 256]);
+        // SAFETY: `to` é a lista de `frames`, que espera a enumeração.
+        unsafe {
+            let length = GetClassNameW(window, &mut class) as usize;
+            if String::from_utf16_lossy(&class[..length]) == "ApplicationFrameWindow" {
+                let length = GetWindowTextW(window, &mut title) as usize;
+                if String::from_utf16_lossy(&title[..length]).contains(TITLE) {
+                    (*(to.0 as *mut Vec<HWND>)).push(window);
+                }
+            }
+        }
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    // SAFETY: a função só usa a lista durante esta chamada.
+    let _ = unsafe { EnumWindows(Some(add), LPARAM((&raw mut all) as isize)) };
+    all
+}
+
+unsafe extern "system" fn procedure(
+    window: HWND,
+    message: u32,
+    first: WPARAM,
+    second: LPARAM,
+) -> LRESULT {
+    match message {
+        // Só este módulo fecha a dona.
+        WM_CLOSE => LRESULT(0),
+        // SAFETY: repassa ao sistema o que ele mandou.
+        _ => unsafe { DefWindowProcW(window, message, first, second) },
+    }
+}

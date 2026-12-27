@@ -1,0 +1,167 @@
+@@ sessao-nao-fecha | src/win/capture.rs | capture:: share::encerrar
+<<<
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+
+===
+
+>>>
+@@ fila-nao-acorda | src/win/capture.rs | capture::fechar
+<<<
+            state.closed = true;
+
+===
+
+>>>
+@@ sem-inscricao | src/win/capture.rs | capture::a_janela_que share::a_janela_que
+<<<
+        let notice = item.Closed(&ignore)?;
+
+===
+        let notice = 0;
+        let _ = ignore;
+
+>>>
+@@ some-so-pelo-tamanho-errado | src/win/capture.rs | capture::a_janela_que share::a_janela_que
+<<<
+monitors::size(&self.item).is_none() && name
+===
+false && name
+>>>
+@@ hora-de-agora | src/win/capture.rs | capture:: share::
+<<<
+    now.checked_sub(age).unwrap_or(now)
+
+===
+    let _ = age;
+    now
+
+>>>
+@@ esquece-nada | src/win/share.rs | share::o_monitor
+<<<
+            stage.forget();
+
+===
+
+>>>
+@@ lugar-nao-muda | src/win/share.rs | share::o_monitor
+<<<
+            outlet.chosen(place.area);
+            stage.forget();
+
+===
+            stage.forget();
+
+>>>
+@@ captura-antes-da-vez | src/win/share.rs | share::antes_da_vez
+<<<
+    let mut next = outlet.turn();
+    if next.is_none() {
+        return Ok(());
+    }
+    let _pace = Pace::keep();
+    let gpu = card().map_err(|e| end_of(&e))?;
+    let mut stage = Stage::open(gpu, &source, line, &place)?;
+
+===
+    let gpu = card().map_err(|e| end_of(&e))?;
+    let mut stage = Stage::open(gpu, &source, line, &place)?;
+    let mut next = outlet.turn();
+    if next.is_none() {
+        return Ok(());
+    }
+
+>>>
+@@ encerrar-espera-a-thread | src/win/share.rs | share::encerrar
+<<<
+            capture.close();
+
+===
+            let _ = capture;
+
+>>>
+@@ abre-depois-de-parar | src/win/share.rs | share::a_captura_que_abre
+<<<
+        !state.is_stopped
+
+===
+        true
+
+>>>
+@@ chave-espera | src/win/share.rs | share::a_tela_parada
+<<<
+            Some(_) if key => Duration::ZERO,
+
+===
+
+>>>
+@@ parada-nao-repete | src/win/share.rs | share::a_tela_parada
+<<<
+                (News::Nothing, Some((shot, _))) => return Ok(shot.content),
+
+===
+                (News::Nothing, Some(_)) => {}
+
+>>>
+@@ luz-nao-muda | src/win/share.rs | share::a_tela_sai
+<<<
+        } else if stage.light.changes(&place) {
+
+===
+        } else if stage.light.changes(&place) && false {
+
+>>>
+@@ nao-cresce | src/win/share.rs | share::a_janela_esticada
+<<<
+        if content.0 > width || content.1 > height {
+
+===
+        if content.0 > width && false || content.1 > height && false {
+
+>>>
+@@ desligado-continua | src/win/share.rs | share::o_monitor
+<<<
+ok_or(End::SourceGone)?;
+        Ok(std::mem::replace(&mut self.area, area) != area)
+===
+unwrap_or(None);
+        Ok(std::mem::replace(&mut self.area, area) != area)
+>>>
+@@ sem-taxa | src/win/encoder.rs | share::a_qualidade codec::a_taxa
+<<<
+            encoder.tune(quality.bitrate);
+
+===
+
+>>>
+@@ taxa-ignorada | src/win/encoder.rs | codec::a_taxa
+<<<
+        if bitrate != self.bitrate {
+
+===
+        if bitrate != self.bitrate && false {
+
+>>>
+@@ tamanho-ignorado | src/win/encoder.rs | share::a_qualidade share::a_janela_esticada
+<<<
+Some(encoder) if encoder.size == size => (encoder, false),
+===
+Some(encoder) => (encoder, false),
+>>>
+@@ placa-parada-encerra | src/win/encoder.rs | fake::a_placa
+<<<
+                Err(_) if encoder.is_of_card => self.is_card_out = true,
+
+===
+                Err(_) if encoder.is_of_card && false => self.is_card_out = true,
+
+>>>
+@@ novo-sem-chave | src/win/encoder.rs | fake::a_placa share::a_qualidade share::a_janela_esticada
+<<<
+            match encoder.press(gpu, image, key || is_new) {
+
+===
+            let _ = is_new;
+            match encoder.press(gpu, image, key) {
+
+>>>
