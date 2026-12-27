@@ -26,7 +26,7 @@ use reis::event::{Connection, Device, DeviceCapability, EiEvent, Region};
 use rustix::time::{ClockId, clock_gettime};
 use tokio::time::timeout;
 
-use super::portal::{Portal, REMOTE_DESKTOP, REMOTE_DESKTOP_WITH_EIS, refused};
+use super::portal::{Portal, REMOTE_DESKTOP, refused};
 use super::stream::{SETUP_LIMIT, Stream, does};
 use crate::detect::Environment;
 use crate::session;
@@ -325,17 +325,17 @@ impl Stage {
     }
 
     /// Acompanha os dispositivos.
-    fn follow(&self, event: EiEvent) -> Result<(), DeviceError> {
+    fn follow(&self, event: Option<EiEvent>) -> Result<(), DeviceError> {
         let mut set = self.lock();
         match event {
-            EiEvent::DeviceResumed(resumed) => set.devices.push(Live {
+            Some(EiEvent::DeviceResumed(resumed)) => set.devices.push(Live {
                 device: resumed.device,
                 emulating: false,
                 held: Vec::new(),
             }),
-            EiEvent::DevicePaused(paused) => set.remove(&paused.device)?,
-            EiEvent::DeviceRemoved(removed) => set.remove(&removed.device)?,
-            EiEvent::SeatRemoved(_) => return Err(DeviceError::Lost),
+            Some(EiEvent::DevicePaused(paused)) => set.remove(&paused.device)?,
+            Some(EiEvent::DeviceRemoved(removed)) => set.remove(&removed.device)?,
+            Some(EiEvent::SeatRemoved(_)) => return Err(DeviceError::Lost),
             _ => return Ok(()),
         }
         drop(set);
@@ -452,7 +452,7 @@ struct Open {
 
 impl Open {
     async fn ask(environment: &Environment) -> Result<Self, DeviceError> {
-        let portal = Portal::open(environment, REMOTE_DESKTOP, REMOTE_DESKTOP_WITH_EIS).await?;
+        let portal = Portal::open(environment, &REMOTE_DESKTOP).await?;
         let remote = RemoteDesktop::with_connection(portal.bus.clone())
             .await
             .map_err(refused)?;
@@ -483,7 +483,7 @@ impl Open {
     async fn follow(&mut self, stage: &Stage) -> Result<Infallible, DeviceError> {
         stage.lock().connection = Some(self.stream.connection().clone());
         timeout(SETUP_LIMIT, async {
-            // Espera também pelos anúncios restantes, para saber se há posição absoluta.
+            // Espera também pelo que ainda está a caminho, para saber se há posição absoluta.
             while !(self.stream.settled() && stage.ready()) {
                 stage.follow(self.stream.next().await?)?;
             }

@@ -122,7 +122,7 @@ struct Bound {
 
 impl Bound {
     async fn ask(environment: &Environment) -> Result<Self, DeviceError> {
-        let portal = Portal::open(environment, GLOBAL_SHORTCUTS, 1).await?;
+        let portal = Portal::open(environment, &GLOBAL_SHORTCUTS).await?;
         let shortcuts = GlobalShortcuts::with_connection(portal.bus.clone())
             .await
             .map_err(refused)?;

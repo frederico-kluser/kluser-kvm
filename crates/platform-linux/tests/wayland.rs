@@ -231,8 +231,6 @@ fn so_comeca_quando_portal_e_fluxo_falam_da_mesma_ativacao() {
             stream.activate(7);
         } else {
             stream.activate(7);
-            stream.key(KEY_A, true);
-            stream.key(KEY_A, false);
             desktop.tell("Activated", Some(7));
         }
         log.engaged();
@@ -521,21 +519,27 @@ fn concessao_incompleta_nao_arma() {
             DeviceError::Lost,
         ),
     ];
-    for version in [1, 2] {
+    let check = |version, name: &str, script: &Script, error| {
+        let script = Script {
+            capture: Some(version),
+            ..script.clone()
+        };
+        let Some((desktop, _capture, log)) = capture(script) else {
+            return;
+        };
+        assert_eq!(log.lost(), error, "{name}, versão {version}");
+        let (heard, _) = desktop.heard.until(&Heard::Left);
+        assert!(!heard.contains(&Heard::Enabled), "{name}: {heard:?}");
+        assert!(log.rest().is_empty());
+    };
+    // Ao mesmo tempo, porque alguns casos esperam o prazo do fluxo vencer.
+    std::thread::scope(|scope| {
         for (name, script, error) in &cases {
-            let script = Script {
-                capture: Some(version),
-                ..script.clone()
-            };
-            let Some((desktop, _capture, log)) = capture(script) else {
-                return;
-            };
-            assert_eq!(log.lost(), *error, "{name}, versão {version}");
-            let (heard, _) = desktop.heard.until(&Heard::Left);
-            assert!(!heard.contains(&Heard::Enabled), "{name}: {heard:?}");
-            assert!(log.rest().is_empty());
+            for version in [1, 2] {
+                scope.spawn(move || check(version, name, script, *error));
+            }
         }
-    }
+    });
 }
 
 #[test]
@@ -884,6 +888,8 @@ fn dispositivo_que_some_de_vez_recusa_e_encerra() {
     let stream = desktop.stream();
     injector.button(1, Phase::Down).unwrap();
     stream.remove(Kind::Keyboard);
+    stream.remove(Kind::Absolute);
+    until("remoção percebida", || injector.monitors().is_empty());
     assert_eq!(
         injector.key(A, Phase::Down, false),
         Err(InjectError::Rejected)
@@ -994,6 +1000,9 @@ fn fim_do_outro_lado_interrompe_a_aplicacao() {
         desktop.did.until(&Did::Key(KEY_A, true));
         end(&desktop, &desktop.stream());
         desktop.did.until(&Did::Gone);
+        if name != "portal caiu" {
+            desktop.heard.until(&Heard::Left);
+        }
         for key in [A, B] {
             let result = injector.key(key, Phase::Down, false);
             assert_eq!(result, Err(InjectError::Lost), "{name}");

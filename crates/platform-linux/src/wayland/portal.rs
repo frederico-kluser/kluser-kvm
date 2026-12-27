@@ -3,7 +3,7 @@
 use ashpd::PortalError;
 use ashpd::desktop::{Session, SessionPortal};
 use futures_util::StreamExt;
-use kkvm_platform::DeviceError;
+use kkvm_platform::{DeviceError, Missing};
 use zbus::message::Type;
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
@@ -11,15 +11,36 @@ use super::GOODBYE;
 use crate::bus;
 use crate::detect::Environment;
 
-pub(super) const INPUT_CAPTURE: &str = "org.freedesktop.portal.InputCapture";
-pub(super) const REMOTE_DESKTOP: &str = "org.freedesktop.portal.RemoteDesktop";
-pub(super) const GLOBAL_SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
+/// O que o adaptador precisa de uma interface do portal.
+pub(super) struct Needs {
+    interface: &'static str,
+    /// Primeira versão que serve.
+    oldest: u32,
+    /// Propriedade com os dispositivos oferecidos, onde ela existe.
+    devices: Option<&'static str>,
+}
 
-/// Primeira versão do RemoteDesktop que entrega o fluxo EIS.
-pub(super) const REMOTE_DESKTOP_WITH_EIS: u32 = 2;
+pub(super) const INPUT_CAPTURE: Needs = Needs {
+    interface: "org.freedesktop.portal.InputCapture",
+    oldest: 1,
+    devices: Some("SupportedCapabilities"),
+};
+
+/// A versão 2 foi a primeira a entregar o fluxo EIS.
+pub(super) const REMOTE_DESKTOP: Needs = Needs {
+    interface: "org.freedesktop.portal.RemoteDesktop",
+    oldest: 2,
+    devices: Some("AvailableDeviceTypes"),
+};
+
+pub(super) const GLOBAL_SHORTCUTS: Needs = Needs {
+    interface: "org.freedesktop.portal.GlobalShortcuts",
+    oldest: 1,
+    devices: None,
+};
 
 /// Os dois portais de entrada numeram os dispositivos do mesmo jeito: teclado 1, ponteiro 2.
-pub(super) const KEYBOARD_AND_POINTER: u32 = 1 | 2;
+const KEYBOARD_AND_POINTER: u32 = 1 | 2;
 
 const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -32,10 +53,25 @@ pub(super) async fn connect(environment: &Environment) -> Result<Connection, Dev
     bus::connect(address).await.ok_or(DeviceError::Unsupported)
 }
 
-/// Lê uma propriedade numérica. `None` quando ninguém oferece a interface.
-pub(super) async fn property(bus: &Connection, interface: &str, name: &str) -> Option<u32> {
-    let portal = bus::object(bus, DESKTOP, PATH, interface).await?;
-    portal.get_property(name).await.ok()
+impl Needs {
+    /// Versão que o desktop oferece, ou o que falta nela. Só lê propriedades, o que também faz o
+    /// barramento iniciar o portal.
+    pub(super) async fn offered(&self, bus: &Connection) -> Result<u32, Missing> {
+        let portal = bus::object(bus, DESKTOP, PATH, self.interface).await;
+        let portal = portal.ok_or(Missing::PortalInterface)?;
+        let version = portal.get_property::<u32>("version").await;
+        let version = version.map_err(|_| Missing::PortalInterface)?;
+        if version < self.oldest {
+            return Err(Missing::PortalVersion);
+        }
+        if let Some(devices) = self.devices {
+            let devices = portal.get_property::<u32>(devices).await.unwrap_or(0);
+            if devices & KEYBOARD_AND_POINTER != KEYBOARD_AND_POINTER {
+                return Err(Missing::PortalInterface);
+            }
+        }
+        Ok(version)
+    }
 }
 
 /// Uma conexão com o portal e os sinais que ele manda só para ela.
@@ -50,18 +86,14 @@ pub(super) struct Portal {
 }
 
 impl Portal {
-    /// Abre a conversa, se o portal oferece `interface` ao menos na versão `oldest`.
+    /// Abre a conversa, se o portal tem o que é preciso.
     pub(super) async fn open(
         environment: &Environment,
-        interface: &str,
-        oldest: u32,
+        needs: &Needs,
     ) -> Result<Self, DeviceError> {
         let bus = connect(environment).await?;
-        // Ler a versão também faz o barramento iniciar o portal.
-        let version = property(&bus, interface, "version").await;
-        let version = version
-            .filter(|version| *version >= oldest)
-            .ok_or(DeviceError::Unsupported)?;
+        let version = needs.offered(&bus).await;
+        let version = version.map_err(|_| DeviceError::Unsupported)?;
         let (signals, owner) = subscribe(&bus).await.map_err(|_| DeviceError::Lost)?;
         Ok(Self {
             bus,

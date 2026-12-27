@@ -160,7 +160,7 @@ struct Armed {
 
 impl Armed {
     async fn open(environment: &Environment) -> Result<Self, DeviceError> {
-        let portal = Portal::open(environment, INPUT_CAPTURE, 1).await?;
+        let portal = Portal::open(environment, &INPUT_CAPTURE).await?;
         let capture = InputCapture::with_connection(portal.bus.clone())
             .await
             .map_err(refused)?;
@@ -250,7 +250,7 @@ impl Armed {
                     }
                     None
                 }
-                event = self.stream.next() => Some(event?),
+                event = self.stream.next() => event?,
                 () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                     return Err(DeviceError::Lost);
                 }
@@ -374,7 +374,7 @@ impl Armed {
 async fn devices(stream: &mut Stream) -> Result<(), DeviceError> {
     let (mut keyboard, mut pointer) = (false, false);
     while !(keyboard && pointer) {
-        if let EiEvent::DeviceResumed(resumed) = stream.next().await? {
+        if let Some(EiEvent::DeviceResumed(resumed)) = stream.next().await? {
             keyboard |= does(&resumed.device, KEYBOARD);
             pointer |= does(&resumed.device, POINTER);
         }

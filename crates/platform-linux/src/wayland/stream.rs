@@ -25,7 +25,8 @@ pub(super) struct Stream {
     events: EiEventConverter,
     role: ContextType,
     wanted: &'static [DeviceCapability],
-    settled: Rc<Cell<bool>>,
+    /// Quantas perguntas o compositor ainda não respondeu.
+    unanswered: Rc<Cell<u32>>,
 }
 
 impl Stream {
@@ -48,7 +49,7 @@ impl Stream {
             socket,
             role,
             wanted,
-            settled: Rc::default(),
+            unanswered: Rc::default(),
         })
     }
 
@@ -56,46 +57,58 @@ impl Stream {
         self.events.connection()
     }
 
-    /// Se o compositor já anunciou tudo o que tinha para o que foi pedido.
+    /// Se o compositor já reagiu a tudo o que foi pedido: nenhum dispositivo está a caminho.
     pub(super) fn settled(&self) -> bool {
-        self.settled.get()
+        self.unanswered.get() == 0
     }
 
-    /// Próximo evento. Falha quando o compositor encerra. Desistir da espera não perde nada.
-    pub(super) async fn next(&mut self) -> Result<EiEvent, DeviceError> {
+    /// Próximo evento, ou `None` quando só mudou [`Self::settled`]. Falha quando o compositor
+    /// encerra. Desistir da espera não perde nada.
+    pub(super) async fn next(&mut self) -> Result<Option<EiEvent>, DeviceError> {
         loop {
-            let Some(event) = self.events.next_event() else {
-                let event = self.socket.receive().await?;
-                self.events
-                    .handle_event(event)
-                    .map_err(|_| DeviceError::Lost)?;
-                continue;
-            };
-            match &event {
-                EiEvent::SeatAdded(added) => {
-                    let wanted = self.wanted.iter().copied().collect();
-                    added.seat.bind_capabilities(wanted);
-                    let done = self.connection().connection().sync(1);
-                    let settled = Rc::clone(&self.settled);
-                    self.events
-                        .add_callback_handler(done, move |_| settled.set(true));
-                    self.flush()?;
-                }
-                EiEvent::DeviceAdded(added) if self.role == ContextType::Sender => {
-                    let device = added.device.device();
-                    if device.version() >= DEVICE_WITH_READY {
-                        device.ready();
-                        self.flush()?;
-                    }
-                }
-                EiEvent::Disconnected(_) => return Err(DeviceError::Lost),
-                _ => {}
+            if let Some(event) = self.events.next_event() {
+                self.react(&event)?;
+                return Ok(Some(event));
             }
-            return Ok(event);
+            let event = self.socket.receive().await?;
+            let unanswered = self.unanswered.get();
+            self.events
+                .handle_event(event)
+                .map_err(|_| DeviceError::Lost)?;
+            if self.unanswered.get() < unanswered {
+                return Ok(None);
+            }
         }
     }
 
-    fn flush(&self) -> Result<(), DeviceError> {
+    /// Faz a parte do protocolo que não interessa a quem usa o fluxo.
+    fn react(&mut self, event: &EiEvent) -> Result<(), DeviceError> {
+        match event {
+            EiEvent::SeatAdded(added) => {
+                let wanted = self.wanted.iter().copied().collect();
+                added.seat.bind_capabilities(wanted);
+                self.ask()
+            }
+            EiEvent::DeviceAdded(added) if self.role == ContextType::Sender => {
+                let device = added.device.device();
+                if device.version() >= DEVICE_WITH_READY {
+                    device.ready();
+                }
+                // Só depois da confirmação o compositor libera o dispositivo.
+                self.ask()
+            }
+            EiEvent::Disconnected(_) => Err(DeviceError::Lost),
+            _ => Ok(()),
+        }
+    }
+
+    /// Pergunta algo que o compositor só responde depois de tratar o que veio antes.
+    fn ask(&mut self) -> Result<(), DeviceError> {
+        let answer = self.connection().connection().sync(1);
+        let unanswered = Rc::clone(&self.unanswered);
+        unanswered.set(unanswered.get() + 1);
+        self.events
+            .add_callback_handler(answer, move |_| unanswered.set(unanswered.get() - 1));
         self.connection().flush().map_err(|_| DeviceError::Lost)
     }
 }
