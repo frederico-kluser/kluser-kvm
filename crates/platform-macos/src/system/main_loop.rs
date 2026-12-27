@@ -1,6 +1,6 @@
 //! A thread principal: é ela que recebe o atalho global e os avisos da sessão.
 
-use super::{hotkey, session};
+use super::{ffi, hotkey, session};
 use block2::RcBlock;
 use kkvm_platform::Platform;
 use objc2::MainThreadMarker;
@@ -26,6 +26,8 @@ pub(crate) fn run(body: impl FnOnce(Box<dyn Platform>) -> i32 + Send + 'static) 
     let observers = session::Observers::new(main);
     let worker = std::thread::spawn(move || {
         let _quit = Quit;
+        // Quem usa a plataforma está no caminho de cada tecla.
+        ffi::be_interactive();
         body(platform)
     });
     app.run();

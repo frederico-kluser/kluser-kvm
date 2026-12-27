@@ -30,7 +30,10 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 10] = [
+const OTHERS: [(&str, Scenario); 13] = [
+    ("x-atalhos-fisicos", crate::provisorio::atalhos_fisicos),
+    ("x-telas", crate::provisorio::telas),
+    ("x-geometria", crate::provisorio::geometria),
     ("x-custo", crate::provisorio::custo),
     ("x-atalhos", crate::provisorio::atalhos),
     ("x-midia", crate::provisorio::midia),
@@ -114,12 +117,15 @@ const fn key(usage: u16) -> KeyUsage {
 
 const A: (KeyUsage, u16) = (key(0x04), 0x00);
 const B: (KeyUsage, u16) = (key(0x05), 0x0B);
-const D: (KeyUsage, u16) = (key(0x07), 0x02);
+pub const D: (KeyUsage, u16) = (key(0x07), 0x02);
 const F8: (KeyUsage, u16) = (key(0x41), 0x64);
 const F9: (KeyUsage, u16) = (key(0x42), 0x65);
 const SHIFT: (KeyUsage, u16) = (key(0xE1), 0x38);
+pub const COMMAND: (KeyUsage, u16) = (key(0xE3), 0x37);
+pub const TAB: (KeyUsage, u16) = (key(0x2B), 0x30);
+pub const SPACE: (KeyUsage, u16) = (key(0x2C), 0x31);
 
-fn cursor() -> (f64, f64) {
+pub fn cursor() -> (f64, f64) {
     let event = CGEvent::new(None).expect("evento");
     let at = CGEvent::location(Some(&event));
     (at.x, at.y)
@@ -214,6 +220,15 @@ pub fn control(capture: &mut dyn Capture, guard: &Arc<Guard>) {
     assert!(guard.gate.engage());
 }
 
+/// Sai pela tecla e espera o uso local voltar por inteiro.
+pub fn leave(capture: &mut dyn Capture, guard: &Guard, hardware: Hardware) {
+    hardware.tap(F8.1);
+    until("saída", || guard.gate.exit_cause().is_some());
+    capture.release();
+    until("cauda vazia", || guard.gate.tail_finished());
+    capture.stop();
+}
+
 /// Leva o ponteiro a um lugar da tela e espera ele chegar.
 pub fn go(inject: &mut dyn Injector, to: (f64, f64)) {
     let from = cursor();
@@ -268,6 +283,11 @@ fn captura(platform: Box<dyn Platform>) {
     hardware.modifier(SHIFT.1, 0x2_0002);
     hardware.tap(B.1);
     hardware.modifier(SHIFT.1, 0);
+    // Troca de aplicativo e busca: capturados, não acontecem aqui.
+    hardware.modifier(COMMAND.1, 0x10_0008);
+    hardware.tap(TAB.1);
+    hardware.tap(SPACE.1);
+    hardware.modifier(COMMAND.1, 0);
     for button in [0, 1] {
         hardware.button(button, true);
         hardware.button(button, false);
@@ -301,11 +321,13 @@ fn captura(platform: Box<dyn Platform>) {
     assert_eq!(
         summary,
         [
-            "efetiva", "4+", "4-", "e1+", "5+", "5-", "e1-", "b1+", "b1-", "b2+", "b2-", "cd+",
-            "cd-", "roda 120"
+            "efetiva", "4+", "4-", "e1+", "5+", "5-", "e1-", "e3+", "2b+", "2b-", "2c+", "2c-",
+            "e3-", "b1+", "b1-", "b2+", "b2-", "cd+", "cd-", "roda 120"
         ]
     );
     assert_eq!(cursor(), before, "o cursor saiu do lugar");
+    // Tempo de sobra para um atalho do sistema aparecer.
+    sleep(Duration::from_millis(500));
     untouched(&lab, mark);
     println!(
         "controle: {} transições e {STEPS} movimentos capturados, nenhum visto pela janela",

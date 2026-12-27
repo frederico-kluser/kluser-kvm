@@ -1,10 +1,12 @@
-//! O que é aplicado chega a um editor de verdade.
+//! O que é aplicado chega a um editor de verdade, e o que é capturado não o altera.
 //!
 //! Abre uma cópia do TextEdit com um arquivo temporário e usa a área de transferência. Supõe o
 //! layout US, em que Option+C é ç e Option com N ou E espera a letra do acento.
 
-use crate::cenarios::{go, injector, until};
+use crate::cenarios::{COMMAND, D, Guard, control, go, injector, leave, until};
+use crate::fisico::Hardware;
 use crate::janela::{bring_forward, front};
+use kkvm_guard::Captured;
 use kkvm_platform::{Injector, KeyUsage, Phase, Platform};
 use objc2_core_foundation::{CFRange, CFRetained, CFString, CFType, CGRect};
 use std::ffi::c_void;
@@ -140,7 +142,7 @@ fn press(inject: &mut dyn Injector, held: Option<u16>, usage: u16) {
 }
 
 const OPTION: Option<u16> = Some(0xE2);
-const COMMAND: Option<u16> = Some(0xE3);
+const CMD: Option<u16> = Some(0xE3);
 const A: u16 = 0x04;
 const C: u16 = 0x06;
 const E: u16 = 0x08;
@@ -148,8 +150,12 @@ const N: u16 = 0x11;
 const O: u16 = 0x12;
 const V: u16 = 0x19;
 const RIGHT: u16 = 0x4F;
+// Códigos do macOS, para o teclado simulado.
+const CUT: u16 = 0x07;
+const DELETE: u16 = 0x33;
 
-/// Cedilha, til, agudo, atalhos, duplo clique e arraste, lidos de volta pela acessibilidade.
+/// Cedilha, til, agudo, atalhos, duplo clique e arraste, lidos de volta pela acessibilidade. Depois,
+/// o controle de outro computador com o editor na frente.
 pub fn editor(platform: Box<dyn Platform>) {
     const TEXT: &str = "AXValue";
     const SELECTION: &str = "AXSelectedText";
@@ -169,13 +175,13 @@ pub fn editor(platform: Box<dyn Platform>) {
     }
     editor.expect(TEXT, "açãoé");
 
-    press(inject, COMMAND, A);
+    press(inject, CMD, A);
     // 12 34
     for usage in [0x1E, 0x1F, 0x2C, 0x20, 0x21] {
         press(inject, None, usage);
     }
     editor.expect(TEXT, "12 34");
-    for (held, usage) in [(COMMAND, A), (COMMAND, C), (None, RIGHT), (COMMAND, V)] {
+    for (held, usage) in [(CMD, A), (CMD, C), (None, RIGHT), (CMD, V)] {
         press(inject, held, usage);
     }
     editor.expect(TEXT, "12 3412 34");
@@ -190,4 +196,30 @@ pub fn editor(platform: Box<dyn Platform>) {
     go(inject, editor.before(2));
     inject.button(1, Phase::Up).expect("botão");
     editor.expect(SELECTION, "12");
+
+    let hardware = Hardware::open();
+    let mut capture = platform.capture().expect("captura");
+    let (guard, mut reader) = Guard::new();
+    control(&mut *capture, &guard);
+    hardware.tap(D.1);
+    // Recortar, apagar e clicar: qualquer um mudaria o texto ou a seleção.
+    hardware.modifier(COMMAND.1, 0x10_0008);
+    hardware.tap(CUT);
+    hardware.modifier(COMMAND.1, 0);
+    hardware.tap(DELETE);
+    hardware.button(0, true);
+    hardware.button(0, false);
+    let mut edges = 0;
+    until("tudo capturado", || {
+        reader.drain(&mut |c| {
+            edges += u32::from(matches!(c, Captured::Key { .. } | Captured::Button { .. }));
+        });
+        edges == 10
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    editor.expect(TEXT, "12 3412 34");
+    editor.expect(SELECTION, "12");
+    leave(&mut *capture, &guard, hardware);
+    hardware.tap(D.1);
+    editor.expect(TEXT, "d 3412 34");
 }

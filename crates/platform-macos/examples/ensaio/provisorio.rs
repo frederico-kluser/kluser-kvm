@@ -1,14 +1,19 @@
 //! PROVISÓRIO: fatos que só dá para medir em uma máquina descartável. Sai antes da revisão.
 
-use crate::cenarios::{Guard, Stop, control, go, injector, until};
+use crate::cenarios::{
+    COMMAND, Guard, SPACE, Stop, TAB, control, cursor, go, injector, leave, until,
+};
+use crate::fisico::Hardware;
 use crate::janela::{Lab, front};
 use kkvm_platform::{Cancel, Function, Injector, KeyUsage, Phase, Platform};
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
-    CGDisplayIsAsleep, CGEvent, CGEventSource, CGEventSourceStateID, CGMainDisplayID,
+    CGDisplayCopyAllDisplayModes, CGDisplayCopyDisplayMode, CGDisplayIsAsleep, CGDisplayMode,
+    CGDisplaySetDisplayMode, CGEvent, CGEventSource, CGEventSourceStateID, CGMainDisplayID,
     CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
-use std::process::Command;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -71,6 +76,130 @@ pub fn custo(_: Box<dyn Platform>) {
         std::hint::black_box(CGSessionCopyCurrentDictionary());
     }
     println!("sessão: {:?}", start.elapsed() / 2_000);
+}
+
+/// Uma segunda tela, virtual, à esquerda da principal e com o dobro de pixels por ponto.
+pub fn telas(platform: Box<dyn Platform>) {
+    let program = std::env::var("KKVM_TELAS").expect("auxiliar");
+    let mut helper = Command::new(program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("auxiliar");
+    let mut lines = BufReader::new(helper.stdout.take().expect("saída")).lines();
+    let mut until_line = |wanted: &str| {
+        for line in lines.by_ref().map_while(Result::ok) {
+            println!("  auxiliar: {line}");
+            if line == wanted {
+                return;
+            }
+        }
+    };
+    until_line("pronto");
+    let lab = Lab::open();
+    let mut inject = injector(&*platform);
+    let screens = inject.monitors();
+    println!("telas: {screens:?}");
+    go(&mut *inject, (400.0, 300.0));
+    // Atravessa a divisa em passos, como um mouse.
+    for _ in 0..20 {
+        inject.move_by(-40 * 256, 0).expect("passo");
+    }
+    sleep(Duration::from_millis(200));
+    println!("atravessou de 400,300 com -800 pontos: {:?}", cursor());
+    inject.move_by(-100_000 * 256, 0).expect("borda");
+    sleep(Duration::from_millis(200));
+    println!("borda esquerda: {:?}", cursor());
+    for screen in &screens {
+        let half = u32::MAX / 2;
+        println!(
+            "meio de {}: {:?}",
+            screen.index,
+            inject.move_to(screen.index, half, half)
+        );
+        sleep(Duration::from_millis(200));
+        println!("  cursor: {:?}", cursor());
+    }
+    let hardware = Hardware::open();
+    let mut capture = platform.capture().expect("captura");
+    for screen in &screens {
+        let half = u32::MAX / 2;
+        let _ = inject.move_to(screen.index, half, half);
+        sleep(Duration::from_millis(200));
+        let before = cursor();
+        let (guard, mut reader) = Guard::new();
+        control(&mut *capture, &guard);
+        for _ in 0..40 {
+            hardware.motion(-60, 25);
+            sleep(Duration::from_millis(2));
+        }
+        sleep(Duration::from_millis(100));
+        let mut moved = Default::default();
+        reader.drain(&mut |c| {
+            if let kkvm_guard::Captured::Motion(totals) = c {
+                moved = totals;
+            }
+        });
+        println!(
+            "controle na tela {}: {before:?} -> {:?}, {moved:?}",
+            screen.index,
+            cursor()
+        );
+        leave(&mut *capture, &guard, hardware);
+        sleep(Duration::from_millis(100));
+        println!("  depois de sair: {:?}", cursor());
+        hardware.motion(-10, 5);
+        sleep(Duration::from_millis(200));
+        println!("  depois de andar -10,5: {:?}", cursor());
+    }
+    if let Some(second) = screens.iter().find(|s| !s.primary) {
+        let half = u32::MAX / 2;
+        let _ = inject.move_to(second.index, half, half);
+        writeln!(helper.stdin.as_ref().expect("entrada"), "fim").expect("auxiliar");
+        until_line("removida");
+        println!("cursor sem a segunda tela: {:?}", cursor());
+        println!("mover: {:?}", inject.move_by(-5 * 256, 0));
+        println!("telas: {:?}", inject.monitors());
+        println!("mover: {:?}", inject.move_by(-5 * 256, 0));
+        sleep(Duration::from_millis(200));
+        println!("cursor: {:?}", cursor());
+        println!(
+            "tela que saiu: {:?}",
+            inject.move_to(second.index, half, half)
+        );
+    }
+    drop(lab);
+    let _ = helper.kill();
+}
+
+/// O mesmo atalho simulado no nível físico, solto e capturado.
+pub fn atalhos_fisicos(platform: Box<dyn Platform>) {
+    let hardware = Hardware::open();
+    for captured in [true, false] {
+        let lab = Lab::open();
+        let mut capture = platform.capture().expect("captura");
+        let (guard, _reader) = Guard::new();
+        if captured {
+            control(&mut *capture, &guard);
+        }
+        for (name, code) in [("Cmd+Tab", TAB.1), ("Cmd+Espaço", SPACE.1)] {
+            let mark = lab.mark();
+            hardware.modifier(COMMAND.1, 0x10_0008);
+            hardware.tap(code);
+            sleep(Duration::from_millis(200));
+            hardware.modifier(COMMAND.1, 0);
+            sleep(Duration::from_millis(1_300));
+            println!(
+                "físico {name}, capturado {captured}: {:?} {:?}",
+                lab.since(mark),
+                owners()
+            );
+        }
+        if captured {
+            leave(&mut *capture, &guard, hardware);
+        }
+        hardware.tap(0x35);
+    }
 }
 
 pub fn atalhos(platform: Box<dyn Platform>) {
@@ -209,6 +338,45 @@ pub fn tela_apagada(platform: Box<dyn Platform>) {
     let _ = inject.key(KeyUsage::keyboard(0xE1), Phase::Up, false);
     sleep(Duration::from_secs(2));
     println!("apagada depois da tecla: {}", asleep());
+}
+
+/// Troca a resolução só enquanto este processo existir.
+pub fn geometria(platform: Box<dyn Platform>) {
+    let _lab = Lab::open();
+    let mut inject = injector(&*platform);
+    let id = CGMainDisplayID();
+    let size = |m: Option<&CGDisplayMode>| (CGDisplayMode::width(m), CGDisplayMode::height(m));
+    println!("antes: {:?}", inject.monitors());
+    // SAFETY: sem opções, e o sistema documenta uma lista de modos.
+    let modes = unsafe {
+        let modes = CGDisplayCopyAllDisplayModes(id, None).expect("modos");
+        CFRetained::cast_unchecked::<CFArray<CGDisplayMode>>(modes)
+    };
+    let now = CGDisplayCopyDisplayMode(id);
+    let sizes: Vec<_> = modes.iter().map(|m| size(Some(&m))).collect();
+    println!("modos: {sizes:?}");
+    let Some(other) = modes
+        .iter()
+        .find(|m| size(Some(m)) != size(now.as_deref()) && size(Some(m)).0 >= 800)
+    else {
+        println!("só há um modo");
+        return;
+    };
+    inject.move_by(100_000 * 256, 100_000 * 256).expect("canto");
+    sleep(Duration::from_millis(200));
+    println!("canto antes: {:?}", cursor());
+    // SAFETY: o modo veio da lista desta tela.
+    let status = unsafe { CGDisplaySetDisplayMode(id, Some(&other), None) };
+    sleep(Duration::from_secs(2));
+    println!("troca: {status:?} para {:?}", size(Some(&other)));
+    println!("cursor depois da troca: {:?}", cursor());
+    // Sem consultar as telas antes: é o próprio movimento que precisa perceber.
+    for _ in 0..2 {
+        println!("mover: {:?}", inject.move_by(100_000 * 256, 100_000 * 256));
+        sleep(Duration::from_millis(300));
+        println!("canto depois: {:?}", cursor());
+    }
+    println!("depois: {:?}", inject.monitors());
 }
 
 fn session() -> String {

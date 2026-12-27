@@ -14,11 +14,19 @@ fn main() -> ExitCode {
     assert!(built.is_ok_and(|s| s.success()), "a janela não compilou");
     let here = std::env::current_exe().expect("caminho do teste");
     let examples = here.ancestors().nth(2).expect("pasta").join("examples");
+    let screens = std::env::temp_dir().join("telas");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/telas.m");
+    let helper = Command::new("clang")
+        .args(["-fobjc-arc", "-framework", "Cocoa", "-o"])
+        .args([screens.as_os_str(), source.as_ref()])
+        .status();
+    println!("=== auxiliar de telas: {helper:?}");
     let run = |name: &str| {
         println!("=== {name}");
         let status = Command::new(examples.join("ensaio"))
             .arg(name)
             .env("KKVM_ENSAIO_SEGUIDO", "1")
+            .env("KKVM_TELAS", &screens)
             .status();
         println!("=== {name}: {status:?}");
         status.is_ok_and(|s| s.success())
@@ -32,8 +40,11 @@ fn main() -> ExitCode {
     for name in [
         "x-custo",
         "x-atalhos",
+        "x-atalhos-fisicos",
         "x-midia",
         "x-sem-permissao",
+        "x-geometria",
+        "x-telas",
         "x-tela-apagada",
         "x-bloqueio",
     ] {
