@@ -1047,52 +1047,766 @@ mod recon {
         }
     }
 
+    fn window_in_front(topmost: bool) -> isize {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let name = wide("kkvm-recon");
+            let h = CreateWindowExW(
+                if topmost { WS_EX_TOPMOST } else { 0 },
+                name.as_ptr(),
+                name.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                100,
+                100,
+                400,
+                300,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            tx.send(h as isize).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                if msg.message == WM_RUN {
+                    let f: fn() = std::mem::transmute(msg.wParam);
+                    f();
+                    continue;
+                }
+                DispatchMessageW(&msg);
+            }
+        });
+        let h = rx.recv().unwrap();
+        front(h as HWND);
+        h
+    }
+
+    fn front(h: HWND) {
+        unsafe {
+            send(&[key(0, 0, 0, 0), key(0, 0, KEYEVENTF_KEYUP, 0)]);
+            let r = SetForegroundWindow(h);
+            std::thread::sleep(Duration::from_millis(250));
+            println!(
+                "  frente pedida={r} obtida={} {}",
+                GetForegroundWindow() == h,
+                foreground()
+            );
+        }
+    }
+
+    struct Child {
+        process: HANDLE,
+        input: std::io::PipeWriter,
+        output: std::io::BufReader<std::io::PipeReader>,
+    }
+
+    impl Child {
+        fn new(level: Option<i32>) -> Self {
+            use std::os::windows::io::AsRawHandle;
+            let (child_in, input) = std::io::pipe().unwrap();
+            let (output, child_out) = std::io::pipe().unwrap();
+            let exe = std::env::current_exe().unwrap();
+            let mut line = wide(&format!("\"{}\" filho", exe.display()));
+            unsafe {
+                for h in [child_in.as_raw_handle(), child_out.as_raw_handle()] {
+                    SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                }
+                let mut token = null_mut();
+                OpenProcessToken(
+                    GetCurrentProcess(),
+                    TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY,
+                    &mut token,
+                );
+                let mut own = null_mut();
+                let d = DuplicateTokenEx(
+                    token,
+                    0,
+                    null(),
+                    SecurityImpersonation,
+                    TokenPrimary,
+                    &mut own,
+                );
+                if let Some(kind) = level {
+                    let mut sid = [0u32; 17];
+                    let mut size = 68;
+                    let c =
+                        CreateWellKnownSid(kind, null_mut(), sid.as_mut_ptr().cast(), &mut size);
+                    let label = TOKEN_MANDATORY_LABEL {
+                        Label: SID_AND_ATTRIBUTES {
+                            Sid: sid.as_mut_ptr().cast(),
+                            Attributes: 0x20,
+                        },
+                    };
+                    let s = SetTokenInformation(
+                        own,
+                        TokenIntegrityLevel,
+                        (&raw const label).cast(),
+                        size_of::<TOKEN_MANDATORY_LABEL>() as u32 + size,
+                    );
+                    println!(
+                        "  ficha: duplicar={d} sid={c} rebaixar={s} err={}",
+                        GetLastError()
+                    );
+                }
+                let start = STARTUPINFOW {
+                    cb: size_of::<STARTUPINFOW>() as u32,
+                    dwFlags: STARTF_USESTDHANDLES,
+                    hStdInput: child_in.as_raw_handle(),
+                    hStdOutput: child_out.as_raw_handle(),
+                    hStdError: child_out.as_raw_handle(),
+                    ..Default::default()
+                };
+                let mut info = PROCESS_INFORMATION::default();
+                let ok = CreateProcessAsUserW(
+                    own,
+                    null(),
+                    line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    1,
+                    0,
+                    null(),
+                    null(),
+                    &start,
+                    &mut info,
+                );
+                if ok == 0 {
+                    println!("  CreateProcessAsUserW falhou {}", GetLastError());
+                }
+                Self {
+                    process: info.hProcess,
+                    input,
+                    output: std::io::BufReader::new(output),
+                }
+            }
+        }
+
+        fn ask(&mut self, command: &str) {
+            use std::io::{BufRead, Write};
+            println!("  > {command}");
+            writeln!(self.input, "{command}").unwrap();
+            loop {
+                let mut line = String::new();
+                if self.output.read_line(&mut line).unwrap_or(0) == 0 {
+                    println!("    (fim do filho)");
+                    return;
+                }
+                if line.trim_end() == "." {
+                    return;
+                }
+                println!("    filho: {}", line.trim_end());
+            }
+        }
+
+        fn kill(self) {
+            unsafe {
+                TerminateProcess(self.process, 9);
+                println!("  morto: {}", WaitForSingleObject(self.process, 3000));
+            }
+        }
+    }
+
+    fn under_cursor() -> String {
+        unsafe {
+            let (x, y) = cursor();
+            let h = WindowFromPoint(POINT { x, y });
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, &mut pid);
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let il = if p.is_null() {
+                Err(GetLastError())
+            } else {
+                integrity(p)
+            };
+            format!("cursor=({x},{y}) janela={h:?} integridade={il:x?}")
+        }
+    }
+
+    fn child() {
+        register_class();
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { return };
+            let t0 = Instant::now();
+            match line.as_str() {
+                "eu" => println!(
+                    "integridade={:x?} {}",
+                    integrity(unsafe { GetCurrentProcess() }),
+                    foreground()
+                ),
+                "gancho" => {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || hook_thread(tx, false));
+                    rx.recv().unwrap();
+                    println!(
+                        "ganchos {:#x} {:#x}",
+                        KHOOK.load(SeqCst),
+                        MHOOK.load(SeqCst)
+                    );
+                }
+                "consumir" => {
+                    KEY_SWALLOW.store(true, SeqCst);
+                    MOUSE_SWALLOW.store(true, SeqCst);
+                }
+                "passar" => {
+                    KEY_SWALLOW.store(false, SeqCst);
+                    MOUSE_SWALLOW.store(false, SeqCst);
+                }
+                "log" => dump("log do filho", t0),
+                "tecla" => {
+                    let r = send(&[key(0x7C, 0x64, 0, 0xF1)]);
+                    let a = unsafe { GetAsyncKeyState(0x7C) } as u16;
+                    println!(
+                        "{r:?} async={a:#x} {:?} {}",
+                        send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xF2)]),
+                        foreground()
+                    );
+                }
+                "mover" => {
+                    let a = cursor();
+                    let r = send(&[mouse(7, 0, 0, MOUSEEVENTF_MOVE, 0xF3)]);
+                    let b = cursor();
+                    let fl = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                    let r2 = send(&[mouse(20000, 20000, 0, fl, 0xF4)]);
+                    println!(
+                        "{r:?} {a:?} -> {b:?}; absoluto {r2:?} -> {:?} {}",
+                        cursor(),
+                        under_cursor()
+                    );
+                }
+                "clique" => println!(
+                    "{:?} {:?} {:?} {}",
+                    send(&[mouse(0, 0, 2, MOUSEEVENTF_XDOWN, 0xF5)]),
+                    send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0xF6)]),
+                    send(&[mouse(0, 0, 120, MOUSEEVENTF_WHEEL, 0xF7)]),
+                    under_cursor()
+                ),
+                "centro" => println!("{:?} {}", unsafe { SetCursorPos(300, 250) }, under_cursor()),
+                "canto" => println!("{:?} {}", unsafe { SetCursorPos(900, 700) }, under_cursor()),
+                "janela" => {
+                    window_in_front(true);
+                }
+                "segura" => println!(
+                    "{:?} async={:#x}",
+                    send(&[key(0xA0, 0x2A, 0, 0xF8)]),
+                    unsafe { GetAsyncKeyState(0xA0) } as u16
+                ),
+                "sonda" => println!("{:?}", send(&[key(0xE8, 0, KEYEVENTF_KEYUP, 0xF9)])),
+                _ => {}
+            }
+            println!(".");
+        }
+    }
+
+    fn last_input() -> u32 {
+        let mut info = LASTINPUTINFO {
+            cbSize: 8,
+            dwTime: 0,
+        };
+        unsafe { GetLastInputInfo(&mut info) };
+        info.dwTime
+    }
+
+    fn probes() {
+        println!("== sondas do rato e última entrada");
+        for swallow in [true, false] {
+            MOUSE_SWALLOW.store(swallow, SeqCst);
+            KEY_SWALLOW.store(swallow, SeqCst);
+            unsafe { SetCursorPos(200, 200) };
+            let (w, h) = unsafe {
+                (
+                    GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                    GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                )
+            };
+            let fl = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+            for (name, input) in [
+                ("roda 0", mouse(0, 0, 0, MOUSEEVENTF_WHEEL, 1)),
+                ("roda h 0", mouse(0, 0, 0, MOUSEEVENTF_HWHEEL, 2)),
+                (
+                    "absoluto no mesmo lugar",
+                    mouse(401 * 32768 / w, 401 * 32768 / h, 0, fl, 3),
+                ),
+                ("X sem botão", mouse(0, 0, 0, MOUSEEVENTF_XUP, 4)),
+                ("X2 sobe sem descer", mouse(0, 0, 2, MOUSEEVENTF_XUP, 5)),
+                (
+                    "meio sobe sem descer",
+                    mouse(0, 0, 0, MOUSEEVENTF_MIDDLEUP, 6),
+                ),
+                ("nada", mouse(0, 0, 0, 0, 7)),
+                ("E8 sobe", key(0xE8, 0, KEYEVENTF_KEYUP, 8)),
+                ("vk 0 sobe", key(0, 0, KEYEVENTF_KEYUP, 9)),
+                ("vk FF sobe", key(0xFF, 0, KEYEVENTF_KEYUP, 10)),
+                ("move 1,0", mouse(1, 0, 0, MOUSEEVENTF_MOVE, 11)),
+            ] {
+                std::thread::sleep(Duration::from_millis(40));
+                let t0 = Instant::now();
+                let before = last_input();
+                let r = send(&[input]);
+                let after = last_input();
+                dump(
+                    &format!(
+                        "consumir={swallow} {name}: {r:?} última entrada avançou {} cursor {:?}",
+                        after.wrapping_sub(before),
+                        cursor()
+                    ),
+                    t0,
+                );
+            }
+        }
+        MOUSE_SWALLOW.store(false, SeqCst);
+        KEY_SWALLOW.store(false, SeqCst);
+    }
+
+    fn vk_to_scan() {
+        println!("== VK para scan code");
+        for vk in [
+            0x5B, 0x5C, 0x5D, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x10, 0x11, 0x12, 0x13, 0x03,
+            0x2C, 0x90, 0x91, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x6F,
+            0x6A, 0x0D, 0x60, 0x6E, 0x6C, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE,
+            0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0x41, 0x7C, 0x87, 0xC1, 0xC2,
+            0xE8, 0xFF,
+        ] {
+            let ex = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX) };
+            let plain = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) };
+            print!(" {vk:#x}:{ex:#x}/{plain:#x}");
+        }
+        println!();
+    }
+
+    fn strokes(swallow: bool) {
+        KEY_SWALLOW.store(swallow, SeqCst);
+        for (sc, fl) in [
+            (0x38u16, KEYEVENTF_EXTENDEDKEY),
+            (0x38, KEYEVENTF_EXTENDEDKEY),
+            (0x10, 0),
+            (0x10, 2),
+            (0x38, 3),
+            (0x2A, 0),
+            (0x4B, 0),
+            (0x4B, 2),
+            (0x2A, 2),
+            (0x45, 0),
+            (0x45, 2),
+            (0x2A, 0),
+            (0x4B, 0),
+            (0x4B, 2),
+            (0x4B, 1),
+            (0x4B, 3),
+            (0x2A, 2),
+            (0x45, 0),
+            (0x45, 2),
+            (0x73, 0),
+            (0x73, 2),
+            (0x7E, 0),
+            (0x7E, 2),
+            (0x36, 0),
+            (0x36, 2),
+            (0x36, 1),
+            (0x36, 3),
+            (0x54, 0),
+            (0x54, 2),
+            (0x37, 1),
+            (0x37, 3),
+            (0x46, 0),
+            (0x46, 2),
+            (0x46, 1),
+            (0x46, 3),
+            (0x30, 1),
+            (0x30, 3),
+            (0x1C, 1),
+            (0x1C, 3),
+        ] {
+            let t0 = Instant::now();
+            send(&[key(0, sc, fl | KEYEVENTF_SCANCODE, 0xC0)]);
+            dump(&format!("scan {sc:#x} fl={fl} consumir={swallow}"), t0);
+        }
+        for (vk, sc, fl) in [
+            (0x13u16, 0x45u16, 0u32),
+            (0x13, 0x45, 2),
+            (0x90, 0x45, 1),
+            (0x90, 0x45, 3),
+            (0xAF, 0, 0),
+            (0xAF, 0, 2),
+        ] {
+            let t0 = Instant::now();
+            send(&[key(vk, sc, fl, 0xC1)]);
+            dump(&format!("vk {vk:#x} {sc:#x} fl={fl}"), t0);
+        }
+        let t0 = Instant::now();
+        send(&[
+            key(0, 0xE7, KEYEVENTF_UNICODE, 0xC2),
+            key(0, 0xE7, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0xC2),
+        ]);
+        dump("unicode", t0);
+        KEY_SWALLOW.store(false, SeqCst);
+    }
+
+    fn shortcuts() {
+        println!("== atalhos do sistema");
+        for swallow in [true, false] {
+            for (name, keys) in [
+                ("Win", vec![(0x5Bu16, 1u32)]),
+                ("Alt+Tab", vec![(0x38, 0), (0x0F, 0)]),
+                ("Ctrl+Esc", vec![(0x1D, 0), (0x01, 0)]),
+                ("Win+D", vec![(0x5B, 1), (0x20, 0)]),
+            ] {
+                KEY_SWALLOW.store(swallow, SeqCst);
+                let before = unsafe { GetForegroundWindow() };
+                for &(sc, fl) in &keys {
+                    send(&[key(0, sc, fl | KEYEVENTF_SCANCODE, 0xD0)]);
+                }
+                for &(sc, fl) in keys.iter().rev() {
+                    send(&[key(0, sc, fl | KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0xD0)]);
+                }
+                std::thread::sleep(Duration::from_millis(700));
+                let same = unsafe { GetForegroundWindow() } == before;
+                println!(
+                    "  consumir={swallow} {name}: frente igual={same} {}",
+                    foreground()
+                );
+                KEY_SWALLOW.store(false, SeqCst);
+                if !same {
+                    send(&[key(0x1B, 1, 0, 0), key(0x1B, 1, KEYEVENTF_KEYUP, 0)]);
+                    std::thread::sleep(Duration::from_millis(300));
+                    front(before);
+                }
+            }
+        }
+        LOG.lock().unwrap().clear();
+    }
+
+    fn removal(tid: u32) {
+        println!("== remoção do gancho com a thread parada");
+        SLEEP_MS.store(9000, SeqCst);
+        for i in 0..24 {
+            let calls = CALLS.load(SeqCst);
+            let t0 = Instant::now();
+            let r = send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0x70)]);
+            println!(
+                "    n={i}: {r:?} em {}ms chamadas={}",
+                t0.elapsed().as_millis(),
+                CALLS.load(SeqCst) - calls
+            );
+            SLEEP_MS.store(0, SeqCst);
+        }
+        std::thread::sleep(Duration::from_millis(9500));
+        dump("fila depois", Instant::now());
+        let t0 = Instant::now();
+        send(&[
+            key(0x7C, 0x64, KEYEVENTF_KEYUP, 0x81),
+            mouse(1, 0, 0, MOUSEEVENTF_MOVE, 0x82),
+        ]);
+        dump("depois", t0);
+        on_hook_thread(tid, unhook_all);
+        dump("desinstalar", t0);
+        on_hook_thread(tid, hook_again);
+        println!("== muitos estouros seguidos");
+        SLEEP_MS.store(320, SeqCst);
+        let mut dead = None;
+        for i in 0..60 {
+            let calls = CALLS.load(SeqCst);
+            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0x70)]);
+            std::thread::sleep(Duration::from_millis(30));
+            if CALLS.load(SeqCst) == calls {
+                dead = Some(i);
+                break;
+            }
+        }
+        SLEEP_MS.store(0, SeqCst);
+        println!("  parou de ser chamado em {dead:?}");
+        std::thread::sleep(Duration::from_millis(400));
+        LOG.lock().unwrap().clear();
+        let t0 = Instant::now();
+        send(&[
+            key(0x7C, 0x64, KEYEVENTF_KEYUP, 0x81),
+            mouse(1, 0, 0, MOUSEEVENTF_MOVE, 0x82),
+        ]);
+        dump("depois", t0);
+        on_hook_thread(tid, unhook_all);
+        dump("desinstalar", t0);
+        on_hook_thread(tid, hook_again);
+    }
+
+    fn lab_window(tid: u32) {
+        println!("== janela winit na frente (Raw Input de teclado em outro processo)");
+        let cargo = env!("CARGO");
+        let t0 = Instant::now();
+        let built = std::process::Command::new(cargo)
+            .args(["build", "-p", "kkvm-lab-window", "--locked"])
+            .output()
+            .unwrap();
+        println!("  build {} em {}ms", built.status, t0.elapsed().as_millis());
+        let mut exe = std::env::current_exe().unwrap();
+        exe.pop();
+        exe.pop();
+        exe.push("kkvm-lab-window.exe");
+        let mut lab = std::process::Command::new(&exe)
+            .args(["--segundos", "12"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = lab.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                log(format!("LAB {line}"));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        dump("abertura", t0);
+        let title = wide("Kluser KVM · janela de ensaio");
+        let h = unsafe { FindWindowW(null(), title.as_ptr()) };
+        front(h);
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h, &mut r) };
+        unsafe { SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2) };
+        for swallow in [false, true] {
+            KEY_SWALLOW.store(swallow, SeqCst);
+            MOUSE_SWALLOW.store(swallow, SeqCst);
+            let t0 = Instant::now();
+            for i in [
+                key(0, 0x1E, KEYEVENTF_SCANCODE, 0xE1),
+                key(0, 0x1E, KEYEVENTF_SCANCODE, 0xE1),
+                key(0, 0x1E, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0xE2),
+                mouse(5, 5, 0, MOUSEEVENTF_MOVE, 0xE3),
+                mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN, 0xE4),
+                mouse(0, 0, 0, MOUSEEVENTF_LEFTUP, 0xE5),
+                mouse(0, 0, 30, MOUSEEVENTF_WHEEL, 0xE6),
+            ] {
+                send(&[i]);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            dump(&format!("consumir={swallow}"), t0);
+        }
+        KEY_SWALLOW.store(false, SeqCst);
+        MOUSE_SWALLOW.store(false, SeqCst);
+        unsafe {
+            let id = wide("00010416");
+            let l = LoadKeyboardLayoutW(id.as_ptr(), 0);
+            println!(
+                "  layout {l:?} pedido={}",
+                PostMessageW(h, WM_INPUTLANGCHANGEREQUEST, 0, l as LPARAM)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let t0 = Instant::now();
+        for (sc, fl) in [(0x27u16, 0u32), (0x73, 0), (0x7E, 0), (0x28, 0), (0x1E, 0)] {
+            send(&[key(0, sc, fl | KEYEVENTF_SCANCODE, 0xE7)]);
+            send(&[key(0, sc, fl | KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0xE7)]);
+        }
+        send(&[key(0, 0x38, 1 | KEYEVENTF_SCANCODE, 0xE8)]);
+        send(&[key(0, 0x10, KEYEVENTF_SCANCODE, 0xE8)]);
+        send(&[key(0, 0x10, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0xE8)]);
+        send(&[key(0, 0x38, 3 | KEYEVENTF_SCANCODE, 0xE8)]);
+        std::thread::sleep(Duration::from_millis(100));
+        dump("ABNT2 na janela", t0);
+        let _ = tid;
+        let _ = lab.kill();
+        let _ = lab.wait();
+        let _ = reader.join();
+        LOG.lock().unwrap().clear();
+    }
+
+    fn rates() {
+        println!("== ritmo");
+        MOUSE_SWALLOW.store(true, SeqCst);
+        for hz in [125u32, 1000, 0] {
+            LOG.lock().unwrap().clear();
+            let calls = CALLS.load(SeqCst);
+            let t0 = Instant::now();
+            let n = 1000u32;
+            let mut took = Vec::new();
+            for i in 0..n {
+                let a = Instant::now();
+                send(&[mouse(3, -2, 0, MOUSEEVENTF_MOVE, 0x99)]);
+                took.push(a.elapsed().as_micros() as u64);
+                if hz > 0 {
+                    let next =
+                        t0 + Duration::from_micros(u64::from(i + 1) * 1_000_000 / u64::from(hz));
+                    while Instant::now() < next {
+                        std::hint::spin_loop();
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            took.sort();
+            let raw: Vec<String> = LOG
+                .lock()
+                .unwrap()
+                .drain(..)
+                .map(|l| l.1)
+                .filter(|l| l.starts_with("WM_INPUT"))
+                .collect();
+            let sum: i64 = raw
+                .iter()
+                .map(|l| {
+                    l.split("dx=")
+                        .nth(1)
+                        .unwrap()
+                        .split(' ')
+                        .next()
+                        .unwrap()
+                        .parse::<i64>()
+                        .unwrap()
+                })
+                .sum();
+            println!(
+                "  {hz}Hz: chamadas={} cruas={} soma={sum} p50={}us p99={}us max={}us",
+                CALLS.load(SeqCst) - calls,
+                raw.len(),
+                took[500],
+                took[990],
+                took[999]
+            );
+        }
+        MOUSE_SWALLOW.store(false, SeqCst);
+    }
+
     pub fn main() {
-        if std::env::args().any(|a| a == "--list") {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--list") {
             return;
         }
+        if args.iter().any(|a| a == "filho") {
+            return child();
+        }
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(150));
+            std::thread::sleep(Duration::from_secs(200));
             println!("PRAZO");
             for (_, s) in LOG.lock().unwrap().iter() {
                 println!("    {s}");
             }
             std::process::exit(3);
         });
-        println!("dpi={}", unsafe {
-            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-        });
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         environment();
         register_class();
+        vk_to_scan();
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || hook_thread(tx, true));
+        std::thread::spawn(move || hook_thread(tx, false));
         let tid = rx.recv().unwrap();
-        println!(
-            "ganchos: {:#x} {:#x}",
-            KHOOK.load(SeqCst),
-            MHOOK.load(SeqCst)
-        );
-        basic();
-        println!("== SendInput na thread dos ganchos");
-        for swallow in [false, true] {
-            KEY_SWALLOW.store(swallow, SeqCst);
-            MOUSE_SWALLOW.store(swallow, SeqCst);
-            let t0 = Instant::now();
-            on_hook_thread(tid, own_thread);
-            dump(&format!("consumir={swallow}"), t0);
-        }
-        KEY_SWALLOW.store(false, SeqCst);
-        MOUSE_SWALLOW.store(false, SeqCst);
-        edges();
-        swap();
-        hotkeys(tid);
+        probes();
+        rates();
+        lab_window(tid);
+        println!("== janela própria, layout ABNT2, gancho sem Raw Input de teclado");
+        let h = window_in_front(false);
+        let window_tid = unsafe { GetWindowThreadProcessId(h as HWND, null_mut()) };
+        unsafe { PostThreadMessageW(window_tid, WM_RUN, abnt2 as fn() as usize, 0) };
+        std::thread::sleep(Duration::from_millis(300));
+        strokes(false);
+        strokes(true);
+        shortcuts();
         on_hook_thread(tid, unhook_all);
-        absolute();
+        LOG.lock().unwrap().clear();
+        println!("== integridade média contra janela alta");
+        front(h as HWND);
+        let mut medium = Child::new(Some(WinMediumLabelSid));
+        medium.ask("eu");
+        medium.ask("gancho");
+        for swallow in ["passar", "consumir"] {
+            medium.ask(swallow);
+            let t0 = Instant::now();
+            println!("  pai envia tecla e movimento com a janela alta na frente");
+            send(&[key(0x7C, 0x64, 0, 0xAA)]);
+            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xAB)]);
+            unsafe { SetCursorPos(300, 250) };
+            send(&[mouse(4, 0, 0, MOUSEEVENTF_MOVE, 0xAC)]);
+            send(&[mouse(0, 0, 2, MOUSEEVENTF_XDOWN, 0xAD)]);
+            send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0xAE)]);
+            medium.ask("log");
+            dump("janela do pai", t0);
+        }
+        medium.ask("passar");
+        for command in [
+            "tecla", "centro", "mover", "centro", "clique", "sonda", "canto", "mover", "canto",
+            "clique",
+        ] {
+            let t0 = Instant::now();
+            medium.ask(command);
+            dump("janela do pai", t0);
+        }
+        medium.ask("log");
+        medium.ask("janela");
+        medium.ask("log");
+        for command in ["tecla", "centro", "clique", "canto", "clique"] {
+            medium.ask(command);
+        }
+        medium.ask("log");
+        medium.ask("consumir");
+        println!(
+            "  pai envia com a janela média na frente: {:?}",
+            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xAF)])
+        );
+        medium.ask("log");
+        println!("== morte do processo com ganchos e tecla presa");
+        let before = unsafe { GetAsyncKeyState(0xA0) } as u16;
+        println!("  antes: shift async={before:#x}");
+        medium.kill();
+        println!("  {}", foreground());
+        let mut holder = Child::new(None);
+        holder.ask("segura");
+        println!("  shift async={:#x}", unsafe { GetAsyncKeyState(0xA0) }
+            as u16);
+        holder.kill();
+        println!(
+            "  depois da morte: shift async={:#x}",
+            unsafe { GetAsyncKeyState(0xA0) } as u16
+        );
+        send(&[key(0xA0, 0x2A, KEYEVENTF_KEYUP, 0)]);
+        println!(
+            "  solto por outro processo: async={:#x}",
+            unsafe { GetAsyncKeyState(0xA0) } as u16
+        );
+        let mut hooker = Child::new(None);
+        hooker.ask("gancho");
+        hooker.ask("consumir");
+        send(&[key(0x7C, 0x64, 0, 0)]);
+        println!(
+            "  consumido: F13 async={:#x}",
+            unsafe { GetAsyncKeyState(0x7C) } as u16
+        );
+        hooker.kill();
+        let t0 = Instant::now();
+        send(&[key(0x7C, 0x64, 0, 0)]);
+        println!(
+            "  depois da morte: F13 async={:#x} em {}us",
+            unsafe { GetAsyncKeyState(0x7C) } as u16,
+            t0.elapsed().as_micros()
+        );
+        send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0)]);
         on_hook_thread(tid, hook_again);
-        desktop_switch(tid);
-        focused_window(tid);
-        timeout(tid);
+        LOG.lock().unwrap().clear();
+        removal(tid);
+        println!("== bloqueio da sessão");
+        on_hook_thread(tid, desktop_events);
+        LOG.lock().unwrap().clear();
+        let t0 = Instant::now();
+        windows_link_lock();
+        std::thread::sleep(Duration::from_millis(2500));
+        log(format!(
+            "tecla com a sessão bloqueada: {:?} {}",
+            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0)]),
+            foreground()
+        ));
+        let input = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+        log(format!(
+            "mesa de entrada nula={} err={}",
+            input.is_null(),
+            unsafe { GetLastError() }
+        ));
+        dump("bloqueio", t0);
         println!("FIM DO RECONHECIMENTO");
         std::process::exit(1);
+    }
+
+    fn windows_link_lock() {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn LockWorkStation() -> i32;
+        }
+        log(format!("LockWorkStation -> {}", unsafe {
+            LockWorkStation()
+        }));
     }
 }
