@@ -175,8 +175,15 @@ impl Canvas {
     /// Como o seletor a entregaria, sem ele.
     pub fn item(&self) -> GraphicsCaptureItem {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-        // SAFETY: a janela é nossa e está viva.
-        unsafe { interop.expect("captura").CreateForWindow(self.window()) }.expect("janela")
+        let interop = interop.expect("captura");
+        let mut item = None;
+        // Logo depois de criada, ela às vezes ainda não pode ser capturada.
+        eventually("janela capturável", || {
+            // SAFETY: a janela é nossa e está viva.
+            item = unsafe { interop.CreateForWindow(self.window()) }.ok();
+            item.is_some()
+        });
+        item.expect("janela")
     }
 
     /// Mostra uma cena nova a cada imagem que o Windows monta, até o que volta ser descartado.

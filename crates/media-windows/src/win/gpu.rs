@@ -72,7 +72,7 @@ impl Gpu {
         Err(failure)
     }
 
-    fn with(device: ID3D11Device, context: ID3D11DeviceContext) -> Result<Self> {
+    pub fn with(device: ID3D11Device, context: ID3D11DeviceContext) -> Result<Self> {
         let guard: ID3D11Multithread = device.cast()?;
         // SAFETY: chamadas sem ponteiros nossos, em objetos vivos.
         let about = unsafe {

@@ -61,20 +61,6 @@ pub fn list() -> Vec<Monitor> {
     all
 }
 
-/// Para os ensaios: o que mudaria se alguém mexesse nos monitores.
-#[cfg(test)]
-pub mod pretend {
-    use std::sync::Mutex;
-
-    use super::Monitor;
-
-    pub type Edit = Box<dyn FnMut(&mut Vec<Monitor>) + Send>;
-
-    pub static MONITORS: Mutex<Option<Edit>> = Mutex::new(None);
-    /// O branco de uma tela em HDR.
-    pub static WHITE: Mutex<Option<f32>> = Mutex::new(None);
-}
-
 fn area(rect: RECT) -> Area {
     Area {
         x: rect.left,
@@ -220,4 +206,18 @@ fn white_of(monitor: &Monitor) -> Option<f32> {
         }
     }
     None
+}
+
+/// Para os ensaios: o que mudaria se alguém mexesse nos monitores.
+#[cfg(test)]
+pub mod pretend {
+    use std::sync::Mutex;
+
+    use super::Monitor;
+
+    pub type Edit = Box<dyn FnMut(&mut Vec<Monitor>) + Send>;
+
+    pub static MONITORS: Mutex<Option<Edit>> = Mutex::new(None);
+    /// O branco de uma tela em HDR.
+    pub static WHITE: Mutex<Option<f32>> = Mutex::new(None);
 }

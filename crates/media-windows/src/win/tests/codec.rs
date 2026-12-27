@@ -112,6 +112,15 @@ fn check_shape(bytes: &[u8], key: bool, size: Size) {
     }
 }
 
+/// Cada quadro que se decodifica sozinho custa muitos bits. Em um minuto de vídeo, só vem o que foi pedido.
+#[test]
+fn nenhum_quadro_chave_sem_pedido() {
+    let mut press = Press::new((64, 64), Quality::FULL);
+    for n in 1..=3_600 {
+        assert_eq!(press.frame(n % 100, n == 1).0, n == 1, "quadro {n}");
+    }
+}
+
 /// Todos os tamanhos que [`crate::size::frame`] pode pedir, das janelas minúsculas às telas largas e em pé.
 #[test]
 fn todo_tamanho_abre() {

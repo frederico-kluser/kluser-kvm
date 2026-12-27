@@ -3,11 +3,12 @@
 use kkvm_media::{Area, End, Format, Shared, Studio};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
-    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
-    UIA_SelectionItemPatternId,
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ExpandCollapsePatternId,
+    UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_SelectionItemPatternId,
 };
+use windows::core::Interface;
 
 use super::canvas::{Canvas, monitor};
 use super::share::Show;
@@ -39,10 +40,8 @@ impl Picker {
     pub fn appears() -> Self {
         let opening = eventually("seletor aberto", || !frames().is_empty());
         report(format_args!("seletor: aparece em {opening:?}"));
-        // SAFETY: só cria o objeto.
-        let automation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) };
         let picker = Self {
-            automation: automation.expect("acessibilidade"),
+            automation: automation().expect("acessibilidade"),
         };
         let since = Instant::now();
         while picker.button("CancelButton").is_none() {
@@ -143,6 +142,18 @@ impl Picker {
             }
         });
         self.press("AcceptButton");
+    }
+}
+
+/// Com prazos curtos: enquanto o seletor se monta, uma pergunta a ele pode não ter resposta, e basta repeti-la.
+fn automation() -> windows::core::Result<IUIAutomation> {
+    const LIMIT_MS: u32 = 1_000;
+    // SAFETY: só cria o objeto e ajusta os prazos dele.
+    unsafe {
+        let new: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        new.SetConnectionTimeout(LIMIT_MS)?;
+        new.SetTransactionTimeout(LIMIT_MS)?;
+        new.cast()
     }
 }
 

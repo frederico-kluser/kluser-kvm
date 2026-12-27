@@ -51,6 +51,8 @@ kkvm-lab.workspace = true
 windows = { version = "0.101", features = [
   "System",
   "Win32_System_Diagnostics_ProcessSnapshotting",
+  "Win32_Graphics_Direct3D11on12",
+  "Win32_Graphics_Direct3D12",
   "Win32_Graphics_Dwm",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_ProcessStatus",

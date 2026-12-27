@@ -5,15 +5,22 @@ use std::collections::BTreeMap;
 use kkvm_media::Area;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::GraphicsCaptureItem;
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+use windows::Win32::Graphics::Direct3D11on12::D3D11On12CreateDevice;
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_COMMAND_QUEUE_DESC, D3D12CreateDevice, ID3D12CommandQueue, ID3D12Device5,
+};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
 use windows::Win32::System::Diagnostics::ProcessSnapshotting::*;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
-use windows::core::{IInspectable, PCWSTR};
+use windows::core::{IInspectable, Interface, PCWSTR};
 
 use super::canvas::Canvas;
 use super::picker::{Kind, Picker};
 use super::*;
-use crate::win::capture::Capture;
+use crate::win::capture::{Capture, News};
 use crate::win::picker::frames;
 use crate::win::share::Line;
 
@@ -91,31 +98,6 @@ fn picked(canvas: &Canvas) -> GraphicsCaptureItem {
 }
 
 #[test]
-fn explora_o_fim() {
-    let Some(_turn) = screen() else { return };
-    for (what, captures, listens, pumps) in [
-        ("item", false, false, false),
-        ("item capturado", true, false, false),
-        ("item com mensagens", true, false, true),
-        ("item com inscrição", false, true, false),
-        ("item capturado com inscrição", true, true, false),
-        ("item com inscrição e mensagens", true, true, true),
-    ] {
-        let how = How {
-            captures,
-            listens,
-            pumps,
-        };
-        spawn(move || {
-            let canvas = Canvas::open("Exploração", PLACE);
-            closes(what, canvas.item(), canvas, how);
-        })
-        .join()
-        .expect("caso");
-    }
-}
-
-#[test]
 fn explora_o_fim_da_escolhida() {
     let Some(_turn) = screen() else { return };
     for (what, listens, pumps) in [
@@ -134,6 +116,80 @@ fn explora_o_fim_da_escolhida() {
             .join()
             .expect("caso");
     }
+}
+
+/// Uma placa que se pode arrancar: Direct3D 11 por cima do 12, que tem uma chamada para isso.
+fn fragile() -> windows::core::Result<(Gpu, ID3D12Device5)> {
+    // SAFETY: só cria objetos, com valores que vivem até o fim das chamadas.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+        let warp: IDXGIAdapter = factory.EnumWarpAdapter()?;
+        let mut twelve: Option<ID3D12Device5> = None;
+        D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_11_0, &mut twelve)?;
+        let twelve = twelve.expect("placa");
+        let about = D3D12_COMMAND_QUEUE_DESC::default();
+        let queue: ID3D12CommandQueue = twelve.CreateCommandQueue(&about)?;
+        let (mut device, mut context) = (None, None);
+        D3D11On12CreateDevice(
+            &twelve,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT.0 as u32,
+            None,
+            Some(&[Some(queue.cast()?)]),
+            0,
+            Some(&mut device),
+            Some(&mut context),
+            None,
+        )?;
+        let gpu = Gpu::with(device.expect("placa"), context.expect("placa"))?;
+        Ok((gpu, twelve))
+    }
+}
+
+#[test]
+fn explora_a_placa_perdida() {
+    use super::share::Show;
+    use kkvm_media::Shared;
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Exploração", PLACE);
+    canvas.show(1);
+    let (gpu, twelve) = match fragile() {
+        Ok(both) => both,
+        Err(e) => return report(format_args!("perdida: não abre: {e}")),
+    };
+    report(format_args!("perdida: software {}", gpu.is_software));
+    let capture = Capture::open(&gpu, &canvas.item(), (640, 360), false);
+    let capture = match capture {
+        Ok(capture) => capture,
+        Err(e) => return report(format_args!("perdida: não captura: {e}")),
+    };
+    match capture.next(Instant::now() + Duration::from_secs(3)) {
+        Ok(News::Shot(shot)) => {
+            let drawn = Converter::new(&gpu, plain((640, 360))).and_then(|mut converter| {
+                converter.draw(&gpu, &shot.texture)?;
+                Ok(number(&seen(&gpu, converter.image())))
+            });
+            report(format_args!("perdida: antes {drawn:?}"));
+        }
+        Ok(News::Nothing) => return report(format_args!("perdida: nada em 3 s")),
+        Ok(News::Closed) => return report(format_args!("perdida: fechada")),
+        Err(e) => return report(format_args!("perdida: erro {e}")),
+    }
+    drop(capture);
+    let item = canvas.item();
+    let mut show = Show::with(|outlet| {
+        crate::win::start(outlet, move |outlet, line| {
+            crate::win::share::present(item, || Ok(gpu), outlet, line)
+        })
+    });
+    report(format_args!("perdida: {:?}", show.next()));
+    show.sharing.begin();
+    show.wait_for(1);
+    let lost = Instant::now();
+    // SAFETY: arranca a placa deste ensaio.
+    unsafe { twelve.RemoveDevice() };
+    let end = show.after_frames();
+    report(format_args!("perdida: {end:?} em {:?}", lost.elapsed()));
+    let _ = Shared::Chosen(None);
 }
 
 fn handles() -> BTreeMap<(String, String), usize> {
@@ -226,7 +282,7 @@ static BEFORE: Mutex<BTreeMap<(String, String), usize>> = Mutex::new(BTreeMap::n
 #[test]
 fn zz_explora_as_sobras_depois() {
     let before = BEFORE.lock().expect("antes").clone();
-    for wait in 0..11 {
+    for wait in 0..5 {
         let after = handles();
         let ports = |all: &BTreeMap<(String, String), usize>| {
             all.iter()

@@ -116,11 +116,16 @@ pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
     if monitors::list().is_empty() {
         return Err(End::NoMonitor);
     }
-    present(picker::pick(line)?, outlet, line)
+    present(picker::pick(line)?, Gpu::open, outlet, line)
 }
 
-/// Captura, comprime e entrega o que foi escolhido.
-pub fn present(item: GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Result<(), End> {
+/// Captura, comprime e entrega o que foi escolhido, com a placa que `card` abrir.
+pub fn present(
+    item: GraphicsCaptureItem,
+    card: impl FnOnce() -> windows::core::Result<Gpu>,
+    outlet: &Outlet,
+    line: &Line,
+) -> Result<(), End> {
     let source = Source::new(item).map_err(|e| end_of(&e))?;
     let mut place = Place::of(&source.item)?;
     outlet.chosen(place.area);
@@ -129,7 +134,8 @@ pub fn present(item: GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Resul
     if next.is_none() {
         return Ok(());
     }
-    let mut stage = Stage::open(&source, line, &place)?;
+    let gpu = card().map_err(|e| end_of(&e))?;
+    let mut stage = Stage::open(gpu, &source, line, &place)?;
     while let Some(turn) = next.take().or_else(|| outlet.turn()) {
         let content = stage.look(turn.key)?;
         // Uma imagem do lugar antigo nunca sai depois de o novo ser dito. A vez é largada: o quadro dela seria
@@ -176,8 +182,7 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    fn open(source: &'a Source, line: &'a Line, place: &Place) -> Result<Self, End> {
-        let gpu = Gpu::open().map_err(|e| end_of(&e))?;
+    fn open(gpu: Gpu, source: &'a Source, line: &'a Line, place: &Place) -> Result<Self, End> {
         let light = Light::of(place).map_err(|e| end_of(&e))?;
         Ok(Self {
             capture: capture(&gpu, source, line, place.size, light.white.is_some())?,

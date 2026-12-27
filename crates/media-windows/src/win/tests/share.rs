@@ -59,7 +59,11 @@ pub struct Show {
 impl Show {
     /// Mostra algo já escolhido.
     pub fn of(item: GraphicsCaptureItem) -> Self {
-        Self::with(|outlet| start(outlet, move |outlet, line| present(item, outlet, line)))
+        Self::with(|outlet| {
+            start(outlet, move |outlet, line| {
+                present(item, Gpu::open, outlet, line)
+            })
+        })
     }
 
     pub fn with(open: impl FnOnce(kkvm_media::Outlet) -> Closer) -> Self {
@@ -175,18 +179,18 @@ fn a_tela_parada_se_repete() {
         assert_eq!(number(&show.open(&frame)), Ok(7));
         last = frame;
     }
-    let asked = Instant::now();
-    show.sharing.refresh();
-    loop {
-        let frame = show.frame();
-        show.open(&frame);
-        if frame.key {
-            break;
-        }
-    }
-    let took = asked.elapsed();
-    report(format_args!("pedido de quadro-chave atendido em {took:?}"));
-    assert!(took < STILL * 2);
+    // Um pedido no meio da espera é atendido logo depois dela, sem outra.
+    let gaps = (0..5).filter_map(|_| {
+        show.sharing.refresh();
+        let (one, two) = (show.frame(), show.frame());
+        show.open(&one);
+        show.open(&two);
+        assert!(one.key || two.key, "o pedido se perdeu");
+        two.key.then(|| two.at - one.at)
+    });
+    let least = gaps.min().expect("um pedido no meio da espera");
+    report(format_args!("pedido de quadro-chave atendido em {least:?}"));
+    assert!(least < STILL / 2, "{least:?}");
 }
 
 /// Dois segundos sem poder mandar nada: só os quadros já comprimidos são velhos, e o seguinte é de agora.
