@@ -278,19 +278,6 @@ fn list(folder: &Folder) -> Result<String, Failure> {
     Ok(lines.join("\n"))
 }
 
-/// Origem como o cliente a escreve: esquema e host, com a porta só quando ela não é a do esquema.
-fn origin(text: &str) -> Result<String, Failure> {
-    let wrong = "--origem precisa ser só o endereço, como https://kvm.example.com.";
-    let url = reqwest::Url::parse(text).map_err(|_| wrong)?;
-    let secure = url.scheme() == "https";
-    let local = url.scheme() == "http" && url.host_str() == Some("127.0.0.1");
-    let origin = url.origin().ascii_serialization();
-    if !(secure || local) || text.trim_end_matches('/') != origin {
-        return Err(wrong.into());
-    }
-    Ok(origin)
-}
-
 fn relay_setup(args: &mut Args) -> Result<Option<RelaySetup>, Failure> {
     let variable = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
     let id = args
@@ -316,7 +303,8 @@ fn serve_here(folder: Folder, mut args: Args) -> Result<String, Failure> {
     let origin = args
         .take("origem")
         .ok_or("Informe --origem com o endereço que os computadores usam.")?;
-    let origin = self::origin(&origin)?;
+    let origin = kkvm_signal_api::origin(&origin)
+        .ok_or("--origem precisa ser só o endereço, como https://kvm.example.com.")?;
     let port = args.number("porta", DEFAULT_PORT)?;
     let stun = match args.take("stun").as_deref() {
         None => vec![DEFAULT_STUN.into()],

@@ -730,6 +730,14 @@ impl World {
         self.hub.relay(&me, &S, self.now).unwrap()
     }
 
+    /// Os dois lados renovam, e o tempo passa.
+    fn keep_for(&mut self, time: Duration) {
+        for id in [self.a.id(), self.b.id()] {
+            self.hub.renew(&id, &S, self.now).unwrap();
+        }
+        self.pass(time);
+    }
+
     /// Pede e recebe uma credencial.
     fn issue(&mut self, me: PeerId, name: &str) {
         assert!(matches!(self.relay(me), RelayStep::Issue(_)));
@@ -808,8 +816,7 @@ fn cota_do_dia_do_mes_e_chave_de_desligar() {
     for _ in 0..3 {
         assert!(matches!(w.relay(a), RelayStep::Issue(_)));
         w.hub.relay_issued(&a, &S, None, w.now);
-        w.hub.renew(&a, &S, w.now).unwrap();
-        w.pass(Duration::from_secs(10));
+        w.keep_for(Duration::from_secs(10));
     }
     assert_eq!(w.relay(a), RelayStep::Answer(RelayStatus::OverQuota, None));
     // B tem a cota dele, até o teto de cinco no mês somando todos.
@@ -817,8 +824,7 @@ fn cota_do_dia_do_mes_e_chave_de_desligar() {
     for _ in 0..2 {
         assert!(matches!(w.relay(b), RelayStep::Issue(_)));
         w.hub.relay_issued(&b, &S, None, w.now);
-        w.hub.renew(&a, &S, w.now).unwrap();
-        w.pass(Duration::from_secs(10));
+        w.keep_for(Duration::from_secs(10));
     }
     assert_eq!(w.relay(b), RelayStep::Answer(RelayStatus::OverQuota, None));
     // Outro mês, outra conta. 1º de fevereiro de 2026.

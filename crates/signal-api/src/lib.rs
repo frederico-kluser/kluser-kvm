@@ -19,6 +19,7 @@ use kkvm_identity::PeerId;
 use kkvm_identity::envelope::Signed;
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 pub use kkvm_identity::envelope::MAX_ENVELOPE;
 
@@ -130,8 +131,6 @@ pub struct Access {
     /// Marca deste funcionamento do servidor. Muda quando ele reinicia e esquece as sessões.
     #[serde(with = "text::hex")]
     pub instance: [u8; 16],
-    /// Relógio do servidor, em segundos desde 1970.
-    pub unix_time: u64,
 }
 
 impl std::fmt::Debug for Access {
@@ -253,6 +252,22 @@ pub enum RelayStatus {
     Unavailable,
 }
 
+impl std::fmt::Display for RelayStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ready => "Relay pronto.",
+            Self::NotConfigured => "O servidor não tem relay. Só a conexão direta é possível.",
+            Self::Disabled => "O relay do servidor está desligado. Só a conexão direta é possível.",
+            Self::OverQuota => {
+                "A cota de relay do servidor acabou. Por enquanto, só a conexão direta é possível."
+            }
+            Self::Unavailable => {
+                "O relay não respondeu. A conexão direta continua possível; se ela falhar, tente de novo."
+            }
+        })
+    }
+}
+
 /// Credencial temporária de relay, de um só participante.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Relay {
@@ -352,6 +367,18 @@ impl From<Refusal> for Problem {
             retry_after_ms: None,
         }
     }
+}
+
+/// Endereço de um sinalizador na forma em que os dois lados o assinam: `https`, nome e, se não for a
+/// 443, a porta. Qualquer coisa além disso, como um caminho, não serve.
+pub fn origin(text: &str) -> Option<String> {
+    let url = Url::parse(text.trim()).ok()?;
+    let bare = url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    (bare && url.scheme() == "https").then(|| url.origin().ascii_serialization())
 }
 
 /// Milissegundos inteiros, para baixo: um prazo nunca é anunciado maior do que é.

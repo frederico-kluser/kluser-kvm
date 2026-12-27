@@ -47,7 +47,7 @@ Todas, menos as duas primeiras, exigem `Authorization: Bearer <acesso>`.
 | Rota | Pedido | Resposta |
 |---|---|---|
 | `POST /v1/challenge` | — | `challenge` |
-| `POST /v1/login` | `envelope` | `token`, `valid_for_ms`, `instance`, `unix_time` |
+| `POST /v1/login` | `envelope` | `token`, `valid_for_ms`, `instance` |
 | `PUT /v1/presence` | `accepts`, `visible` | `visible_for_ms` |
 | `GET /v1/peers` | — | `peers` |
 | `POST /v1/messages` | `session`, `to`, `sequence`, `envelope` | — |
@@ -96,8 +96,8 @@ alcança um par visível. Depois, só os dois participantes escrevem nela.
 ### Validade
 
 A sessão continua enquanto **os dois** renovam. Cada renovação concede até 45 s, e a próxima deve vir em 15 s.
-Se um deles deixa vencer, ela acaba para os dois e não volta: é preciso outro convite. Nada passa de 60 min,
-contados da primeira renovação.
+A primeira de um lado começa a contar para o outro também. Se um deles deixa vencer, ela acaba para os dois e
+não volta: é preciso outro convite. Nada passa de 60 min, contados da primeira renovação.
 
 Quem renova conta o prazo a partir de **antes** de enviar o pedido. Assim, a demora da rede nunca aumenta a
 validade.

@@ -123,12 +123,11 @@ async fn challenge(State(service): Shared) -> Response {
 async fn login(State(service): Shared, request: Request) -> Response {
     let result = async {
         let LoginRequest { envelope } = read(request).await?;
-        let (access, now) = service.hub(|hub, now| (hub.login(&envelope.0, now), now));
+        let access = service.hub(|hub, now| hub.login(&envelope.0, now))?;
         Ok(Access {
-            token: BASE64URL_NOPAD.encode(&access?),
+            token: BASE64URL_NOPAD.encode(&access),
             valid_for_ms: millis(ACCESS_LIFETIME),
             instance: service.instance,
-            unix_time: now.unix,
         })
     };
     let result = result.await;
