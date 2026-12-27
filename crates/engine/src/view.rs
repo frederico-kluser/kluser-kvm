@@ -284,7 +284,7 @@ pub enum Notice {
     Problem(Failure),
     /// Pareamento concluído.
     Paired(String),
-    /// O processo de entrada caiu com teclas pressionadas, e soltá-las não deu certo.
+    /// A sessão terminou com teclas pressionadas aqui, e o sistema ainda não deixou soltá-las.
     StuckKeys,
 }
 
@@ -376,29 +376,18 @@ impl std::fmt::Display for Outcome {
                 _ => mine("A sessão terminou.", "encerrou a sessão."),
             },
         };
-        f.write_str(&text)?;
-        let stuck = self.ending.map_or(0, |e| e.failed);
-        if self.role == Role::Receiver && stuck > 0 {
-            f.write_str(
-                " Alguma tecla pode ter ficado pressionada: aperte e solte Shift, Ctrl, Alt e as teclas em uso.",
-            )?;
-        }
-        Ok(())
+        f.write_str(&text)
     }
 }
 
 impl Outcome {
     /// Se foi uma saída normal, pedida por alguém.
     pub fn is_expected(&self) -> bool {
-        let reason = self.ending.map(|e| (e.reason, e.device, e.failed));
+        let reason = self.ending.map(|e| (e.reason, e.device));
         self.failure.is_none()
             && matches!(
                 reason,
-                None | Some((
-                    StopReason::ControllerExit | StopReason::ReceiverStop,
-                    None,
-                    0
-                ))
+                None | Some((StopReason::ControllerExit | StopReason::ReceiverStop, None))
             )
             && matches!(
                 self.cause,

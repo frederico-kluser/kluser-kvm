@@ -88,7 +88,7 @@ pub enum Order {
     Diagnose,
     /// Pedir ao sistema a permissão de uma função, por ação da pessoa.
     Request(Function),
-    /// Soltar o que um processo anterior deixou pressionado ao morrer, e terminar.
+    /// Soltar o que uma sessão anterior deixou pressionado, insistindo se o sistema recusar, e terminar.
     Release(Vec<Held>),
     /// Conversar com o processo do par, ainda sem capturar nem aplicar entrada.
     Open(Opening),
