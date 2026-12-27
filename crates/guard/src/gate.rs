@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
-use kkvm_platform::{KeyUsage, Phase, ScrollUnit, Tap, TapState, Verdict};
+use kkvm_platform::{DeviceError, KeyUsage, Phase, ScrollUnit, Tap, TapState, Verdict};
 
 /// Transições que cabem na fila entre a captura e o envio.
 pub const QUEUE: usize = 256;
@@ -190,6 +190,8 @@ pub struct Gate {
     /// Transições já colocadas na fila. Lido depois dos totais, prova que nenhuma ficou para trás.
     pushed: AtomicU64,
     unmapped: AtomicU32,
+    /// Fim da captura informado pelo sistema: zero, devolvida, ou a posição do erro em [`ERRORS`].
+    ended: AtomicU8,
     /// Avisa o leitor sem ocupar a fila de transições.
     nudged: AtomicBool,
     queue: SyncSender<Item>,
@@ -232,6 +234,7 @@ impl Gate {
             totals: AtomicU64::new(0),
             pushed: AtomicU64::new(0),
             unmapped: AtomicU32::new(0),
+            ended: AtomicU8::new(0),
             nudged: AtomicBool::new(false),
             queue,
             born: Instant::now(),
@@ -286,15 +289,45 @@ impl Gate {
         self.switch(Mode::Rehearsal, Mode::Idle) && self.rehearsal() == Rehearsal::Proven
     }
 
-    /// Passa a consumir e enviar. Exige tecla de saída comprovada, e o ensaio vale uma vez só.
+    /// Prepara para uma captura nova, que ainda vai começar.
+    pub fn expect_capture(&self) {
+        self.ended.store(0, Ordering::SeqCst);
+    }
+
+    /// Como o sistema encerrou a captura, se já encerrou. Vale também antes de [`Gate::engage`].
+    pub fn capture_ended(&self) -> Option<TapState> {
+        match self.ended.load(Ordering::SeqCst) {
+            0 => None,
+            1 => Some(TapState::Disengaged),
+            code => {
+                let error = ERRORS.get(usize::from(code) - 2);
+                Some(TapState::Lost(error.copied().unwrap_or(DeviceError::Lost)))
+            }
+        }
+    }
+
+    /// Passa a consumir e enviar. Exige tecla de saída comprovada, e o ensaio vale uma vez só. Recusa
+    /// se a captura já caiu, porque sem ela a tecla de saída não seria vista.
     pub fn engage(&self) -> bool {
-        if self.rehearsal() != Rehearsal::Proven || self.mode() != Mode::Idle {
+        if self.rehearsal() != Rehearsal::Proven
+            || self.mode() != Mode::Idle
+            || self.capture_ended().is_some()
+        {
             return false;
         }
         self.rehearsal.store(0, Ordering::Relaxed);
         self.hidden.clear();
         self.cause.store(0, Ordering::Relaxed);
-        self.switch(Mode::Idle, Mode::Active)
+        if !self.switch(Mode::Idle, Mode::Active) {
+            return false;
+        }
+        // A captura pode ter caído entre a consulta e a troca. A ordem total entre as duas variáveis
+        // garante que um dos lados vê o outro.
+        if let Some(state) = self.capture_ended() {
+            self.disengage(cause_of(state));
+            return false;
+        }
+        true
     }
 
     /// Devolve o uso local agora. A primeira causa vence; as seguintes não mudam nada.
@@ -338,9 +371,14 @@ impl Gate {
         self.unmapped.load(Ordering::Relaxed)
     }
 
+    /// Acorda quem está em [`GateReader::wait`], para atender algo que chegou por outro caminho.
+    pub fn wake(&self) {
+        self.nudge();
+    }
+
     fn switch(&self, from: Mode, to: Mode) -> bool {
         self.mode
-            .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(from as u8, to as u8, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
 
@@ -383,6 +421,24 @@ impl Gate {
             }
             (Phase::Down, _) => Verdict::Swallow,
         }
+    }
+}
+
+/// Erros que cabem em [`Gate::capture_ended`], na ordem em que são guardados.
+const ERRORS: [DeviceError; 7] = [
+    DeviceError::Permission,
+    DeviceError::Unsupported,
+    DeviceError::Busy,
+    DeviceError::Declined,
+    DeviceError::Lost,
+    DeviceError::Partial,
+    DeviceError::SessionChanged,
+];
+
+fn cause_of(state: TapState) -> ExitCause {
+    match state {
+        TapState::Lost(_) => ExitCause::Lost,
+        _ => ExitCause::Disengaged,
     }
 }
 
@@ -498,16 +554,17 @@ impl Tap for Gate {
     }
 
     fn state(&self, state: TapState) {
-        match state {
+        let code = match state {
             TapState::Engaged => {
                 self.push(Captured::Engaged);
+                return;
             }
-            TapState::Disengaged => {
-                self.disengage(ExitCause::Disengaged);
-            }
-            TapState::Lost(_) => {
-                self.disengage(ExitCause::Lost);
-            }
+            TapState::Disengaged => 1,
+            TapState::Lost(error) => 2 + ERRORS.iter().position(|e| *e == error).unwrap_or(4) as u8,
+        };
+        self.ended.store(code, Ordering::SeqCst);
+        if !self.disengage(cause_of(state)) {
+            self.nudge();
         }
     }
 }
