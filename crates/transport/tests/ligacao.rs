@@ -44,37 +44,45 @@ fn encerrar_avisa_o_outro_lado_sem_esperar_o_prazo() {
 /// outro recebe tudo, em ordem, depois de aberto.
 #[test]
 fn perder_um_datagrama_da_abertura_so_atrasa() {
-    for (to_a, n) in [true, false].into_iter().flat_map(|w| (0..30).map(move |n| (w, n))) {
-        let mut pair = Pair::new(1, Conditions::default());
-        pair.lose(to_a, n);
-        let (mut a_spoke, mut b_spoke) = (false, false);
-        while !(a_spoke && b_spoke) && pair.now() < MS * 20_000 {
-            pair.run_until(MS * 20_000, |p| {
-                (p.a.is_up() && !a_spoke) || (p.b.is_up() && !b_spoke)
-            });
-            for text in [b"1", b"2"] {
-                if pair.a.is_up() && !a_spoke {
-                    assert_eq!(pair.send_a(Lane::Input, text), Ok(Sent::Queued));
-                }
-                if pair.b.is_up() && !b_spoke {
-                    assert_eq!(pair.send_b(Lane::Input, text), Ok(Sent::Queued));
-                }
-            }
-            (a_spoke, b_spoke) = (pair.a.is_up(), pair.b.is_up());
-        }
-        // Mais do que o prazo de quem espera uma confirmação.
-        pair.run(MS * 1_000);
-        for (name, end) in [("A", &pair.a), ("B", &pair.b)] {
-            let events: Vec<_> = end.log.iter().map(|(_, e)| e).collect();
-            let packet = |text: &[u8]| LinkEvent::Packet(Lane::Input, text.to_vec());
-            assert_eq!(
-                events,
-                [&LinkEvent::Up, &packet(b"1"), &packet(b"2")],
-                "{name}, sem o datagrama {n} para {}",
-                if to_a { "A" } else { "B" }
-            );
-        }
+    for to_a in [true, false] {
+        let tried = (0..).take_while(|n| opens_without(to_a, *n)).count();
+        assert!(tried >= 5, "a abertura tem só {tried} datagramas?");
     }
+}
+
+/// Abre sem um dos datagramas e confere o que cada lado recebeu. Devolve se o datagrama fazia parte da abertura.
+fn opens_without(to_a: bool, n: usize) -> bool {
+    let mut pair = Pair::new(1, Conditions::default());
+    pair.lose(to_a, n);
+    let (mut a_spoke, mut b_spoke) = (false, false);
+    while !(a_spoke && b_spoke) && pair.now() < MS * 20_000 {
+        pair.run_until(MS * 20_000, |p| {
+            (p.a.is_up() && !a_spoke) || (p.b.is_up() && !b_spoke)
+        });
+        for text in [b"1", b"2"] {
+            if pair.a.is_up() && !a_spoke {
+                assert_eq!(pair.send_a(Lane::Input, text), Ok(Sent::Queued));
+            }
+            if pair.b.is_up() && !b_spoke {
+                assert_eq!(pair.send_b(Lane::Input, text), Ok(Sent::Queued));
+            }
+        }
+        (a_spoke, b_spoke) = (pair.a.is_up(), pair.b.is_up());
+    }
+    let lost = pair.has_lost();
+    // Mais do que o prazo de quem espera uma confirmação.
+    pair.run(MS * 1_000);
+    for (name, end) in [("A", &pair.a), ("B", &pair.b)] {
+        let events: Vec<_> = end.log.iter().map(|(_, e)| e).collect();
+        let packet = |text: &[u8]| LinkEvent::Packet(Lane::Input, text.to_vec());
+        assert_eq!(
+            events,
+            [&LinkEvent::Up, &packet(b"1"), &packet(b"2")],
+            "{name}, sem o datagrama {n} para {}",
+            if to_a { "A" } else { "B" }
+        );
+    }
+    lost
 }
 
 /// O par usa a pilha diretamente e, depois de conectado, abre um canal que não foi combinado.
@@ -139,9 +147,7 @@ fn canal_extra_encerra() {
         }
         if opened == 3 && !up {
             // Enquanto não ouve o par, a conexão não está aberta.
-            let mut health = rogue
-                .channel(lanes[Lane::Health as usize])
-                .expect("canal");
+            let mut health = rogue.channel(lanes[Lane::Health as usize]).expect("canal");
             health.write(true, b"oi").expect("escreve");
         }
         if up && opened == 3 && !extra {

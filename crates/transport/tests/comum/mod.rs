@@ -160,6 +160,11 @@ impl Pair {
         }
     }
 
+    /// Se o datagrama escolhido já se perdeu.
+    pub fn has_lost(&self) -> bool {
+        self.lose_to_a.is_none() && self.lose_to_b.is_none()
+    }
+
     pub fn send_a(&mut self, lane: Lane, bytes: &[u8]) -> Result<Sent, SendError> {
         let sent = self.a.link.send(self.instant(), lane, bytes);
         self.flush();
