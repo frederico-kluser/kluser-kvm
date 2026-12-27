@@ -259,15 +259,25 @@ impl Side for Receive {
     }
 }
 
-/// Solta o que outro processo deixou pressionado.
-pub(crate) fn release(injector: Box<dyn Injector>, held: Vec<Held>, out: &Outbox) -> Released {
+/// Solta o que uma sessão anterior deixou pressionado. Com uma janela de administrador na frente, o Windows
+/// recusa até a soltura: insiste enquanto `wait` deixar.
+pub(crate) fn release(
+    injector: Box<dyn Injector>,
+    held: Vec<Held>,
+    out: &Outbox,
+    mut wait: impl FnMut() -> bool,
+) -> Released {
     let hands = Hands {
         inner: Some(injector),
         out: out.clone(),
     };
     let mut receiver = Receiver::waiting(0, hands, Limits::default(), Time::ZERO);
     receiver.adopt(held);
-    receiver.close(StopReason::ProcessLost)
+    receiver.close(StopReason::ProcessLost);
+    while receiver.held_count() > 0 && wait() {
+        receiver.close(StopReason::ProcessLost);
+    }
+    receiver.released()
 }
 
 /// Aplicação de entrada, com um diário fora deste processo.

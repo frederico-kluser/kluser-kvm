@@ -153,7 +153,7 @@ impl Interface {
     /// Impede que uma rota do sistema leve o tráfego por outra interface.
     ///
     /// O Windows já faz isso sozinho: um soquete ligado a um endereço só sai pela interface dele.
-    #[cfg_attr(windows, expect(clippy::unnecessary_wraps, clippy::unused_self))]
+    #[cfg_attr(windows, expect(clippy::unnecessary_wraps))]
     fn pin(&self, socket: &Socket, address: IpAddr) -> io::Result<()> {
         if self.kind == Kind::Loopback {
             return Ok(());

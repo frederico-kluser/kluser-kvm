@@ -12,6 +12,7 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Tecla de saída e supervisão | comprovado em simulação | `crates/guard/tests` |
 | Soltura garantida e falha unilateral | comprovado em simulação | `crates/receiver/tests` |
 | Processo que opera a entrada, com os dois lados, rede ruim, painel travado e processo morto | comprovado em simulação | `crates/agent/src/ensaio.rs`, `crates/agent/tests/processo.rs` |
+| Programa de entrada aberto e consultado pelo aplicativo, com o adaptador do sistema | comprovado em runners com macOS e Windows. No Linux ele abre e responde que o adaptador ainda não vem junto | `apps/agent/tests`, passo “Diagnóstico pelos programas de verdade” do CI |
 | Captura e aplicação no macOS, com teclado e mouse simulados no nível físico | comprovado em um runner com macOS 26.7.3 | `reports/macos-entrada.md` |
 | Teclado, mouse e trackpad de verdade no macOS, e a permissão nova do 27.3 | pendente | |
 | Captura e aplicação no Windows, com teclado e mouse simulados | comprovado em um runner com Windows Server 2025 | `reports/windows-entrada.md` |

@@ -10,6 +10,7 @@ pub mod studio;
 pub mod window;
 
 use std::io::{self, PipeWriter};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,6 +34,42 @@ pub const SHIFT: KeyUsage = KeyUsage::keyboard(0xE1);
 
 /// Folga para uma máquina ocupada. Os prazos exatos são conferidos em tempo virtual, em outros ensaios.
 pub const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Uma parada destas no computador dos testes já pode encerrar uma sessão, porque ninguém recebe notícia de
+/// ninguém. Numa máquina só ocupada, uma espera curta passa poucos milissegundos do pedido.
+const STALL: Duration = Duration::from_millis(250);
+
+/// Roda um ensaio que depende do tempo de verdade. Se ele falha e o computador dos testes parou no meio, a
+/// falha não diz nada sobre o programa, e ele roda de novo. Com a máquina em dia, a primeira falha vale.
+pub fn steady(rehearsal: impl Fn()) {
+    for attempt in 1.. {
+        let over = AtomicBool::new(false);
+        let (result, stall) = std::thread::scope(|scope| {
+            let watch = scope.spawn(|| {
+                let mut longest = Duration::ZERO;
+                while !over.load(Ordering::Relaxed) {
+                    let before = Instant::now();
+                    std::thread::sleep(Duration::from_millis(10));
+                    longest = longest.max(before.elapsed());
+                }
+                longest
+            });
+            let result = catch_unwind(AssertUnwindSafe(&rehearsal));
+            over.store(true, Ordering::Relaxed);
+            (result, watch.join().unwrap_or_default())
+        });
+        match result {
+            Ok(()) => return,
+            Err(_) if attempt < 3 && stall > STALL => {
+                println!("O computador dos testes parou por {stall:?}. De novo.");
+            }
+            Err(failure) => {
+                println!("Maior parada do computador dos testes: {stall:?}.");
+                resume_unwind(failure);
+            }
+        }
+    }
+}
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)

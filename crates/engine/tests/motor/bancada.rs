@@ -11,7 +11,7 @@ use kkvm_ipc::Rehearsal;
 use kkvm_lab::Seen;
 use kkvm_session::{Grants, Limits};
 use kkvm_wire::PointerMode;
-pub use kkvm_workbench::{A, EXIT, SHIFT, press, release, until};
+pub use kkvm_workbench::{A, EXIT, SHIFT, press, release, steady, until};
 use kkvm_workbench::{Computer, PATIENCE};
 
 pub const INPUT: Grants = Grants {
@@ -116,7 +116,10 @@ impl Side {
     /// Espera a sessão acabar e devolve como foi.
     pub fn wait_end(&self) -> Outcome {
         let view = self.wait("fim", |v| v.session.is_none() && v.outcome.is_some());
-        view.outcome.clone().expect("resultado")
+        let outcome = view.outcome.clone().expect("resultado");
+        // Só aparece se o ensaio falhar.
+        println!("fim em {}: {outcome:?}", view.me.nickname);
+        outcome
     }
 
     /// Começa a receber e devolve o endereço.
