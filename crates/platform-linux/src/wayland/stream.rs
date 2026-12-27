@@ -81,6 +81,13 @@ impl Stream {
         }
     }
 
+    /// Despede-se do compositor. Só fechar o soquete não basta: o KWin guarda uma cópia da ponta
+    /// que nos entrega e nunca percebe que ela fechou.
+    pub(super) fn leave(self) {
+        self.connection().connection().disconnect();
+        let _ = self.connection().flush();
+    }
+
     /// Faz a parte do protocolo que não interessa a quem usa o fluxo.
     fn react(&mut self, event: &EiEvent) -> Result<(), DeviceError> {
         match event {

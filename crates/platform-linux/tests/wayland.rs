@@ -463,7 +463,12 @@ fn qualquer_fim_devolve_o_uso_local_e_nada_retoma() {
             [Seen::State(state), up(SHIFT)],
             "{name}"
         );
-        desktop.did.until(&Did::Gone);
+        let (did, _) = desktop.did.until(&Did::Gone);
+        // Sem a despedida, o KWin de verdade não percebe que o fluxo acabou.
+        assert!(
+            name == "fluxo encerrado" || did.contains(&Did::Disconnect),
+            "{name}: {did:?}"
+        );
         if name != "portal caiu" {
             let (heard, _) = desktop.heard.until(&Heard::Left);
             assert_eq!(

@@ -332,7 +332,7 @@ fn back(hands: &mut Hands, window: &LabWindow, free: impl FnOnce(&mut Hands)) ->
     panic!("o teclado não voltou para o aplicativo daqui");
 }
 
-/// O portal não está no caminho da saída: com o barramento parado, o fim do fluxo devolve tudo.
+/// O portal não está no caminho da saída: com o barramento parado, a despedida já devolve tudo.
 #[test]
 fn a_saida_nao_depende_do_barramento() {
     let _machine = shared();
