@@ -229,19 +229,82 @@ pub struct Monitor {
     pub primary: bool,
 }
 
-/// Etapas do compartilhamento de tela, decididas sempre em quem compartilha.
+/// Formato comprimido da imagem da tela.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum VideoOp {
-    /// Quem controla pede a imagem.
-    Ask,
-    /// Quem recebe iniciou a fonte.
-    Started,
-    /// Quem recebe recusou.
-    Denied,
-    /// Qualquer lado encerrou a imagem.
-    Stopped,
-    /// A fonte ou o codificador falhou.
-    Failed,
+pub enum Format {
+    /// H.264, em pacotes de modo 1.
+    H264 = 1,
+    /// VP8.
+    Vp8 = 2,
+}
+
+/// Formatos que alguém sabe decodificar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Formats {
+    /// [`Format::H264`].
+    pub h264: bool,
+    /// [`Format::Vp8`].
+    pub vp8: bool,
+}
+
+impl Formats {
+    /// Se este formato está entre eles.
+    pub const fn contains(self, format: Format) -> bool {
+        match format {
+            Format::H264 => self.h264,
+            Format::Vp8 => self.vp8,
+        }
+    }
+}
+
+impl FromIterator<Format> for Formats {
+    fn from_iter<T: IntoIterator<Item = Format>>(formats: T) -> Self {
+        let mut all = Self::default();
+        for format in formats {
+            match format {
+                Format::H264 => all.h264 = true,
+                Format::Vp8 => all.vp8 = true,
+            }
+        }
+        all
+    }
+}
+
+/// Lugar de um monitor, nas mesmas unidades de [`Monitor`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Area {
+    /// Origem horizontal, que pode ser negativa.
+    pub x: i32,
+    /// Origem vertical, que pode ser negativa.
+    pub y: i32,
+    /// Largura em unidades lógicas.
+    pub width: u32,
+    /// Altura em unidades lógicas.
+    pub height: u32,
+}
+
+/// Um compartilhamento de tela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Showing {
+    /// Número deste compartilhamento, nunca zero e nunca repetido na mesma conexão.
+    pub stream: u16,
+    /// Formato dos quadros.
+    pub format: Format,
+    /// Onde fica o monitor mostrado. Sem isto não há clique na posição da imagem.
+    pub area: Option<Area>,
+}
+
+/// Passos do compartilhamento de tela, decidido sempre em quem mostra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VideoStep {
+    /// Quem controla pede a imagem, e diz o que sabe decodificar.
+    Ask(Formats),
+    /// Quem recebe escolheu o que mostrar. Repetido com o mesmo número, só o lugar mudou.
+    Show(Showing),
+    /// Quem controla está pronto. Nenhum quadro sai antes disto.
+    Ready { stream: u16 },
+    /// A imagem acabou, por escolha de um dos lados ou por falha.
+    End { stream: u16, failed: bool },
 }
 
 /// Corpo de um pacote.
@@ -280,13 +343,8 @@ pub enum Body {
         count: u8,
         monitor: Monitor,
     },
-    /// Controle do compartilhamento de tela.
-    Video {
-        op: VideoOp,
-        stream: u16,
-        width: u16,
-        height: u16,
-    },
+    /// Compartilhamento de tela.
+    Video(VideoStep),
     /// Amostra cumulativa de movimento relativo.
     MotionRelative {
         edge: u32,
@@ -415,7 +473,7 @@ impl Body {
             Body::Sync { .. } => kind::SYNC,
             Body::Stop { .. } => kind::STOP,
             Body::Geometry { .. } => kind::GEOMETRY,
-            Body::Video { .. } => kind::VIDEO,
+            Body::Video(_) => kind::VIDEO,
             Body::MotionRelative { .. } => kind::MOTION_REL,
             Body::MotionAbsolute { .. } => kind::MOTION_ABS,
             Body::Pulse(_) => kind::PULSE,
@@ -556,23 +614,7 @@ impl Body {
                 w.u32(monitor.scale_milli);
                 w.u8(u8::from(monitor.primary));
             }
-            Body::Video {
-                op,
-                stream,
-                width,
-                height,
-            } => {
-                w.u8(match op {
-                    VideoOp::Ask => 1,
-                    VideoOp::Started => 2,
-                    VideoOp::Denied => 3,
-                    VideoOp::Stopped => 4,
-                    VideoOp::Failed => 5,
-                });
-                w.u16(stream);
-                w.u16(width);
-                w.u16(height);
-            }
+            Body::Video(step) => write_video(w, step)?,
             Body::MotionRelative {
                 edge,
                 total_x,
@@ -671,11 +713,7 @@ impl Body {
                     width: r.u32()?,
                     height: r.u32()?,
                     scale_milli: r.u32()?,
-                    primary: match r.u8()? {
-                        0 => false,
-                        1 => true,
-                        _ => return Err(WireError::Value),
-                    },
+                    primary: read_flag(r)?,
                 };
                 check_monitor(count, &monitor)?;
                 Body::Geometry {
@@ -684,22 +722,7 @@ impl Body {
                     monitor,
                 }
             }
-            kind::VIDEO => {
-                let op = match r.u8()? {
-                    1 => VideoOp::Ask,
-                    2 => VideoOp::Started,
-                    3 => VideoOp::Denied,
-                    4 => VideoOp::Stopped,
-                    5 => VideoOp::Failed,
-                    _ => return Err(WireError::Value),
-                };
-                Body::Video {
-                    op,
-                    stream: r.u16()?,
-                    width: r.u16()?,
-                    height: r.u16()?,
-                }
-            }
+            kind::VIDEO => Body::Video(read_video(r)?),
             kind::MOTION_REL => {
                 let (edge, total_x, total_y) = (r.u32()?, r.i64()?, r.i64()?);
                 check_totals(total_x, total_y)?;
@@ -796,6 +819,94 @@ fn read_anchor(r: &mut Reader<'_>) -> Result<Anchor, WireError> {
     }
 }
 
+fn write_video(w: &mut Writer, step: VideoStep) -> Result<(), WireError> {
+    match step {
+        VideoStep::Ask(formats) => {
+            w.u8(1);
+            w.u8(u8::from(formats.h264));
+            w.u8(u8::from(formats.vp8));
+        }
+        VideoStep::Show(showing) => {
+            check_stream(showing.stream)?;
+            w.u8(2);
+            w.u16(showing.stream);
+            w.u8(showing.format as u8);
+            w.u8(u8::from(showing.area.is_some()));
+            if let Some(area) = showing.area {
+                check_area(area)?;
+                w.i32(area.x);
+                w.i32(area.y);
+                w.u32(area.width);
+                w.u32(area.height);
+            }
+        }
+        VideoStep::Ready { stream } => {
+            check_stream(stream)?;
+            w.u8(3);
+            w.u16(stream);
+        }
+        VideoStep::End { stream, failed } => {
+            check_stream(stream)?;
+            w.u8(4);
+            w.u16(stream);
+            w.u8(u8::from(failed));
+        }
+    }
+    Ok(())
+}
+
+fn read_video(r: &mut Reader<'_>) -> Result<VideoStep, WireError> {
+    let step = r.u8()?;
+    if step == 1 {
+        return Ok(VideoStep::Ask(Formats {
+            h264: read_flag(r)?,
+            vp8: read_flag(r)?,
+        }));
+    }
+    let stream = r.u16()?;
+    check_stream(stream)?;
+    Ok(match step {
+        2 => {
+            let format = match r.u8()? {
+                1 => Format::H264,
+                2 => Format::Vp8,
+                _ => return Err(WireError::Value),
+            };
+            let area = if read_flag(r)? {
+                let area = Area {
+                    x: r.i32()?,
+                    y: r.i32()?,
+                    width: r.u32()?,
+                    height: r.u32()?,
+                };
+                check_area(area)?;
+                Some(area)
+            } else {
+                None
+            };
+            VideoStep::Show(Showing {
+                stream,
+                format,
+                area,
+            })
+        }
+        3 => VideoStep::Ready { stream },
+        4 => VideoStep::End {
+            stream,
+            failed: read_flag(r)?,
+        },
+        _ => return Err(WireError::Value),
+    })
+}
+
+fn read_flag(r: &mut Reader<'_>) -> Result<bool, WireError> {
+    match r.u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(WireError::Value),
+    }
+}
+
 fn check(ok: bool) -> Result<(), WireError> {
     if ok { Ok(()) } else { Err(WireError::Value) }
 }
@@ -820,16 +931,31 @@ fn check_totals(x: i64, y: i64) -> Result<(), WireError> {
 }
 
 fn check_monitor(count: u8, m: &Monitor) -> Result<(), WireError> {
-    const EDGE: i32 = 1 << 20;
+    check_area(Area {
+        x: m.x,
+        y: m.y,
+        width: m.width,
+        height: m.height,
+    })?;
     check(
         (1..=MAX_MONITORS).contains(&count)
             && m.index < count
-            && (-EDGE..=EDGE).contains(&m.x)
-            && (-EDGE..=EDGE).contains(&m.y)
-            && (1..=1 << 16).contains(&m.width)
-            && (1..=1 << 16).contains(&m.height)
             && (100..=10_000).contains(&m.scale_milli),
     )
+}
+
+fn check_area(area: Area) -> Result<(), WireError> {
+    const EDGE: i32 = 1 << 20;
+    check(
+        (-EDGE..=EDGE).contains(&area.x)
+            && (-EDGE..=EDGE).contains(&area.y)
+            && (1..=1 << 16).contains(&area.width)
+            && (1..=1 << 16).contains(&area.height),
+    )
+}
+
+fn check_stream(stream: u16) -> Result<(), WireError> {
+    check(stream != 0)
 }
 
 fn mode_to_wire(mode: PointerMode) -> u8 {
