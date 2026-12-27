@@ -5,16 +5,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kkvm_identity::envelope::seal;
 use kkvm_identity::Identity;
+use kkvm_identity::envelope::seal;
 use kkvm_lan_signaling::{Client, Expect, LanError, Reply, Request, Topic};
 use kkvm_net::Interface;
 use kkvm_pairing::{Card, LIFETIME, Pairing, PairingError};
 
-use crate::core::{Core, Inside};
+use crate::Failure;
+use crate::run::{Core, Inside};
 use crate::tasks::Task;
 use crate::view::{Notice, PairingView};
-use crate::Failure;
 
 /// Tempo para uma recusa chegar ao outro lado.
 const FAREWELL: Duration = Duration::from_secs(2);

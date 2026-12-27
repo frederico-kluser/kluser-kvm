@@ -22,9 +22,9 @@ use kkvm_transport::{Down, LinkEvent};
 use kkvm_wire::{Body, PointerMode, StopReason};
 
 use crate::Failure;
-use crate::core::{Core, Inside};
 use crate::lan::addresses_of;
 use crate::process::Worker;
+use crate::run::{Core, Inside};
 use crate::tasks::{Clock, Task};
 use crate::view::{Outcome, SessionView, Stage};
 
@@ -391,9 +391,6 @@ impl Core {
         };
         self.notice = None;
         self.outcome = None;
-        if let Some(reception) = &mut self.reception {
-            reception.hide();
-        }
         let (id, wants) = (invited.session(), invited.wants());
         let talk = Talk::Deciding(invited, request.reply);
         let mut session = self.new_session(epoch, Role::Receiver, peer, wants, interface, talk);
@@ -521,7 +518,10 @@ impl Core {
     pub(crate) fn cancelled(&mut self, request: Request) {
         let valid = self.session.as_ref().is_some_and(|s| {
             let signed = |id| is_cancel(&self.me, &s.peer, id, &request.body);
-            !s.open && s.role == Role::Receiver && s.peer == request.from && s.id.is_some_and(signed)
+            !s.open
+                && s.role == Role::Receiver
+                && s.peer == request.from
+                && s.id.is_some_and(signed)
         });
         if valid {
             request.reply.send(Vec::new());
@@ -715,9 +715,10 @@ impl Core {
         let controlling = self.session.as_ref().is_some_and(captures)
             && matches!(self.machine.state(), State::Armed | State::Active);
         // Ali o sistema entrega a entrada ao programa e tira o foco da janela como parte da captura.
-        let expected = self.abilities.as_ref().is_some_and(|a| {
-            matches!(a.session, SessionKind::Wayland | SessionKind::X11)
-        });
+        let expected = self
+            .abilities
+            .as_ref()
+            .is_some_and(|a| matches!(a.session, SessionKind::Wayland | SessionKind::X11));
         if controlling && (!visible || (!focused && !expected)) {
             self.stop(Cause::DesktopChanged, Some(Failure::WindowLost));
         }

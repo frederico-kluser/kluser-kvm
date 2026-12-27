@@ -1,0 +1,530 @@
+//! O laço que é dono de tudo o que muda. Nada aqui é compartilhado com outra thread.
+
+use std::future::pending;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::time::{Duration, Instant};
+
+use kkvm_discovery::Sighting;
+use kkvm_identity::Identity;
+use kkvm_ipc::{Event, Order};
+use kkvm_lan_signaling::{LanError, Request, Topic};
+use kkvm_net::{Interface, Kind, Wire};
+use kkvm_pairing::{TrustStore, clean_nickname, short_id};
+use kkvm_session::{Cause, Epoch, Machine, PeerId};
+use kkvm_signaling_protocol::{Agreement, Seen};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+use crate::lan::{self, Reception, Search};
+use crate::meeting::{self, Meeting, Met};
+use crate::process::Worker;
+use crate::session::{self, Accepted, Session};
+use crate::tasks::{Clock, Task};
+use crate::view::{Abilities, Me, Notice, Outcome, Snapshot};
+use crate::{Command, Config, Failure, Launcher, Settings};
+
+/// Passo dos prazos e dos sinais de vida.
+const TICK: Duration = Duration::from_millis(100);
+/// Intervalo entre consultas às redes do computador.
+const RELIST: Duration = Duration::from_secs(2);
+/// Maior espera ao fechar o programa.
+const GOODBYE: Duration = Duration::from_millis(1_500);
+/// Tempo para uma resposta já escrita sair pela rede.
+const FLUSH: Duration = Duration::from_millis(200);
+
+/// Resultado de um trabalho feito à parte.
+pub(crate) enum Inside {
+    Met(u32, Result<Met, Failure>),
+    Decided(u32, SocketAddr, Result<Vec<u8>, LanError>),
+    Answered(Epoch, Result<Accepted, Failure>),
+    Agreed(Epoch, Result<(Agreement, Wire), Failure>),
+    Identified(String, Result<PeerId, LanError>),
+    Networks(Vec<Interface>),
+    /// Quantas teclas outro processo não conseguiu soltar.
+    Released(u32),
+}
+
+/// Processo que consulta as permissões, fora de qualquer sessão.
+struct Doctor {
+    worker: Worker,
+    unanswered: u32,
+}
+
+/// Tudo o que o aplicativo sabe.
+pub(crate) struct Core {
+    pub me: Arc<Identity>,
+    pub peers: TrustStore,
+    pub settings: Settings,
+    pub launcher: Box<dyn Launcher>,
+    networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
+    port: u16,
+
+    pub clock: Clock,
+    pub inside: UnboundedSender<Inside>,
+    /// Últimas mensagens a caminho. O programa espera por elas ao fechar.
+    pub farewells: JoinSet<()>,
+    /// Voltas do laço da interface.
+    pub beats: Arc<AtomicU32>,
+    /// Voltas deste laço.
+    pub turns: u32,
+
+    interfaces: Vec<Interface>,
+    listing: Option<Task>,
+    relist: Instant,
+    pub reception: Option<Reception>,
+    pub search: Option<Search>,
+    pub meeting: Option<Meeting>,
+    /// Pareamentos começados, para reconhecer uma resposta atrasada.
+    pub tickets: u32,
+
+    pub machine: Machine,
+    pub seen: Seen,
+    pub session: Option<Session>,
+    pub rtt_shown: Instant,
+    /// Até quando um clique na janela ainda pode ser de quem controlava.
+    pub quarantine: Option<Instant>,
+    /// Se a janela está na frente.
+    pub focused: bool,
+    doctor: Option<Doctor>,
+
+    pub abilities: Option<Abilities>,
+    pub outcome: Option<Outcome>,
+    pub notice: Option<Notice>,
+    /// Há algo novo para mostrar.
+    pub dirty: bool,
+}
+
+impl Core {
+    pub fn new(config: Config, inside: UnboundedSender<Inside>, beats: Arc<AtomicU32>) -> Self {
+        let interfaces = (config.networks)();
+        Self {
+            me: Arc::new(config.identity),
+            peers: config.peers,
+            settings: config.settings,
+            launcher: config.launcher,
+            networks: config.networks,
+            port: config.port,
+            clock: Clock::start(),
+            inside,
+            farewells: JoinSet::new(),
+            beats,
+            turns: 0,
+            interfaces,
+            listing: None,
+            relist: Instant::now() + RELIST,
+            reception: None,
+            search: None,
+            meeting: None,
+            tickets: 0,
+            machine: Machine::new(config.limits),
+            seen: Seen::default(),
+            session: None,
+            rtt_shown: Instant::now(),
+            quarantine: None,
+            focused: true,
+            doctor: None,
+            abilities: None,
+            outcome: None,
+            notice: None,
+            dirty: true,
+        }
+    }
+
+    pub async fn run(
+        mut self,
+        mut commands: UnboundedReceiver<Command>,
+        mut results: UnboundedReceiver<Inside>,
+        view: watch::Sender<Arc<Snapshot>>,
+        notify: Box<dyn Fn() + Send>,
+    ) {
+        self.examine(Order::Diagnose);
+        let mut tick = Instant::now();
+        let mut closing = None;
+        loop {
+            if std::mem::take(&mut self.dirty) {
+                view.send_replace(Arc::new(self.snapshot()));
+                notify();
+            }
+            tokio::select! {
+                biased;
+                command = commands.recv(), if closing.is_none() => match command {
+                    Some(Command::Quit) | None => {
+                        closing = Some(Instant::now() + GOODBYE);
+                        self.wind_down();
+                    }
+                    Some(command) => self.obey(command),
+                },
+                incoming = session::next(&mut self.session) => self.incoming(incoming),
+                Some(result) = results.recv() => self.finished(result),
+                request = lan::request(&mut self.reception) => self.requested(request),
+                () = meeting::given_up(&mut self.meeting) => self.visitor_left(),
+                sighting = lan::sighting(&mut self.search) => self.sighted(sighting),
+                event = answer(&mut self.doctor) => self.examined(event),
+                () = tokio::time::sleep_until(tick.into()) => {}
+            }
+            // Fora do `select`, para uma rajada da rede não atrasar os prazos.
+            if Instant::now() >= tick {
+                self.tick();
+                tick = Instant::now() + TICK;
+            }
+            if let Some(until) = closing {
+                while self.farewells.try_join_next().is_some() {}
+                let idle = self.session.is_none() && self.farewells.is_empty();
+                if idle || Instant::now() >= until {
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            me: Me {
+                nickname: self.settings.nickname.clone(),
+                short_id: short_id(&self.me.id()),
+                ephemeral: self.me.is_ephemeral(),
+                exit_key: self.settings.exit_key,
+            },
+            interfaces: self.interfaces.clone(),
+            interface: self.network().map(|i| i.name),
+            searching: self.search.is_some(),
+            receiving: self.reception.as_ref().map(Reception::view),
+            computers: lan::computers(&self.me.id(), &self.peers, self.search.as_ref()),
+            pairing: self.meeting_view(),
+            session: self.session_view(),
+            outcome: self.outcome.clone(),
+            abilities: self.abilities.clone(),
+            notice: self.notice.clone(),
+        }
+    }
+
+    pub fn problem(&mut self, failure: Failure) {
+        self.notice = Some(Notice::Problem(failure));
+        self.dirty = true;
+    }
+
+    /// Rede em uso: a escolhida ou, sem escolha, a única placa. Nunca troca sozinha por outra.
+    pub fn network(&self) -> Option<Interface> {
+        let mut cards = self.interfaces.iter().filter(|i| i.kind != Kind::Virtual);
+        let found = match &self.settings.network {
+            Some(name) => self.interfaces.iter().find(|i| i.name == *name),
+            None => cards.next().filter(|_| cards.next().is_none()),
+        };
+        found.cloned()
+    }
+
+    fn obey(&mut self, command: Command) {
+        // Quem controla este computador também controla o ponteiro sobre esta janela.
+        let harmless = matches!(
+            command,
+            Command::Stop | Command::Window { .. } | Command::Dismiss
+        );
+        if self.has_remote_hands() && !harmless {
+            return;
+        }
+        self.dirty = true;
+        match command {
+            Command::Rename(nickname) => {
+                self.settings.set_nickname(&nickname);
+                self.keep_settings();
+                self.announce();
+            }
+            Command::ExitKey(key) if self.session.is_none() => {
+                self.settings.set_exit_key(key);
+                self.keep_settings();
+            }
+            Command::Network(name) if self.session.is_none() => {
+                self.settings.network = Some(name);
+                self.keep_settings();
+                self.reception = None;
+                self.confirm(false);
+                self.restart_search();
+            }
+            Command::Search(true) if self.search.is_none() => self.start_search(),
+            Command::Search(false) => self.search = None,
+            Command::Receive { pairing } => self.receive(pairing),
+            Command::StopReceiving => self.reception = None,
+            Command::Pair(address) => self.pair(address),
+            Command::ConfirmPairing(accept) => self.confirm(accept),
+            Command::RenamePeer(id, nickname) => self.rename_peer(&id, &nickname),
+            Command::Forget(id) => self.forget(&id),
+            Command::Connect { peer, at, video } => self.connect(peer, at, video),
+            Command::Decide(grants) => self.decide(grants),
+            Command::Rehearse => self.rehearse(),
+            Command::KeySeen => self.order_agent(Order::Prove),
+            Command::Arm(mode) => self.arm(mode),
+            Command::Stop => self.stop_here(),
+            Command::Window { focused, visible } => self.window(focused, visible),
+            Command::Diagnose if self.session.is_none() => self.examine(Order::Diagnose),
+            Command::Request(function) => self.examine(Order::Request(function)),
+            Command::Dismiss => {
+                self.notice = None;
+                self.outcome = None;
+            }
+            // Não valem no estado atual.
+            Command::ExitKey(_)
+            | Command::Network(_)
+            | Command::Search(true)
+            | Command::Diagnose
+            | Command::Quit => {}
+        }
+    }
+
+    fn finished(&mut self, result: Inside) {
+        self.dirty = true;
+        match result {
+            Inside::Met(ticket, met) => self.met(ticket, met),
+            Inside::Decided(ticket, address, answer) => self.host_decided(ticket, address, answer),
+            Inside::Answered(epoch, answer) => self.answered(epoch, answer),
+            Inside::Agreed(epoch, result) => self.agreed(epoch, result),
+            Inside::Identified(instance, who) => {
+                if let Some(search) = &mut self.search {
+                    search.identified(&instance, who);
+                }
+            }
+            Inside::Networks(found) => {
+                self.listing = None;
+                self.networks_are(found);
+            }
+            Inside::Released(0) => {}
+            Inside::Released(_) => self.notice = Some(Notice::StuckKeys),
+        }
+    }
+
+    fn requested(&mut self, request: Request) {
+        self.dirty = true;
+        match request.topic {
+            Topic::Pair => self.visited(request),
+            Topic::Decide => self.visitor_decided(request),
+            Topic::Invite => self.invited(request),
+            Topic::Offer => self.offered(request),
+            Topic::Cancel => self.cancelled(request),
+        }
+    }
+
+    fn tick(&mut self) {
+        while self.farewells.try_join_next().is_some() {}
+        let now = Instant::now();
+        if self.reception.as_ref().is_some_and(|r| now >= r.until) {
+            self.reception = None;
+            self.dirty = true;
+        }
+        if now >= self.relist && self.listing.is_none() {
+            self.relist = now + RELIST;
+            self.list_networks();
+        }
+        self.check_meeting();
+        self.check_session();
+    }
+
+    /// Termina o que envolve outro computador.
+    fn wind_down(&mut self) {
+        if self.session.is_some() || self.meeting.is_some() {
+            self.farewells.spawn_local(tokio::time::sleep(FLUSH));
+        }
+        if let Some(announcement) = self.reception.as_mut().and_then(Reception::hide) {
+            self.farewells.spawn_local(announcement.stop());
+        }
+        self.search = None;
+        self.confirm(false);
+        self.stop_here();
+    }
+
+    fn keep_settings(&mut self) {
+        if let Err(error) = self.settings.save() {
+            let text = format!("Não foi possível guardar as preferências: {error}.");
+            self.problem(Failure::Other(text));
+        }
+    }
+}
+
+/// O que se vê e se mostra na rede.
+impl Core {
+    fn receive(&mut self, pairing: bool) {
+        if self.session.is_some() {
+            return;
+        }
+        let Some(interface) = self.network() else {
+            return self.problem(Failure::NoNetwork);
+        };
+        self.notice = None;
+        if self.reception.is_none() {
+            match Reception::open(&interface, self.port, &self.me, &self.peers) {
+                Ok(reception) => self.reception = Some(reception),
+                Err(failure) => return self.problem(failure),
+            }
+        }
+        if let Some(reception) = &mut self.reception {
+            reception.renew(pairing);
+        }
+        self.announce();
+    }
+
+    /// Anuncia, ou refaz o anúncio. Sem ele a recepção continua valendo, e o outro lado digita o endereço.
+    fn announce(&mut self) {
+        if let Some(reception) = &mut self.reception
+            && let Err(failure) = reception.announce(&self.settings.nickname)
+        {
+            self.problem(failure);
+        }
+    }
+
+    fn start_search(&mut self) {
+        let Some(interface) = self.network() else {
+            return self.problem(Failure::NoNetwork);
+        };
+        match Search::start(&interface) {
+            Ok(search) => self.search = Some(search),
+            Err(failure) => self.problem(failure),
+        }
+    }
+
+    fn restart_search(&mut self) {
+        if self.search.take().is_some() {
+            self.start_search();
+        }
+    }
+
+    fn sighted(&mut self, sighting: Sighting) {
+        let mine = |found: &str| self.reception.as_ref().is_some_and(|r| r.is_at(found));
+        if matches!(&sighting, Sighting::Found(found) if mine(&found.instance)) {
+            return;
+        }
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        self.dirty = true;
+        let interface = search.interface().clone();
+        let inside = self.inside.clone();
+        search.note(sighting, |found| {
+            let (instance, addresses) = (found.instance.clone(), found.addresses.clone());
+            Task::spawn(async move {
+                let who = lan::identify(interface, addresses).await;
+                let _ = inside.send(Inside::Identified(instance, who));
+            })
+        });
+    }
+
+    fn list_networks(&mut self) {
+        let (list, inside) = (Arc::clone(&self.networks), self.inside.clone());
+        self.listing = Some(Task::spawn(async move {
+            if let Ok(found) = tokio::task::spawn_blocking(move || list()).await {
+                let _ = inside.send(Inside::Networks(found));
+            }
+        }));
+    }
+
+    /// Para o que usava uma rede que sumiu ou trocou de endereço. Nada passa sozinho para outra.
+    fn networks_are(&mut self, found: Vec<Interface>) {
+        if found == self.interfaces {
+            return;
+        }
+        self.interfaces = found;
+        let gone = |interface: &Interface, used: Vec<_>| {
+            !lan::still_there(interface, used, &self.interfaces)
+        };
+        let reception = self.reception.as_ref().is_some_and(|r| {
+            let used = r.addresses().iter().map(SocketAddr::ip).collect();
+            gone(r.interface(), used)
+        });
+        let search = self.search.as_ref().is_some_and(|s| {
+            let current = self
+                .interfaces
+                .iter()
+                .find(|i| i.name == s.interface().name);
+            current.is_none_or(|i| i.subnets != s.interface().subnets)
+        });
+        let session = self.session.as_ref().is_some_and(|s| {
+            let used = match s.wire.as_ref().and_then(Wire::route) {
+                Some((local, _)) => vec![local.ip()],
+                None => s.interface.subnets.iter().map(|s| s.address).collect(),
+            };
+            gone(&s.interface, used)
+        });
+        if search {
+            self.restart_search();
+        }
+        if reception {
+            self.reception = None;
+            self.problem(Failure::NetworkGone);
+        }
+        if session {
+            self.stop(Cause::LinkLost, Some(Failure::NetworkGone));
+        }
+    }
+
+    fn rename_peer(&mut self, id: &PeerId, nickname: &str) {
+        let (Some(mut peer), Some(nickname)) =
+            (self.peers.get(id).cloned(), clean_nickname(nickname))
+        else {
+            return;
+        };
+        peer.nickname = nickname;
+        if let Err(error) = self.peers.add(peer) {
+            self.problem(error.into());
+        }
+    }
+
+    fn forget(&mut self, id: &PeerId) {
+        if self.session.as_ref().is_some_and(|s| s.is_with(id)) {
+            self.stop(Cause::Revoked, None);
+        }
+        if let Err(error) = self.peers.forget(id) {
+            self.problem(error.into());
+        }
+        if let Some(reception) = &self.reception {
+            reception.trust(&self.peers);
+        }
+    }
+}
+
+/// Permissões do sistema.
+impl Core {
+    /// Consulta o sistema em um processo à parte. Só um pedido explícito abre um diálogo dele.
+    fn examine(&mut self, order: Order) {
+        if self.doctor.is_none() {
+            let Ok(worker) = Worker::start(&*self.launcher) else {
+                return self.problem(Failure::NoAgent);
+            };
+            self.doctor = Some(Doctor {
+                worker,
+                unanswered: 0,
+            });
+        }
+        if let Some(doctor) = &mut self.doctor {
+            doctor.worker.send(order);
+            doctor.unanswered += 1;
+        }
+    }
+
+    fn examined(&mut self, event: Option<Event>) {
+        let Some(doctor) = &mut self.doctor else {
+            return;
+        };
+        match event {
+            Some(Event::Capabilities(session, list)) => {
+                self.abilities = Some(Abilities { session, list });
+                doctor.unanswered -= 1;
+                if doctor.unanswered == 0 {
+                    self.doctor = None;
+                }
+            }
+            Some(_) => {}
+            None => {
+                self.doctor = None;
+                self.problem(Failure::NoAgent);
+            }
+        }
+        self.dirty = true;
+    }
+}
+
+async fn answer(doctor: &mut Option<Doctor>) -> Option<Event> {
+    match doctor {
+        Some(doctor) => doctor.worker.next().await,
+        None => pending().await,
+    }
+}

@@ -13,7 +13,7 @@ use kkvm_session::PeerId;
 
 use crate::Failure;
 use crate::tasks::Task;
-use crate::view::{Computer, Standing};
+use crate::view::{Computer, Receiving, Standing};
 
 /// Recepção aberta: porta e anúncio, por tempo limitado.
 pub(crate) struct Reception {
@@ -26,34 +26,59 @@ pub(crate) struct Reception {
 }
 
 impl Reception {
-    /// Abre a porta e anuncia. Sem anúncio a recepção continua valendo, e o outro lado digita o endereço.
+    /// Abre a porta só para os pares, sem anunciar.
     pub fn open(
         interface: &Interface,
         port: u16,
         me: &Identity,
         peers: &TrustStore,
-        nickname: &str,
-        pairing: bool,
-    ) -> Result<(Self, Option<Failure>), Failure> {
+    ) -> Result<Self, Failure> {
         let admission = Admission::only(peers.iter().map(|p| p.id));
-        admission.set_pairing(pairing);
         let host = Host::open(interface, port, me, admission.clone())
             .map_err(|e| Failure::Other(format!("Não foi possível abrir a recepção: {e}.")))?;
-        let port = host.addresses()[0].port();
-        let (announcement, trouble) =
-            match Announcement::start(interface, nickname, port, pairing) {
-                Ok(announcement) => (Some(announcement), None),
-                Err(error) => (None, Some(error.into())),
-            };
-        let reception = Self {
+        Ok(Self {
             host,
             interface: interface.clone(),
             admission,
-            announcement,
-            pairing,
+            announcement: None,
+            pairing: false,
             until: Instant::now() + LIFETIME,
-        };
-        Ok((reception, trouble))
+        })
+    }
+
+    /// Recomeça o prazo.
+    pub fn renew(&mut self, pairing: bool) {
+        self.admission.set_pairing(pairing);
+        self.pairing = pairing;
+        self.until = Instant::now() + LIFETIME;
+    }
+
+    /// Anuncia, no lugar do anúncio anterior.
+    pub fn announce(&mut self, nickname: &str) -> Result<(), Failure> {
+        self.announcement = None;
+        let port = self.host.addresses()[0].port();
+        let announcement = Announcement::start(&self.interface, nickname, port, self.pairing)?;
+        self.announcement = Some(announcement);
+        Ok(())
+    }
+
+    /// Tira o anúncio, para quem quiser esperar a despedida sair.
+    pub fn hide(&mut self) -> Option<Announcement> {
+        self.announcement.take()
+    }
+
+    /// Se um anúncio visto na rede é este.
+    pub fn is_at(&self, instance: &str) -> bool {
+        let mine = self.announcement.as_ref().map(Announcement::instance);
+        mine == Some(instance)
+    }
+
+    pub fn view(&self) -> Receiving {
+        Receiving {
+            addresses: self.addresses().to_vec(),
+            pairing: self.pairing,
+            until: self.until,
+        }
     }
 
     pub fn addresses(&self) -> &[SocketAddr] {
@@ -67,11 +92,6 @@ impl Reception {
     /// Atualiza quem pode falar com este computador.
     pub fn trust(&self, peers: &TrustStore) {
         self.admission.set_peers(peers.iter().map(|p| p.id));
-    }
-
-    /// Alguém já pediu: não é mais preciso ser encontrado.
-    pub fn hide(&mut self) {
-        self.announcement = None;
     }
 }
 

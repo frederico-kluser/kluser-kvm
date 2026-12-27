@@ -4,8 +4,9 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use kkvm_ipc::{Capability, Ending, Rehearsal, Waiting};
+use kkvm_lan_signaling::LanError;
 use kkvm_net::Interface;
-use kkvm_platform::{DeviceError, KeyUsage, Limitation, Monitor, SessionKind};
+use kkvm_platform::{KeyUsage, Limitation, Monitor, SessionKind};
 use kkvm_session::{Cause, Grants, PeerId, Role};
 use kkvm_wire::{PointerMode, StopReason};
 
@@ -75,6 +76,8 @@ pub enum Standing {
     Stranger(bool),
     /// Usa uma versão incompatível.
     Incompatible,
+    /// Anunciou e não respondeu.
+    Silent(LanError),
 }
 
 /// Computador da lista.
@@ -173,6 +176,8 @@ pub enum Notice {
     Problem(Failure),
     /// Pareamento concluído.
     Paired(String),
+    /// O processo de entrada caiu com teclas pressionadas, e soltá-las não deu certo.
+    StuckKeys,
 }
 
 /// Como uma sessão terminou.
@@ -182,6 +187,8 @@ pub struct Outcome {
     pub role: Role,
     /// Nome do par.
     pub nickname: String,
+    /// Se o controle chegou a começar.
+    pub started: bool,
     /// Causa registrada pela sessão.
     pub cause: Cause,
     /// O que impediu o começo, se foi o caso.
@@ -269,19 +276,15 @@ impl Outcome {
         self.failure.is_none()
             && matches!(
                 reason,
-                None | Some((StopReason::ControllerExit | StopReason::ReceiverStop, None, 0))
+                None | Some((
+                    StopReason::ControllerExit | StopReason::ReceiverStop,
+                    None,
+                    0
+                ))
             )
             && matches!(
                 self.cause,
                 Cause::LocalStop | Cause::PeerStop | Cause::Cancelled
             )
     }
-}
-
-/// Falha de dispositivo que a pessoa resolve nos ajustes do sistema.
-pub(crate) fn needs_permission(ending: &Ending) -> bool {
-    matches!(
-        ending.device,
-        Some(DeviceError::Permission | DeviceError::Declined)
-    )
 }
