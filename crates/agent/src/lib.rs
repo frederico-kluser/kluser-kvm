@@ -28,7 +28,7 @@ mod ensaio;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{Read, Write};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Supervisor};
@@ -45,6 +45,8 @@ use vitals::{Stakes, Vitals};
 const MAX_WAIT: Duration = Duration::from_millis(100);
 /// Espera pelo envio das últimas mensagens antes de terminar.
 const LAST_WORDS: Duration = Duration::from_secs(1);
+/// Cadência com que se insiste em soltar o que o sistema se recusou a soltar.
+const INSIST_EVERY: Duration = Duration::from_millis(250);
 
 /// Atende o painel até a sessão acabar ou o painel fechar o pipe.
 ///
@@ -66,7 +68,7 @@ pub fn serve(
                 out.send(report(&*platform));
             }
             Order::Release(held) => {
-                out.send(Event::Ended(release(&*platform, held, &out)));
+                out.send(Event::Ended(release(&*platform, held, orders, &out)));
                 break;
             }
             Order::Open(opening) => {
@@ -107,8 +109,13 @@ fn report(platform: &dyn Platform) -> Event {
     Event::Capabilities(diagnosis.session(), list.into())
 }
 
-/// Solta o que um processo anterior deixou pressionado ao morrer.
-fn release(platform: &dyn Platform, held: Vec<Held>, out: &Outbox) -> Ending {
+/// Solta o que uma sessão anterior deixou pressionado. Insiste até conseguir ou até o painel fechar o pipe.
+fn release(
+    platform: &dyn Platform,
+    held: Vec<Held>,
+    orders: Orders<impl Read + Send + 'static>,
+    out: &Outbox,
+) -> Ending {
     let count = held.len() as u32;
     let mut end = End::from(StopReason::ProcessLost).ending(Tally::default());
     // O portal pediria outra autorização, e quem solta ali é o compositor, quando o programa cai.
@@ -119,7 +126,13 @@ fn release(platform: &dyn Platform, held: Vec<Held>, out: &Outbox) -> Ending {
     };
     match injector {
         Ok(injector) => {
-            let released = receive::release(injector, held, out);
+            let (alive, panel) = sync_channel::<()>(0);
+            std::thread::spawn(move || {
+                let _alive = alive;
+                orders.for_each(drop);
+            });
+            let wait = || panel.recv_timeout(INSIST_EVERY) == Err(RecvTimeoutError::Timeout);
+            let released = receive::release(injector, held, out, wait);
             end.released = released.released;
             end.kept = released.kept;
             end.failed = released.failed;

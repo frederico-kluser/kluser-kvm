@@ -17,7 +17,7 @@ use kkvm_session::{Cause, Epoch, Machine, PeerId};
 use kkvm_signaling_protocol::{Agreement, Seen};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 
 use crate::lan::{self, Reception, Search, Spotted, Typed};
 use crate::meeting::{self, Meeting, Met};
@@ -46,8 +46,8 @@ pub(crate) enum Inside {
     Networks(Vec<Interface>),
     /// Formatos de imagem que este computador comprime e os que ele abre.
     Formats(Vec<Format>, Vec<Format>),
-    /// Quantas teclas outro processo não conseguiu soltar.
-    Released(u32),
+    /// Se outro processo já soltou o que uma sessão deixou pressionado.
+    Released(bool),
 }
 
 /// De quem é uma resposta sobre quem está em um endereço.
@@ -84,6 +84,8 @@ pub(crate) struct Core {
     pub inside: UnboundedSender<Inside>,
     /// Últimas mensagens a caminho. O programa espera por elas ao fechar.
     pub farewells: JoinSet<()>,
+    /// Soltura do que a sessão anterior deixou pressionado.
+    pub releasing: Option<AbortHandle>,
     /// Voltas do laço da interface.
     pub beats: Arc<AtomicU32>,
     /// Voltas deste laço.
@@ -138,6 +140,7 @@ impl Core {
             clock: Clock::start(),
             inside,
             farewells: JoinSet::new(),
+            releasing: None,
             beats,
             turns: 0,
             interfaces,
@@ -341,8 +344,12 @@ impl Core {
                 self.networks_are(found);
             }
             Inside::Formats(encodes, decodes) => (self.encodes, self.decodes) = (encodes, decodes),
-            Inside::Released(0) => {}
-            Inside::Released(_) => self.notice = Some(Notice::StuckKeys),
+            Inside::Released(false) => self.notice = Some(Notice::StuckKeys),
+            Inside::Released(true) => {
+                if self.notice == Some(Notice::StuckKeys) {
+                    self.notice = None;
+                }
+            }
         }
     }
 

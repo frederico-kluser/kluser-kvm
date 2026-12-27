@@ -271,9 +271,8 @@ fn clique_duplo_pede_uma_vez() {
     room.meet(A, B);
     room.sees(A, "Pronto para receber");
     room.click(A, "Controlar: Sala");
-    if room[A].is_on("Controlar: Sala") == Some(true) {
-        room.click(A, "Controlar: Sala");
-    }
+    // O segundo clique pode cair no botão, ou já na tela seguinte.
+    room.click_now(A, "Controlar: Sala");
     room.sees(B, "Mesa quer usar este computador");
     room.click(B, "Recusar");
     room.sees(A, "O pedido foi recusado");

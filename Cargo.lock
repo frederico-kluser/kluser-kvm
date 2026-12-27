@@ -2636,6 +2636,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-agent-app"
+version = "0.0.0"
+dependencies = [
+ "kkvm-agent",
+ "kkvm-ipc",
+ "kkvm-platform",
+ "kkvm-platform-macos",
+ "kkvm-platform-windows",
+ "rustix 1.1.7",
+]
+
+[[package]]
 name = "kkvm-desktop"
 version = "0.0.0"
 dependencies = [
