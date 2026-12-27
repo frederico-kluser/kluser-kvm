@@ -79,9 +79,11 @@ máximo.
 | Simulador: morte do processo → portal e compositor percebem | 4 | 446 µs | 473 µs | 473 µs | |
 
 As medidas começam na entrada sintética, sem teclado USB, e as do KDE incluem o tempo da janela de
-ensaio. Elas rodam sem outros desktops ao lado. Em uma versão anterior, que ainda devolvia a entrada
-pelo portal, três desktops desenhando ao mesmo tempo na mesma máquina deram valores isolados de 51 a
-111 ms. Com a versão atual, essa disputa não foi medida.
+ensaio. Em três execuções, o p99 da saída no KDE ficou entre 1,0 e 1,6 ms.
+
+Elas rodam sem outros desktops ao lado. Em uma versão anterior, que ainda devolvia a entrada pelo
+portal, três desktops desenhando ao mesmo tempo na mesma máquina deram valores isolados de 51 a 111 ms.
+Com a versão atual, essa disputa não foi medida.
 
 ## Morte do processo
 
@@ -98,7 +100,7 @@ do X11, nada fica para outro processo soltar.
 - **A tecla de saída não é ensaiada pelo sistema**, porque a captura só existe depois da borda. Quem
   ensaia é a janela do programa.
 - **Os atalhos do compositor vencem.** O diagnóstico informa `SystemShortcuts`.
-- **O aviso do fim sai quando a devolução é pedida.** O compositor a cumpre logo depois, em menos de
+- **O aviso do fim sai quando a devolução é pedida.** O compositor a cumpre logo depois, em cerca de
   1 ms no KDE testado, e o que for digitado nesse intervalo se perde.
 - **Entre reter a entrada e o outro computador responder, a pessoa não vê nada acontecer.** A tecla de
   saída já vale nesse intervalo.
