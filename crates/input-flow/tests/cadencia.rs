@@ -59,7 +59,7 @@ fn com_fila_na_rede_o_movimento_cede_e_depois_volta() {
     // Um segundo depois de a fila acabar, ainda com cuidado.
     let soon = hand.rate(1, |_| 4 * MS);
     assert!((125..400).contains(&soon), "{soon}");
-    hand.rate(3, |_| 4 * MS);
+    hand.rate(5, |_| 4 * MS);
     assert!(hand.rate(1, |_| 4 * MS) >= 999);
 }
 

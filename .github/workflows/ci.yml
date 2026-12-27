@@ -31,7 +31,10 @@ jobs:
         env:
           KKVM_RELATORIO: ${{ runner.temp }}/ensaio.md
         run: |
-          cargo fmt --all; git diff --stat; cargo test --locked -p kkvm-input-flow -p kkvm-media --no-fail-fast; cargo test --locked -p kkvm-transport --test congestionamento --test ligacao --test imagem --no-fail-fast
+          set +e; ruim=0
+          cargo test --locked -p kkvm-input-flow -p kkvm-media --no-fail-fast || ruim=1
+          cargo test --locked -p kkvm-transport --test congestionamento --test ligacao --test imagem --no-fail-fast || ruim=1
+          exit $ruim
       - name: Tabela
         if: "!cancelled()"
         shell: bash
