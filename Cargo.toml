@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+# A versão do produto está em version.txt, mantida pela automação de versões.
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/frederico-kluser/kluser-kvm"
+publish = false
+
+[workspace.dependencies]
+kkvm-wire = { path = "crates/wire" }
+kkvm-session = { path = "crates/session" }
+kkvm-input-map = { path = "crates/input-map" }
+kkvm-input-flow = { path = "crates/input-flow" }
+kkvm-guard = { path = "crates/guard" }
+kkvm-receiver = { path = "crates/receiver" }
+kkvm-platform = { path = "crates/platform" }
+
+proptest = { version = "1.12", default-features = false, features = ["std", "bit-set"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = "debuginfo"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"

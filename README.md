@@ -1,0 +1,62 @@
+# Kluser KVM
+
+[![CI](https://github.com/frederico-kluser/kluser-kvm/actions/workflows/ci.yml/badge.svg)](https://github.com/frederico-kluser/kluser-kvm/actions/workflows/ci.yml)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT%20OU%20Apache--2.0-blue)](#licença)
+
+O teclado e o mouse de um computador controlando outro, por software, com consentimento de quem está
+do outro lado. Funciona na rede local sem internet e, se você quiser, pela internet com um
+sinalizador próprio. O retorno de tela é opcional e começa sempre desligado.
+
+> *English summary: a consent-first software KVM written in Rust. One computer's keyboard and mouse
+> control another over the LAN (no cloud, no account) or over the internet through a signaling server
+> you host. Screen sharing is optional and off by default. The interface and docs are in Brazilian
+> Portuguese.*
+
+**Situação: em desenvolvimento.** O que já foi comprovado, em qual sistema e com qual evidência está
+em [`docs/estado.md`](docs/estado.md). O que não aparece lá como comprovado não deve ser considerado
+pronto.
+
+## Como funciona
+
+1. No computador que vai **receber**, abra o programa e fique visível na rede por dois minutos.
+2. No computador que tem o teclado e o mouse, escolha **controlar** e selecione o outro. Na primeira
+   vez, confira o mesmo número de segurança nas duas telas.
+3. Quem recebe decide o que permitir: teclado e mouse, e à parte um monitor. Vale só para a sessão.
+4. Para voltar, aperte a **tecla de saída** (F8, ou outra que você escolher). Ela é decidida no seu
+   próprio computador, antes da rede, então funciona com a conexão caída ou o outro lado travado.
+
+## O que ele não faz, de propósito
+
+Não captura fora de uma sessão visível, não grava entrada nem tela, não envia telemetria, não acessa
+computador sem uma pessoa presente para aprovar e não contorna telas protegidas do sistema. Também
+não tem áudio, área de transferência, transferência de arquivos nem terminal.
+
+## Arquitetura em uma tela
+
+| Parte | Onde | Responsabilidade |
+|---|---|---|
+| Protocolo | `crates/wire` | Pacotes binários pequenos, com limites e versão |
+| Sessão | `crates/session` | Máquina de estados pura: quem pode, quando, e por que terminou |
+| Fluxo de entrada | `crates/input-flow` | Cliques e arrastes na posição certa mesmo com perda e reordenação |
+| Teclas | `crates/input-map` | Teclas físicas HID nos três sistemas, com ABNT2, ISO e ANSI |
+| Saída física | `crates/guard` | Tecla de saída e supervisão, sem depender de rede ou interface |
+| Recepção | `crates/receiver` | Aplica o autorizado e solta tudo o que pressionou |
+| Contratos de sistema | `crates/platform` | O que cada adaptador precisa oferecer |
+
+O núcleo não tem `unsafe`, não conhece interface gráfica nem rede, e é testado com dispositivos
+simulados. Um teste de arquitetura impede que isso mude por acidente.
+
+## Desenvolver
+
+```bash
+rustup toolchain install   # usa a versão fixada em rust-toolchain.toml
+cargo test --workspace
+```
+
+Veja [`CONTRIBUTING.md`](CONTRIBUTING.md) para o fluxo de contribuição e
+[`SECURITY.md`](SECURITY.md) para relatar uma vulnerabilidade em particular.
+
+## Licença
+
+À sua escolha, [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE). Contribuições são aceitas nos mesmos
+termos.

@@ -1,0 +1,19 @@
+[package]
+name = "kkvm-guard"
+description = "Saída física e supervisão local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-wire.workspace = true
+kkvm-platform.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

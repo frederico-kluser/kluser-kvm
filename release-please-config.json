@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "include-v-in-release-name": true,
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "changelog-sections": [
+    {
+      "type": "feat",
+      "section": "Novidades"
+    },
+    {
+      "type": "fix",
+      "section": "Correções"
+    },
+    {
+      "type": "perf",
+      "section": "Desempenho"
+    },
+    {
+      "type": "revert",
+      "section": "Reversões"
+    },
+    {
+      "type": "docs",
+      "section": "Documentação",
+      "hidden": false
+    },
+    {
+      "type": "style",
+      "section": "Estilo",
+      "hidden": true
+    },
+    {
+      "type": "refactor",
+      "section": "Reestruturação",
+      "hidden": true
+    },
+    {
+      "type": "test",
+      "section": "Testes",
+      "hidden": true
+    },
+    {
+      "type": "build",
+      "section": "Compilação",
+      "hidden": true
+    },
+    {
+      "type": "ci",
+      "section": "Integração contínua",
+      "hidden": true
+    },
+    {
+      "type": "chore",
+      "section": "Manutenção",
+      "hidden": true
+    }
+  ],
+  "packages": {
+    ".": {
+      "changelog-path": "CHANGELOG.md"
+    }
+  },
+  "initial-version": "0.1.0"
+}
