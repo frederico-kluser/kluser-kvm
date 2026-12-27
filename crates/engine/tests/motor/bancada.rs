@@ -116,10 +116,7 @@ impl Side {
     /// Espera a sessão acabar e devolve como foi.
     pub fn wait_end(&self) -> Outcome {
         let view = self.wait("fim", |v| v.session.is_none() && v.outcome.is_some());
-        let outcome = view.outcome.clone().expect("resultado");
-        // Só aparece se o ensaio falhar.
-        println!("fim em {}: {outcome:?}", view.me.nickname);
-        outcome
+        view.outcome.clone().expect("resultado")
     }
 
     /// Começa a receber e devolve o endereço.

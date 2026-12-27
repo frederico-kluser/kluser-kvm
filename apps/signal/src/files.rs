@@ -274,17 +274,22 @@ impl Folder {
         Registry::from_file(file).ok_or(FileError::Corrupted(REGISTRY))
     }
 
-    /// Muda o registro. Uma trava impede que dois comandos ao mesmo tempo percam uma das mudanças.
-    pub fn edit<T>(
-        &self,
-        change: impl FnOnce(&mut Registry) -> Result<T, FileError>,
-    ) -> Result<T, FileError> {
+    fn lock(&self) -> Result<std::fs::File, FileError> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(false);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let lock = options.open(self.0.join(LOCK))?;
         lock.lock()?;
+        Ok(lock)
+    }
+
+    /// Muda o registro. Uma trava impede que dois comandos ao mesmo tempo percam uma das mudanças.
+    pub fn edit<T>(
+        &self,
+        change: impl FnOnce(&mut Registry) -> Result<T, FileError>,
+    ) -> Result<T, FileError> {
+        let _lock = self.lock()?;
         let mut registry = self.registry()?;
         let result = change(&mut registry)?;
         self.replace(REGISTRY, &registry.to_file())?;
@@ -302,7 +307,17 @@ impl Folder {
 
     /// Grava as credenciais de relay já pedidas.
     pub fn set_usage(&self, usage: Usage) -> Result<(), FileError> {
+        // As duas pontas pedem credenciais simultaneamente. Só uma pode escrever o
+        // arquivo parcial de cada vez. A tarefa mais antiga pode ser a última a chegar.
+        let _lock = self.lock()?;
+        let saved = self.usage()?;
         let Usage { month, issued } = usage;
+        if saved.month > month {
+            return refused("A cota já está em um mês posterior. Confira o relógio do servidor.");
+        }
+        if saved.month == month && saved.issued >= issued {
+            return Ok(());
+        }
         self.replace(USAGE, &UsageFile { month, issued })
     }
 

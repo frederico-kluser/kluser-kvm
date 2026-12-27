@@ -161,11 +161,12 @@ impl Service {
     fn issue(self: &Arc<Self>, me: PeerId, session: SessionId, usage: Usage) {
         let service = self.clone();
         tokio::spawn(async move {
-            let result = match &service.provider {
-                // Sem conseguir gravar o uso, a cota não valeria depois de um reinício.
-                Some(provider) if service.folder.set_usage(usage).is_ok() => {
-                    provider.issue(RELAY_LIFETIME).await
-                }
+            // A trava do arquivo e a sincronização do disco não bloqueiam o atendimento.
+            // Sem gravar o uso antes, a cota não valeria depois de um reinício.
+            let folder = service.folder.clone();
+            let saved = tokio::task::spawn_blocking(move || folder.set_usage(usage)).await;
+            let result = match (&service.provider, saved) {
+                (Some(provider), Ok(Ok(()))) => provider.issue(RELAY_LIFETIME).await,
                 _ => Err(RelayFailure::Unavailable),
             };
             service.counters.add(match result {

@@ -89,6 +89,10 @@ jobs:
       - name: Mostrar uma fonte sintética em um PipeWire isolado
         if: "!cancelled() && runner.os == 'Linux'"
         run: ci/imagem-linux.sh
+      - name: Renovação e perda da autorização online
+        if: "!cancelled() && runner.os == 'Linux'"
+        timeout-minutes: 4
+        run: cargo test --locked -p kkvm-engine --test motor renova_apos_quinze -- --ignored
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"

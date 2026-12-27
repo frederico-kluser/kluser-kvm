@@ -109,7 +109,12 @@ impl Launcher for Threads {
             output: Arc::new(Mutex::new(Some(to_panel))),
         };
         let platform = process.desk.platform();
-        std::thread::spawn(move || kkvm_agent::serve(platform, order_in, event_out, || {}));
+        // No programa instalado, o vigia derruba o processo travado. Aqui também é
+        // preciso fechar o canal e invalidar o acesso ao computador simulado.
+        let watched = process.clone();
+        std::thread::spawn(move || {
+            kkvm_agent::serve(platform, order_in, event_out, move || watched.kill())
+        });
         let output = Arc::clone(&process.output);
         std::thread::spawn(move || {
             let mut chunk = [0; 4_096];
@@ -186,7 +191,12 @@ impl Computer {
             current: Arc::clone(&computer.process),
         };
         let connected = Arc::clone(&computer.network);
+        let cards = Arc::clone(&connected);
         let config = Config {
+            cards: Arc::new(move || match cards.load(Ordering::Relaxed) {
+                true => vec![Interface::loopback()],
+                false => Vec::new(),
+            }),
             networks: Arc::new(move || match connected.load(Ordering::Relaxed) {
                 true => vec![Interface::loopback()],
                 false => Vec::new(),

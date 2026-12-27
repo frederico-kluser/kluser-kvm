@@ -21,6 +21,7 @@ use tokio::task::{AbortHandle, JoinSet};
 
 use crate::lan::{self, Reception, Search, Spotted, Typed};
 use crate::meeting::{self, Meeting, Met};
+use crate::online::{Access, News};
 use crate::process::Worker;
 use crate::session::{self, Accepted, Session};
 use crate::tasks::{Clock, Task};
@@ -38,6 +39,9 @@ const FLUSH: Duration = Duration::from_millis(200);
 
 /// Resultado de um trabalho feito à parte.
 pub(crate) enum Inside {
+    Online(u64, News),
+    Leased(Epoch, kkvm_session::Grants, kkvm_online::Lease),
+    Renewed(Epoch, Result<kkvm_online::Lease, kkvm_online::OnlineError>),
     Met(u32, Result<Met, Failure>),
     Decided(u32, SocketAddr, Result<Vec<u8>, LanError>),
     Answered(Epoch, Result<Accepted, Failure>),
@@ -70,6 +74,8 @@ pub(crate) struct Core {
     pub peers: TrustStore,
     pub settings: Settings,
     pub launcher: Box<dyn Launcher>,
+    pub online: Access,
+    pub cards: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     port: u16,
     pub studio: Option<Arc<dyn Studio>>,
@@ -132,6 +138,8 @@ impl Core {
             peers: config.peers,
             settings: config.settings,
             launcher: config.launcher,
+            online: Access::default(),
+            cards: config.cards,
             networks: config.networks,
             port: config.port,
             video_checked: config.studio.is_none(),
@@ -198,6 +206,7 @@ impl Core {
                 },
                 incoming = session::next(&mut self.session) => self.incoming(incoming),
                 Some(result) = results.recv() => self.finished(result),
+                letter = self.online.next() => self.online_letter(letter),
                 request = lan::request(&mut self.reception) => self.requested(request),
                 () = meeting::given_up(&mut self.meeting) => self.visitor_left(),
                 sighting = lan::sighting(&mut self.search) => self.sighted(sighting),
@@ -230,6 +239,7 @@ impl Core {
             interfaces: self.interfaces.clone(),
             interface: self.network().map(|i| i.name),
             searching: self.search.is_some(),
+            online: self.online.view(),
             receiving: self.reception.as_ref().map(Reception::view),
             computers: lan::computers(&self.me.id(), &self.peers, &self.spotted()),
             pairing: self.meeting_view(),
@@ -270,13 +280,39 @@ impl Core {
         // Quem controla este computador também controla o ponteiro sobre esta janela.
         let harmless = matches!(
             command,
-            Command::Stop | Command::StopImage | Command::Window { .. } | Command::Dismiss
+            Command::Stop
+                | Command::GoOffline
+                | Command::StopImage
+                | Command::Window { .. }
+                | Command::Dismiss
         );
         if self.has_remote_hands() && !harmless {
             return;
         }
         self.dirty = true;
+        // Uma ação antiga da tela local não pode iniciar descoberta ou pareamento pela internet.
+        if self.online.started()
+            && matches!(
+                command,
+                Command::Network(_)
+                    | Command::Search(_)
+                    | Command::Look(_)
+                    | Command::Receive { .. }
+                    | Command::Pair(_)
+                    | Command::Connect { .. }
+            )
+        {
+            return;
+        }
         match command {
+            Command::GoOnline(profile) => self.go_online(profile),
+            Command::SubmitCode(code) => self.submit_code(code),
+            Command::RefreshOnline => self.update_online(None),
+            Command::VisibleOnline(visible) => self.update_online(Some(visible)),
+            Command::GoOffline => self.go_offline(),
+            Command::ConnectOnline { peer, reach, video } => {
+                self.connect_online(peer, reach, video)
+            }
             Command::Rename(nickname) => {
                 self.settings.set_nickname(&nickname);
                 self.keep_settings();
@@ -332,6 +368,9 @@ impl Core {
     fn finished(&mut self, result: Inside) {
         self.dirty = true;
         match result {
+            Inside::Online(ticket, result) => self.online_result(ticket, result),
+            Inside::Leased(epoch, grants, lease) => self.leased(epoch, grants, lease),
+            Inside::Renewed(epoch, lease) => self.renewed(epoch, lease),
             Inside::Met(ticket, met) => self.met(ticket, met),
             Inside::Decided(ticket, address, answer) => self.host_decided(ticket, address, answer),
             Inside::Answered(epoch, answer) => self.answered(epoch, answer),
@@ -385,6 +424,7 @@ impl Core {
             self.relist = now + RELIST;
             self.list_networks();
         }
+        self.dirty |= self.online.expire(now);
         self.check_typed();
         self.check_meeting();
         self.check_session();
@@ -401,6 +441,7 @@ impl Core {
         self.search = None;
         self.confirm(false);
         self.stop_here();
+        self.go_offline();
     }
 
     fn keep_settings(&mut self) {
@@ -552,11 +593,15 @@ impl Core {
             current.is_none_or(|i| i.subnets != s.interface().subnets)
         });
         let session = self.session.as_ref().is_some_and(|s| {
+            // A conexão pela internet vigia as placas que usa.
+            let Some(interface) = s.local() else {
+                return false;
+            };
             let used = match s.wire.as_ref().and_then(Wire::route) {
                 Some((local, _)) => vec![local.ip()],
-                None => s.interface.subnets.iter().map(|s| s.address).collect(),
+                None => interface.subnets.iter().map(|s| s.address).collect(),
             };
-            gone(&s.interface, used)
+            gone(interface, used)
         });
         if search {
             self.restart_search();
@@ -585,6 +630,11 @@ impl Core {
     fn forget(&mut self, id: &PeerId) {
         if self.session.as_ref().is_some_and(|s| s.is_with(id)) {
             self.stop(Cause::Revoked, None);
+        }
+        // Ao sair, retira do servidor a lista antiga. Uma sessão com outro
+        // computador já está oculta e também sairá no fim.
+        if self.online.started() && self.session.is_none() {
+            self.go_offline();
         }
         if let Err(error) = self.peers.forget(id) {
             self.problem(error.into());

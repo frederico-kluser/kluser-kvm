@@ -7,6 +7,10 @@ use kkvm_signaling_protocol::{NegotiationError, RefusalReason};
 /// Por que algo não deu certo. O texto diz o que a pessoa pode fazer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
+    /// Acesso ao sinalizador.
+    Online(kkvm_online::OnlineError),
+    /// Caminho pela internet.
+    Path(kkvm_net::Troubles),
     /// Contato na rede local.
     Lan(LanError),
     /// Conversa assinada.
@@ -42,6 +46,8 @@ pub enum Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Online(e) => return e.fmt(f),
+            Self::Path(e) => return e.fmt(f),
             Self::Lan(e) => return e.fmt(f),
             Self::Negotiation(e) => return e.fmt(f),
             Self::Pairing(e) => return e.fmt(f),
@@ -84,6 +90,12 @@ impl std::fmt::Display for Failure {
 }
 
 impl std::error::Error for Failure {}
+
+impl From<kkvm_online::OnlineError> for Failure {
+    fn from(e: kkvm_online::OnlineError) -> Self {
+        Self::Online(e)
+    }
+}
 
 impl From<LanError> for Failure {
     fn from(e: LanError) -> Self {
