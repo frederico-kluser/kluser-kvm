@@ -303,11 +303,12 @@ impl Adaptation {
 
     /// Bits por segundo que a imagem pode usar.
     fn room(&mut self, now: Instant) -> u32 {
-        let was_queued = std::mem::replace(&mut self.is_queued, self.queue(now) > QUEUED);
+        let is_queued = self.queue(now) > QUEUED;
+        let was_queued = std::mem::replace(&mut self.is_queued, is_queued);
         let room = self
             .budget
             .map_or(Quality::FULL.bitrate, |b| part(b, SHARE));
-        if self.is_queued {
+        if is_queued {
             if let Choice::Show(quality) = self.choice
                 && !was_queued
             {
@@ -319,7 +320,7 @@ impl Adaptation {
             self.limit.take_if(improved);
         }
         let room = self.limit.as_ref().map_or(room, |l| room.min(l.at(now)));
-        if self.is_queued {
+        if is_queued {
             part(room, DRAIN)
         } else {
             room
