@@ -117,7 +117,7 @@ impl Plasma {
         }
         let runtime = Runtime::new().unwrap();
         let control = runtime.block_on(async {
-            let builder = Builder::address(bus.address.as_str()).unwrap();
+            let builder = Builder::address(bus.address.as_str());
             builder.build().await.unwrap()
         });
         let mut plasma = Self {
@@ -202,8 +202,8 @@ impl Plasma {
         self.runtime.block_on(async {
             let builder = IntrospectableProxy::builder(&self.control)
                 .destination("org.kde.KWin")
-                .and_then(|builder| builder.path("/org/kde/KWin/EIS/InputCapture"));
-            let object = builder.unwrap().build().await.unwrap();
+                .path("/org/kde/KWin/EIS/InputCapture");
+            let object = builder.build().await.unwrap();
             let described = object.introspect().await;
             described.is_ok_and(|text| text.contains("InputCaptureManager"))
         })
