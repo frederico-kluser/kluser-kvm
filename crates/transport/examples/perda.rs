@@ -47,8 +47,8 @@ impl End for Ours {
             match event {
                 LinkEvent::Up => self.1 = true,
                 LinkEvent::Packet(Lane::Input, bytes) => got.push(bytes),
-                LinkEvent::Packet(..) => {}
                 LinkEvent::Down(_) => self.1 = false,
+                _ => {}
             }
         }
         let out = std::iter::from_fn(|| self.0.transmit().map(|d| d.bytes)).collect();
