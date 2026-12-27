@@ -26,26 +26,24 @@ struct Running {
 /// O que volta para a pessoa assim que o controle acaba, de qualquer thread e uma vez só.
 struct Local {
     grip: Arc<Grip<Poster>>,
-    /// Caps Lock antes do controle. O teclado troca a trava mesmo com o evento engolido.
-    caps: Mutex<Option<bool>>,
     hotkey: Mutex<Option<HotKey>>,
-}
-
-fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 impl Local {
     fn release(&self) {
-        self.grip.release();
-        if let Some(before) = take(&self.caps)
+        if let Some(caps) = self.grip.release()
             && let Some(lock) = CapsLock::open()
-            && lock.get().is_some_and(|now| now != before)
+            && lock.get().is_some_and(|now| now != caps)
         {
-            lock.set(before);
+            lock.set(caps);
         }
         // Daqui em diante a tecla de saída volta a ser uma tecla comum.
-        drop(take(&self.hotkey));
+        let hotkey = self
+            .hotkey
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(hotkey);
     }
 }
 
@@ -130,8 +128,7 @@ impl kkvm_platform::Capture for Capture {
         };
         let caps = control.then(|| CapsLock::open()?.get()).flatten();
         let local = Arc::new(Local {
-            grip: Arc::new(Grip::new(Poster::new())),
-            caps: Mutex::new(caps),
+            grip: Arc::new(Grip::new(Poster::new(), caps)),
             hotkey: Mutex::new(hotkey),
         });
         let ear = Grabber {

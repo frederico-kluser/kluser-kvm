@@ -1,6 +1,7 @@
 //! Aplica o que chega de quem controla. As contas ficam aqui; quem fala com o macOS é [`Desk`].
 
 use crate::clicks::Clicks;
+use crate::diagnosis::RECEIVE_LIMITS;
 use crate::keys::{CAPS_LOCK, Modifiers};
 use crate::pointer::{Point, Rest, Track, confine};
 use crate::wheel::{Rollover, Turn};
@@ -63,9 +64,6 @@ pub(crate) trait Desk: Send {
     /// Relógio monotônico.
     fn now(&self) -> Duration;
 }
-
-/// Exceções de quem recebe.
-pub(crate) const RECEIVE_LIMITS: [Limitation; 2] = [Limitation::SecureInput, Limitation::MediaKeys];
 
 pub(crate) struct Applier<D> {
     desk: D,

@@ -164,6 +164,7 @@ impl<P: Probe> Diagnosis for Diagnoser<P> {
             backend: (!matches!(availability, Availability::Unavailable(_))).then_some(backend),
             limitations: match function {
                 Function::Control => CONTROL_LIMITS.to_vec(),
+                Function::Receive => RECEIVE_LIMITS.to_vec(),
                 _ => Vec::new(),
             },
             help,
@@ -186,13 +187,16 @@ impl<P: Probe> Diagnosis for Diagnoser<P> {
     }
 }
 
-/// Exceções da captura: gestos e atalhos que o sistema trata antes, campos de senha e teclas que
-/// dependem do teclado.
+/// Exceções de quem controla: gestos e atalhos que o sistema trata antes, campos de senha e teclas
+/// que dependem do teclado.
 pub(crate) const CONTROL_LIMITS: [Limitation; 3] = [
     Limitation::SystemShortcuts,
     Limitation::SecureInput,
     Limitation::MediaKeys,
 ];
+
+/// Exceções de quem recebe: com um campo de senha em foco, a tecla de parada não chega.
+pub(crate) const RECEIVE_LIMITS: [Limitation; 2] = [Limitation::SecureInput, Limitation::MediaKeys];
 
 #[cfg(test)]
 mod tests {

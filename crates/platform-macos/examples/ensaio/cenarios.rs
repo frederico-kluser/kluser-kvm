@@ -1,12 +1,14 @@
 //! Cada ensaio e o que ele prova.
 
+use crate::editor::editor;
 use crate::fisico::Hardware;
 use crate::janela::Lab;
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Rehearsal, Totals};
 use kkvm_platform::{
-    Cancel, Capture, CaptureOptions, DeviceError, Injector, KeyUsage, LocalSink, Phase, Platform,
-    Purpose, ScrollUnit, Tap, TapState, Verdict,
+    Cancel, Capture, CaptureOptions, DeviceError, InjectError, Injector, KeyUsage, LocalSink,
+    Phase, Platform, Purpose, ScrollUnit, Tap, TapState, Verdict,
 };
+use objc2_app_kit::{NSWorkspace, NSWorkspaceWillSleepNotification};
 use objc2_core_graphics::{CGEvent, CGEventSource, CGEventSourceStateID};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -16,36 +18,59 @@ use std::time::{Duration, Instant};
 
 type Scenario = fn(Box<dyn Platform>);
 
-const ALL: [(&str, Scenario); 9] = [
+/// Só com a janela de ensaio. É o que `todos` roda.
+const SCENARIOS: [(&str, Scenario); 8] = [
     ("captura", captura),
     ("senha", senha),
+    ("interrupcao", interrupcao),
     ("travado", travado),
     ("morte", morte),
     ("aplicacao", aplicacao),
     ("presa", presa),
     ("parada", parada),
+];
+
+const OTHERS: [(&str, Scenario); 10] = [
+    ("x-custo", crate::provisorio::custo),
+    ("x-atalhos", crate::provisorio::atalhos),
+    ("x-midia", crate::provisorio::midia),
+    ("x-sem-permissao", crate::provisorio::sem_permissao),
+    ("x-tela-apagada", crate::provisorio::tela_apagada),
+    ("x-bloqueio", crate::provisorio::bloqueio),
+    (
+        "filho-sem-permissao",
+        crate::provisorio::filho_sem_permissao,
+    ),
+    // Abre o TextEdit.
+    ("editor", editor),
     // Usados pelos de cima, em outro processo.
     ("filho-controla", filho_controla),
     ("filho-segura", filho_segura),
 ];
 
+/// Declara que o uso recente foi de outro ensaio.
+const AGAIN: &str = "KKVM_ENSAIO_SEGUIDO";
+
 pub fn main() {
     let name = std::env::args().nth(1).unwrap_or_default();
-    let Some((_, scenario)) = ALL.iter().find(|(n, _)| *n == name) else {
-        println!("ensaios: {:?}", ALL.map(|(n, _)| n));
-        std::process::exit(2);
-    };
     let child = name.starts_with("filho");
     if !child && in_use() {
         println!("alguém está usando este computador; nada foi feito");
         std::process::exit(3);
     }
+    if name == "todos" {
+        std::process::exit(all());
+    }
+    let mut known = SCENARIOS.iter().chain(&OTHERS);
+    let Some(&(_, scenario)) = known.find(|(n, _)| *n == name) else {
+        println!("ensaios: todos {:?} editor", SCENARIOS.map(|(n, _)| n));
+        std::process::exit(2);
+    };
     std::thread::spawn(|| {
         sleep(Duration::from_secs(25));
         println!("FALHOU: prazo vencido");
         std::process::exit(9);
     });
-    let scenario = *scenario;
     std::process::exit(kkvm_platform_macos::run(move |platform| {
         scenario(platform);
         if !child {
@@ -55,6 +80,24 @@ pub fn main() {
     }));
 }
 
+/// Cada ensaio em um processo próprio, para nenhum herdar o estado do anterior.
+fn all() -> i32 {
+    let program = std::env::current_exe().expect("programa");
+    let mut failed = Vec::new();
+    for (name, _) in SCENARIOS {
+        println!("--- {name}");
+        let status = Command::new(&program).arg(name).env(AGAIN, "1").status();
+        if !status.is_ok_and(|s| s.success()) {
+            failed.push(name);
+        }
+    }
+    if failed.is_empty() {
+        return 0;
+    }
+    println!("FALHARAM: {failed:?}");
+    1
+}
+
 /// Se houve uso há menos de um minuto. Os eventos simulados também contam, então quem roda vários
 /// ensaios seguidos assume a responsabilidade com a variável.
 fn in_use() -> bool {
@@ -62,7 +105,7 @@ fn in_use() -> bool {
         CGEventSourceStateID::HIDSystemState,
         objc2_core_graphics::CGEventType(u32::MAX),
     );
-    idle < 60.0 && std::env::var_os("KKVM_ENSAIO_SEGUIDO").is_none()
+    idle < 60.0 && std::env::var_os(AGAIN).is_none()
 }
 
 const fn key(usage: u16) -> KeyUsage {
@@ -87,7 +130,7 @@ fn ms(since: Instant) -> f64 {
 }
 
 /// Espera uma condição, com limite largo: quem falha é a condição, não a pressa.
-fn until(what: &str, mut done: impl FnMut() -> bool) -> f64 {
+pub fn until(what: &str, mut done: impl FnMut() -> bool) -> f64 {
     let start = Instant::now();
     while !done() {
         assert!(
@@ -100,13 +143,13 @@ fn until(what: &str, mut done: impl FnMut() -> bool) -> f64 {
 }
 
 /// A guarda de verdade, com o aviso do que o adaptador informou.
-struct Guard {
+pub struct Guard {
     gate: Arc<Gate>,
     states: Mutex<Vec<(Instant, TapState)>>,
 }
 
 impl Guard {
-    fn new() -> (Arc<Self>, GateReader) {
+    pub fn new() -> (Arc<Self>, GateReader) {
         let (gate, reader) = Gate::new(F8.0);
         let guard = Arc::new(Self {
             gate,
@@ -119,7 +162,7 @@ impl Guard {
         self.states.lock().unwrap().iter().any(|(_, s)| *s == state)
     }
 
-    fn lost(&self) -> Option<DeviceError> {
+    pub fn lost(&self) -> Option<DeviceError> {
         self.states
             .lock()
             .unwrap()
@@ -160,15 +203,28 @@ fn options(purpose: Purpose) -> CaptureOptions {
     }
 }
 
-/// Ativa o controle como o produto faz, já com a tecla de saída comprovada.
-fn control(capture: &mut dyn Capture, guard: &Arc<Guard>) {
-    until("teclado e mouse soltos", || capture.is_neutral());
+/// Ativa o controle na ordem do produto: captura no ar, tudo solto, e só então a guarda.
+pub fn control(capture: &mut dyn Capture, guard: &Arc<Guard>) {
     guard.gate.accept_proof();
-    assert!(guard.gate.engage());
     capture
         .start(options(Purpose::Control), Arc::clone(guard) as _)
         .expect("captura");
     until("captura efetiva", || guard.saw(TapState::Engaged));
+    until("teclado e mouse soltos", || capture.is_neutral());
+    assert!(guard.gate.engage());
+}
+
+/// Leva o ponteiro a um lugar da tela e espera ele chegar.
+pub fn go(inject: &mut dyn Injector, to: (f64, f64)) {
+    let from = cursor();
+    let fixed = |points: f64| (points * 256.0) as i64;
+    inject
+        .move_by(fixed(to.0 - from.0), fixed(to.1 - from.1))
+        .expect("ponteiro");
+    until("ponteiro no lugar", || {
+        let at = cursor();
+        (at.0 - to.0).abs() < 1.0 && (at.1 - to.1).abs() < 1.0
+    });
 }
 
 /// Nenhuma tecla, botão, rolagem ou movimento chegou à janela.
@@ -202,6 +258,8 @@ fn captura(platform: Box<dyn Platform>) {
     println!("ensaio da saída: F8 comprovada, o resto do teclado seguiu normal");
 
     let (guard, mut reader) = Guard::new();
+    // Longe das bordas: ali o primeiro passo é cortado.
+    go(&mut *injector(&*platform), lab.center());
     let before = cursor();
     control(&mut *capture, &guard);
     let mark = lab.mark();
@@ -226,18 +284,19 @@ fn captura(platform: Box<dyn Platform>) {
     }
     let mut edges = Vec::new();
     let mut moved = Totals::default();
-    until("movimento inteiro", || {
+    // O sistema arredonda o primeiro passo depois de o cursor mudar de lugar.
+    let missing = |moved: Totals| {
+        let expected = [i32::from(STEPS) * 97, i32::from(STEPS) * -31];
+        let axes = [moved.x, moved.y].into_iter().zip(expected);
+        axes.map(|(got, want)| (got - want * 256).abs()).max()
+    };
+    until("deslocamento inteiro, também além da borda", || {
         reader.drain(&mut |c| match c {
             Captured::Motion(totals) => moved = totals,
             other => edges.push(other),
         });
-        moved.x >= i32::from(STEPS) * 97 * 256
+        missing(moved) <= Some(2 * 256)
     });
-    assert_eq!(
-        (moved.x, moved.y),
-        (i32::from(STEPS) * 97 * 256, i32::from(STEPS) * -31 * 256),
-        "deslocamento perdido na borda"
-    );
     let summary: Vec<String> = edges.iter().map(describe).collect();
     assert_eq!(
         summary,
@@ -352,6 +411,39 @@ fn senha(platform: Box<dyn Platform>) {
     lab.expect(mark, "tecla KeyD sobe");
     assert_eq!(guard.states.lock().unwrap().len(), 2, "voltou sozinho");
     println!("teclado de volta, sem reativar");
+}
+
+/// Suspensão, troca de usuário e desligamento encerram as três partes. O aviso é simulado dentro
+/// deste processo: o computador não é suspenso.
+fn interrupcao(platform: Box<dyn Platform>) {
+    let _lab = Lab::open();
+    let mut inject = injector(&*platform);
+    let mut watch = platform.local_watch().expect("observação");
+    let sink = Arc::new(Stop::default());
+    watch.start(Arc::clone(&sink) as _).expect("observação");
+    let mut capture = platform.capture().expect("captura");
+    let (guard, _reader) = Guard::new();
+    control(&mut *capture, &guard);
+    // SAFETY: constante do AppKit, sem objeto associado.
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .postNotificationName_object(NSWorkspaceWillSleepNotification, None);
+    }
+    until("captura encerrada", || guard.lost().is_some());
+    until("observação encerrada", || {
+        *sink.changed.lock().unwrap() > 0
+    });
+    assert_eq!(guard.lost(), Some(DeviceError::SessionChanged));
+    assert_eq!(
+        inject.key(A.0, Phase::Down, false),
+        Err(InjectError::Lost),
+        "aplicou depois da interrupção"
+    );
+    sleep(Duration::from_millis(500));
+    assert_eq!(guard.states.lock().unwrap().len(), 2, "voltou sozinho");
+    assert_eq!(*sink.changed.lock().unwrap(), 1);
+    println!("aviso de suspensão simulado: captura, observação e aplicação encerradas, uma vez");
 }
 
 /// Prende a thread do tap em uma tecla.
@@ -499,7 +591,7 @@ fn morte(_: Box<dyn Platform>) {
     );
 }
 
-fn injector(platform: &dyn Platform) -> Box<dyn Injector> {
+pub fn injector(platform: &dyn Platform) -> Box<dyn Injector> {
     platform.injector(&Cancel::default()).expect("aplicação")
 }
 
@@ -526,10 +618,13 @@ fn aplicacao(platform: Box<dyn Platform>) {
     until("tecla aplicada", || pressed(A.1).0);
     assert_eq!(pressed(A.1), (true, false), "pareceu uma tecla física");
     assert_eq!(inject.held_locally(A.0), Some(false));
+    // O sistema descarta uma repetição que ainda espera na fila quando a tecla sobe.
+    lab.expect(mark, "tecla KeyA desce 0");
+    keys(&mut *inject, &[(A.0, Down, true)]);
+    lab.expect(mark, "tecla KeyA desce 1");
     keys(
         &mut *inject,
         &[
-            (A.0, Down, true),
             (A.0, Up, false),
             (SHIFT.0, Up, false),
             (B.0, Down, false),
@@ -557,17 +652,13 @@ fn aplicacao(platform: Box<dyn Platform>) {
     println!("teclas: maiúscula, repetição e solturas observadas; o estado físico não mudou");
 
     lab.check_front();
-    let area = lab.area();
     let monitors = inject.monitors();
     println!("telas: {monitors:?}");
     let screen = monitors[0];
     let normal = |at: f64, origin: i32, size: u32| {
         ((at - f64::from(origin)) / f64::from(size - 1) * f64::from(u32::MAX)) as u32
     };
-    let (x, y) = (
-        area.origin.x + area.size.width / 2.0,
-        area.origin.y + area.size.height / 2.0,
-    );
+    let (x, y) = lab.center();
     let mark = lab.mark();
     inject
         .move_to(
@@ -657,9 +748,9 @@ fn presa(platform: Box<dyn Platform>) {
 
 /// Consome só F9, a tecla de parada deste ensaio.
 #[derive(Default)]
-struct Stop {
+pub struct Stop {
     keys: Mutex<Vec<(KeyUsage, Phase)>>,
-    changed: Mutex<u32>,
+    pub changed: Mutex<u32>,
 }
 
 impl LocalSink for Stop {

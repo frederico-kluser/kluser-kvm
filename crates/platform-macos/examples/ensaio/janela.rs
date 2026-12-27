@@ -118,9 +118,13 @@ impl Lab {
         );
     }
 
-    /// Área da janela na tela, em pontos.
-    pub fn area(&self) -> CGRect {
-        front().expect("janela").1
+    /// Meio da janela na tela, em pontos.
+    pub fn center(&self) -> (f64, f64) {
+        let area = front().expect("janela").1;
+        (
+            area.origin.x + area.size.width / 2.0,
+            area.origin.y + area.size.height / 2.0,
+        )
     }
 
     pub fn mark(&self) -> usize {

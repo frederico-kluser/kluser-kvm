@@ -1,7 +1,7 @@
 //! Traduz os eventos do tap para o contrato e segura o cursor. Sem chamadas ao sistema.
 
 use crate::exit_key::ExitPaths;
-use crate::keys::{Key, KeyEvent};
+use crate::keys::{CAPS_CODE, Key, KeyEvent, flags};
 use crate::pointer::{Hold, Point};
 use crate::wheel::Wheel;
 use kkvm_input_map::button;
@@ -37,7 +37,8 @@ pub(crate) trait Cursor {
     fn place(&self, at: Point);
 }
 
-/// Posse do cursor, dividida entre a thread do tap e quem solta.
+/// O que o controle muda neste computador e precisa voltar: o cursor e a trava de Caps Lock. É
+/// dividido entre a thread do tap e quem solta.
 #[derive(Debug)]
 pub(crate) struct Grip<C> {
     cursor: C,
@@ -48,21 +49,35 @@ pub(crate) struct Grip<C> {
 struct Grasp {
     hold: Hold,
     released: bool,
+    /// Como a pessoa deixou a trava. O teclado a troca mesmo com o evento engolido.
+    caps: Option<bool>,
 }
 
 impl<C: Cursor> Grip<C> {
-    pub(crate) fn new(cursor: C) -> Self {
+    pub(crate) fn new(cursor: C, caps: Option<bool>) -> Self {
         Self {
             cursor,
-            state: Mutex::default(),
+            state: Mutex::new(Grasp {
+                caps,
+                ..Grasp::default()
+            }),
         }
     }
 
-    /// Solta agora e não prende mais, mesmo com um movimento em trânsito na outra thread.
-    pub(crate) fn release(&self) {
+    /// Solta agora e não prende mais, mesmo com um movimento em trânsito na outra thread. Devolve,
+    /// uma vez só, como a trava de Caps Lock deve ficar.
+    pub(crate) fn release(&self) -> Option<bool> {
         let mut state = self.state();
         state.released = true;
         self.put_back(&mut state);
+        state.caps.take()
+    }
+
+    /// A trava mudou fora do controle: a troca é da pessoa.
+    fn caps_changed(&self, on: bool) {
+        if let Some(caps) = &mut self.state().caps {
+            *caps = on;
+        }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, Grasp> {
@@ -136,7 +151,16 @@ impl<C: Cursor> Interpreter<C> {
                 {
                     self.exit.tap_saw(now);
                 }
-                key.deliver(&*self.tap)
+                let verdict = key.deliver(&*self.tap);
+                if let KeyEvent::Flags {
+                    code: CAPS_CODE,
+                    flags,
+                } = event
+                    && verdict == Verdict::Pass
+                {
+                    self.grip.caps_changed(flags & flags::CAPS != 0);
+                }
+                verdict
             }
             Input::Button { number, phase } => {
                 let button = u32::try_from(number).ok().and_then(button::from_mac);
@@ -240,7 +264,7 @@ mod tests {
                     assert!(gate.engage());
                 }
             }
-            let grip = Arc::new(Grip::new(FakeCursor::default()));
+            let grip = Arc::new(Grip::new(FakeCursor::default(), Some(false)));
             let options = CaptureOptions {
                 purpose,
                 exit_key: F8,
@@ -347,6 +371,27 @@ mod tests {
         b.move_cursor(900.0);
         assert_eq!(b.feed(motion(900.0, 5.0)), Verdict::Swallow);
         assert_eq!(b.placed().len(), 2);
+    }
+
+    #[test]
+    fn caps_lock_volta_ao_que_a_pessoa_deixou() {
+        let toggle = |on| {
+            Input::Key(KeyEvent::Flags {
+                code: CAPS_CODE,
+                flags: if on { flags::CAPS } else { 0 },
+            })
+        };
+        let mut b = Bench::new(Purpose::Control);
+        assert_eq!(b.feed(toggle(true)), Verdict::Swallow);
+        assert_eq!(b.grip.release(), Some(false), "a troca foi para o outro");
+        assert_eq!(b.grip.release(), None);
+
+        let mut b = Bench::new(Purpose::Control);
+        b.key(F8_CODE, Phase::Down);
+        assert_eq!(b.feed(toggle(true)), Verdict::Pass);
+        assert_eq!(b.grip.release(), Some(true), "a troca foi daqui");
+        b.feed(toggle(false));
+        assert_eq!(b.grip.release(), None);
     }
 
     #[test]
