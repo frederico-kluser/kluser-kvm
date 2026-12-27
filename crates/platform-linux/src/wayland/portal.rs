@@ -155,8 +155,8 @@ pub(super) fn refused(error: ashpd::Error) -> DeviceError {
         | ashpd::Error::RequiresVersion(..)
         | ashpd::Error::PortalNotFound(_) => DeviceError::Unsupported,
         // O portal anuncia o que ele sabe fazer, e não o que o desktop por trás dele entrega.
-        ashpd::Error::Portal(PortalError::ZBus(zbus::Error::MethodError(name, ..)))
-            if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" =>
+        ashpd::Error::Portal(PortalError::ZBus(zbus::Error::FDO(error)))
+            if matches!(*error, zbus::fdo::Error::UnknownMethod(_)) =>
         {
             DeviceError::Unsupported
         }
