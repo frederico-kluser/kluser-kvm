@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use kkvm_platform::{
     Availability, Backend, Cancel, Capability, Capture, CaptureOptions, DeviceError, Diagnosis,
@@ -42,6 +43,7 @@ struct State {
     monitors: Vec<Monitor>,
     refused: HashMap<Function, DeviceError>,
     injection: Option<InjectError>,
+    stall: Duration,
     window_only: bool,
 }
 
@@ -57,10 +59,6 @@ impl State {
     fn shift(&mut self, dx: i64, dy: i64) {
         self.cursor.0 += dx;
         self.cursor.1 += dy;
-    }
-
-    fn injectable(&self) -> Result<(), InjectError> {
-        self.injection.map_or(Ok(()), Err)
     }
 }
 
@@ -83,6 +81,17 @@ impl Desk {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Estado para aplicar um evento, se o sistema estiver aceitando.
+    fn applying(&self) -> Result<MutexGuard<'_, State>, InjectError> {
+        let stall = std::mem::take(&mut self.state().stall);
+        std::thread::sleep(stall);
+        let state = self.state();
+        match state.injection {
+            Some(error) => Err(error),
+            None => Ok(state),
+        }
     }
 
     /// Pressiona ou solta uma tecla ou um botão.
@@ -183,6 +192,11 @@ impl Desk {
     /// Passa a recusar o que o programa aplica, ou volta a aceitar.
     pub fn fail_injection(&self, error: Option<InjectError>) {
         self.state().injection = error;
+    }
+
+    /// A próxima aplicação trava por este tempo.
+    pub fn stall(&self, time: Duration) {
+        self.state().stall = time;
     }
 
     /// Só o compositor captura: o ensaio da tecla de saída precisa ser feito na janela.
@@ -292,29 +306,25 @@ impl Injector for Desk {
     }
 
     fn key(&mut self, key: KeyUsage, phase: Phase, _: bool) -> Result<(), InjectError> {
-        let mut state = self.state();
-        state.injectable()?;
+        let mut state = self.applying()?;
         state.deliver(Held::Key(key), phase);
         Ok(())
     }
 
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
-        let mut state = self.state();
-        state.injectable()?;
+        let mut state = self.applying()?;
         state.deliver(Held::Button(button), phase);
         Ok(())
     }
 
     fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {
-        let mut state = self.state();
-        state.injectable()?;
+        let mut state = self.applying()?;
         state.shift(dx, dy);
         Ok(())
     }
 
     fn move_to(&mut self, monitor: u8, x: u32, y: u32) -> Result<(), InjectError> {
-        let mut state = self.state();
-        state.injectable()?;
+        let mut state = self.applying()?;
         let at = state.monitors.get(usize::from(monitor)).copied();
         let (x, y) = denormalize(&at.ok_or(InjectError::Rejected)?, x, y);
         let subpixels = |v: f64| (v * f64::from(SUBPIXEL)).round() as i64;
@@ -323,8 +333,7 @@ impl Injector for Desk {
     }
 
     fn scroll(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> Result<(), InjectError> {
-        let mut state = self.state();
-        state.injectable()?;
+        let mut state = self.applying()?;
         state.seen.push(Seen::Scroll(dx, dy, unit));
         Ok(())
     }

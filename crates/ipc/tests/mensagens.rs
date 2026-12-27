@@ -28,6 +28,7 @@ fn orders() -> Vec<Order> {
         Order::Rehearse,
         Order::Prove,
         Order::Arm(PointerMode::Absolute),
+        Order::Admit,
         Order::Packet(Lane::Motion, Bytes(vec![1; 256])),
         Order::Say(video),
         Order::View(View {

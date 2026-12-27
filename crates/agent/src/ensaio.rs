@@ -98,9 +98,11 @@ fn way(seed: u64, conditions: Conditions) -> Way {
 
 impl Pair {
     fn new(conditions: Conditions) -> Self {
+        let b = Node::new(Role::Receiver, 22);
+        b.order(Order::Admit);
         Self {
             a: Node::new(Role::Controller, 11),
-            b: Node::new(Role::Receiver, 22),
+            b,
             to_a: way(33, conditions),
             to_b: way(44, conditions),
             now: Time::ZERO,
@@ -276,7 +278,11 @@ fn sair_com_teclas_e_botao_mantidos_solta_tudo_em_b() {
     }
     pair.run(20 * MS);
     assert_eq!(pair.b.desk.pressed().len(), 3);
-    assert_eq!(pair.b.journal.len(), 3, "o painel sabe o que está pressionado");
+    assert_eq!(
+        pair.b.journal.len(),
+        3,
+        "o painel sabe o que está pressionado"
+    );
     pair.a.desk.hold(Held::Key(EXIT), Phase::Down);
     pair.run(5 * MS);
     assert_eq!(pair.b.ended().map(|e| e.released), Some(3));
@@ -377,7 +383,10 @@ fn carga_mista_em_rede_ruim() {
     };
     for (at, action) in load.by_ref().take_while(|(at, _)| *at < 20_000 * MS) {
         if let Action::Move(dx, dy) = action {
-            cursor = (cursor.0 + i64::from(dx) * 256, cursor.1 + i64::from(dy) * 256);
+            cursor = (
+                cursor.0 + i64::from(dx) * 256,
+                cursor.1 + i64::from(dy) * 256,
+            );
         }
         act(&mut pair, at, action, &mut sent);
     }
@@ -446,10 +455,35 @@ fn tecla_mantida_adia_o_inicio() {
 }
 
 #[test]
+fn nada_e_admitido_enquanto_quem_recebe_ainda_decide() {
+    let mut pair = Pair::new(Conditions::default());
+    pair.b = Node::new(Role::Receiver, 22);
+    pair.until("preparar", |p| !p.b.heard.is_empty());
+    pair.a.order(Order::Rehearse);
+    pair.until("ensaio", |p| p_heard(&p.a, Rehearsal::Listening));
+    pair.a.desk.tap(EXIT);
+    pair.run(5 * MS);
+    pair.a.order(Order::Arm(PointerMode::Relative));
+    pair.until("captura", |p| {
+        p.a.heard.contains(&Event::Waiting(Waiting::Peer))
+    });
+    pair.run(2_000 * MS);
+    assert!(!pair.a.heard.contains(&Event::Active));
+    pair.a.desk.tap(A);
+    assert_eq!(pair.a.desk.seen(), [down(A), up(A)], "ainda é uso local");
+    pair.b.order(Order::Admit);
+    pair.run(50 * MS);
+    assert!(pair.a.heard.contains(&Event::Active));
+    assert_eq!(pair.b.desk.seen(), []);
+}
+
+#[test]
 fn falhas_de_dispositivo_encerram_com_o_motivo() {
     // A captura cai no meio.
     let mut pair = Pair::relative(Conditions::default());
-    pair.a.desk.end_capture(TapState::Lost(DeviceError::Permission));
+    pair.a
+        .desk
+        .end_capture(TapState::Lost(DeviceError::Permission));
     pair.run(20 * MS);
     pair.assert_clean(StopReason::CaptureLost, true);
     let device = pair.a.ended().and_then(|e| e.device);
@@ -526,7 +560,11 @@ fn parar_antes_de_comecar_nao_deixa_captura() {
     pair.until("captura desinstalada", |p| !p.a.desk.is_watched());
     pair.assert_clean(StopReason::ControllerExit, true);
     pair.a.desk.tap(EXIT);
-    assert_eq!(pair.a.desk.seen(), [down(EXIT), up(EXIT)], "tudo volta a passar");
+    assert_eq!(
+        pair.a.desk.seen(),
+        [down(EXIT), up(EXIT)],
+        "tudo volta a passar"
+    );
 }
 
 #[test]
@@ -546,7 +584,13 @@ fn quem_recebe_nao_controla_quem_controla() {
         total_x: 1,
         total_y: 1,
     };
-    for body in [edge, motion, Body::Activated { mode: PointerMode::Relative }] {
+    for body in [
+        edge,
+        motion,
+        Body::Activated {
+            mode: PointerMode::Relative,
+        },
+    ] {
         let mut pair = Pair::relative(Conditions::default());
         // Um par adulterado manda entrada de volta, na próxima posição da via.
         let packet = Packet {
@@ -637,7 +681,11 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
     pair.a.desk.hold(Held::Button(1), Phase::Down);
     pair.a.desk.hold(Held::Button(1), Phase::Up);
     pair.run(20 * MS);
-    assert_eq!(pair.b.desk.pressed(), [], "clique na imagem antiga é ignorado");
+    assert_eq!(
+        pair.b.desk.pressed(),
+        [],
+        "clique na imagem antiga é ignorado"
+    );
     monitors.clear();
     assert!(pair.a.ended().is_none());
 }

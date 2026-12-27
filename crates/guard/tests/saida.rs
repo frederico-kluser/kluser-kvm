@@ -412,7 +412,9 @@ fn quem_espera_pode_ser_acordado_por_outro_caminho() {
         gate
     });
     let start = Instant::now();
-    assert!(reader.wait(Duration::from_secs(5), &mut |_| panic!("nada foi capturado")));
+    assert!(reader.wait(Duration::from_secs(5), &mut |_| panic!(
+        "nada foi capturado"
+    )));
     assert!(start.elapsed() < Duration::from_secs(1));
     other.join().unwrap();
 }

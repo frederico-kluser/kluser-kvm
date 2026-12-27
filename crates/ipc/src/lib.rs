@@ -85,6 +85,9 @@ pub enum Order {
     Prove,
     /// Controlar.
     Arm(PointerMode),
+    /// Quem recebe já decidiu tudo o que havia a decidir na tela, e pode admitir entrada quando o par pedir.
+    /// Enquanto isto não chega, nenhum diálogo daqui pode ser respondido por quem controla.
+    Admit,
     /// Pacote vindo do par.
     Packet(Lane, Bytes),
     /// Mensagem de controle a enviar na ordem da via confiável.
@@ -256,6 +259,7 @@ message!(Order {
     10 => View(view),
     11 => Alive(beat),
     12 => Stop(reason),
+    13 => Admit,
 });
 message!(Event {
     1 => Capabilities(session, list),

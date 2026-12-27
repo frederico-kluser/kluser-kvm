@@ -560,9 +560,7 @@ impl Tap for Gate {
                 return;
             }
             TapState::Disengaged => 1,
-            TapState::Lost(error) => {
-                2 + ERRORS.iter().position(|e| *e == error).unwrap_or(4) as u8
-            }
+            TapState::Lost(error) => 2 + ERRORS.iter().position(|e| *e == error).unwrap_or(4) as u8,
         };
         self.ended.store(code, Ordering::SeqCst);
         if !self.disengage(cause_of(state)) {

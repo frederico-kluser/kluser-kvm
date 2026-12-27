@@ -178,8 +178,7 @@ impl Health {
 
     /// Próximo instante em que há algo a enviar ou a cobrar.
     pub fn next_deadline(&self) -> Time {
-        self.next_send()
-            .min(self.progress_at() + self.config.limit)
+        self.next_send().min(self.progress_at() + self.config.limit)
     }
 
     /// Última ida e volta medida, descontado o tempo de espera do par.

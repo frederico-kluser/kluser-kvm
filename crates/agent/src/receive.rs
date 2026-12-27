@@ -34,8 +34,11 @@ pub(crate) struct Receive {
     talk: Talk,
     receiver: Receiver<Hands>,
     stage: Stage,
-    /// Modo pedido pelo par, até a aplicação estar pronta.
+    /// Modo pedido pelo par.
     asked: Option<PointerMode>,
+    /// O painel não tem mais nada a perguntar à pessoa daqui.
+    admitted: bool,
+    /// A aplicação de entrada está aberta.
     prepared: bool,
     watch: Option<Box<dyn LocalWatch>>,
     limitations: Vec<Limitation>,
@@ -48,13 +51,7 @@ pub(crate) struct Receive {
 }
 
 impl Receive {
-    pub fn new(
-        opening: Opening,
-        inbox: Inbox,
-        devices: Devices,
-        seed: u64,
-        out: &Outbox,
-    ) -> Self {
+    pub fn new(opening: Opening, inbox: Inbox, devices: Devices, seed: u64, out: &Outbox) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
         devices.receive(Arc::new(Local {
             key: opening.key,
@@ -70,6 +67,7 @@ impl Receive {
             receiver: Receiver::waiting(opening.generation, hands, Limits::default(), Time::ZERO),
             stage: Stage::Waiting,
             asked: None,
+            admitted: false,
             prepared: false,
             watch: None,
             limitations: Vec::new(),
@@ -85,6 +83,10 @@ impl Receive {
         match order {
             Order::Stop(reason) => Err(reason.into()),
             Order::Packet(lane, bytes) => self.packet(now, lane, &bytes.0, out),
+            Order::Admit => {
+                self.admitted = true;
+                self.activate(now, out)
+            }
             Order::Say(body @ Body::Video { .. }) => {
                 self.talk.say(body, out);
                 Ok(())
@@ -122,9 +124,10 @@ impl Receive {
         Ok(())
     }
 
-    /// Admite a entrada quando o par pediu e a aplicação está pronta.
+    /// Admite a entrada quando o par pediu, a pessoa daqui já decidiu tudo e a aplicação está pronta.
     fn activate(&mut self, now: Time, out: &Outbox) -> Result<(), End> {
-        let (Some(mode), true, Stage::Waiting) = (self.asked, self.prepared, self.stage) else {
+        let ready = self.admitted && self.prepared && self.stage == Stage::Waiting;
+        let Some(mode) = self.asked.filter(|_| ready) else {
             return Ok(());
         };
         if mode == PointerMode::Absolute && self.monitors.is_empty() {
