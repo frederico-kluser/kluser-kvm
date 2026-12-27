@@ -5,7 +5,7 @@ mod comum;
 use std::sync::Arc;
 use std::time::Duration;
 
-use comum::Pair;
+use comum::{Pair, number};
 use kkvm_lab::Conditions;
 use kkvm_media::{Coded, Format};
 use kkvm_transport::{LinkEvent, Pace, TrackError};
@@ -18,20 +18,8 @@ const PACE: Pace = Pace {
     most: 20_000_000,
 };
 
-/// Um quadro com cara de VP8: o primeiro bit diz se ele depende do anterior. O resto identifica o quadro.
 fn vp8(pair: &Pair, number: u32, key: bool, size: usize) -> Coded {
-    let mut bytes = vec![u8::from(!key)];
-    bytes.extend(number.to_be_bytes());
-    bytes.resize(size.max(bytes.len()), number as u8);
-    Coded {
-        key,
-        at: pair.instant(),
-        bytes: bytes.into(),
-    }
-}
-
-fn number(frame: &Coded) -> u32 {
-    u32::from_be_bytes(frame.bytes[1..5].try_into().expect("número"))
+    comum::vp8(pair.instant(), number, key, size)
 }
 
 fn open(pair: &mut Pair, stream: u16, format: Format) {

@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::Rng;
@@ -34,12 +36,17 @@ impl Default for Conditions {
     }
 }
 
+/// Até quando o gargalo está ocupado. Em um cabo cada sentido tem o seu. No Wi-Fi os dois dividem o ar, e aqui também
+/// a fila: é o pior caso para quem envia pouco.
+#[derive(Clone, Debug, Default)]
+pub struct Medium(Rc<Cell<Duration>>);
+
 /// Um sentido de uma rede simulada.
 pub struct Net<T> {
     conditions: Conditions,
     rng: Rng,
     flying: BinaryHeap<Reverse<Flight<T>>>,
-    busy_until: Duration,
+    medium: Medium,
     order: u64,
     /// Pacotes perdidos.
     pub lost: u64,
@@ -77,7 +84,7 @@ impl<T: Clone> Net<T> {
             conditions,
             rng: Rng::new(seed),
             flying: BinaryHeap::new(),
-            busy_until: Duration::ZERO,
+            medium: Medium::default(),
             order: 0,
             lost: 0,
             delivered: 0,
@@ -89,19 +96,24 @@ impl<T: Clone> Net<T> {
         self.conditions = conditions;
     }
 
+    /// Passa a dividir o gargalo com quem mais usa este meio.
+    pub fn share(&mut self, medium: &Medium) {
+        self.medium = medium.clone();
+    }
+
     /// Envia um pacote de `size` bytes.
     pub fn send(&mut self, now: Duration, size: usize, item: T) {
         let c = self.conditions;
         let mut leaves = now;
         if let Some(rate) = c.bandwidth {
-            let start = self.busy_until.max(now);
+            let start = self.medium.0.get().max(now);
             if start - now > c.queue {
                 self.lost += 1;
                 return;
             }
             // 28 bytes de IPv4 e UDP por pacote.
             leaves = start + Duration::from_secs_f64((size + 28) as f64 * 8.0 / rate as f64);
-            self.busy_until = leaves;
+            self.medium.0.set(leaves);
         }
         if self.rng.chance(c.loss) {
             self.lost += 1;

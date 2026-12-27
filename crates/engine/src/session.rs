@@ -685,6 +685,9 @@ impl Core {
             }
             Event::Alive(_, micros) => {
                 let rtt = (micros > 0).then(|| Duration::from_micros(micros.into()));
+                if let Some(rtt) = rtt {
+                    session.image.feel(rtt);
+                }
                 if self.rtt_shown.elapsed() < Duration::from_millis(500) || rtt == session.rtt {
                     return;
                 }

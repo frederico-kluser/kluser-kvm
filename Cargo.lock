@@ -2960,8 +2960,10 @@ dependencies = [
 name = "kkvm-transport"
 version = "0.0.0"
 dependencies = [
+ "kkvm-input-flow",
  "kkvm-lab",
  "kkvm-media",
+ "kkvm-receiver",
  "kkvm-wire",
  "str0m",
 ]
