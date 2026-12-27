@@ -340,18 +340,27 @@ fn cada_tecla_do_mapa_chega_como_ela_mesma() {
         costs.len(),
         percentiles(costs)
     ));
-    // Pause com Ctrl muda de código, e a soltura acompanha a descida.
-    let (control, pause) = (KeyUsage::keyboard(0xE0), KeyUsage::keyboard(0x48));
-    for (key, phase) in [
-        (control, Phase::Down),
-        (pause, Phase::Down),
-        (control, Phase::Up),
-        (pause, Phase::Up),
-    ] {
-        injector.key(key, phase, false).unwrap();
-        let expected = (Seen::Key(key), phase == Phase::Down);
-        assert_eq!(seen.try_recv(), Ok(expected));
-    }
+}
+
+#[test]
+fn pause_sobe_com_o_codigo_da_descida_mesmo_sem_o_ctrl() {
+    let Some(stage) = stage() else { return };
+    let mut injector = injector();
+    let [control, pause] = [0xE0, 0x48].map(KeyUsage::keyboard);
+    injector.key(control, Phase::Down, false).unwrap();
+    injector.key(pause, Phase::Down, false).unwrap();
+    injector.key(control, Phase::Up, false).unwrap();
+    injector.key(pause, Phase::Up, false).unwrap();
+    // Com Ctrl ela tem outro código, que ficaria preso se a soltura viesse com o de sempre.
+    const VK_CONTROL: usize = 0x11;
+    const VK_CANCEL: usize = 0x03;
+    stage.witness.expect(&[
+        (WM_KEYDOWN, VK_CONTROL),
+        (WM_KEYDOWN, VK_CANCEL),
+        (WM_KEYUP, VK_CONTROL),
+        (WM_KEYUP, VK_CANCEL),
+    ]);
+    assert_eq!(pressed(), [0u32; 0]);
 }
 
 #[test]
