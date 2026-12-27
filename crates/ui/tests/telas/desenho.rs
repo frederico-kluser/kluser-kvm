@@ -123,6 +123,7 @@ fn idle() -> Snapshot {
         abilities: abilities(Availability::Granted),
         notice: None,
         locked: false,
+        video_checked: true,
         can_show: true,
         can_watch: true,
     }

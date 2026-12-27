@@ -84,7 +84,7 @@ fn sessao_x11_e_reconhecida_e_diagnosticada() {
     }
     assert_eq!(
         doctor.check(Function::ShareScreen).availability,
-        Availability::Unavailable(Missing::NotBuilt)
+        Availability::Unavailable(Missing::PortalInterface)
     );
 }
 

@@ -148,6 +148,7 @@ pub struct Script {
     /// Versão de cada portal, ou `None` quando o desktop não o tem.
     pub capture: Option<u32>,
     pub remote: Option<u32>,
+    pub sources: Option<u32>,
     pub shortcuts: Option<u32>,
     /// Versão do GNOME por trás do portal. Vazia quando ele não a diz, e `None` em outro desktop.
     pub gnome: Option<&'static str>,
@@ -176,6 +177,7 @@ impl Default for Script {
         Self {
             capture: Some(2),
             remote: Some(2),
+            sources: Some(1),
             shortcuts: Some(1),
             gnome: None,
             offered: BOTH,
@@ -401,6 +403,9 @@ async fn open(address: &str, desk: &Arc<Desk>) -> zbus::Result<Connection> {
     }
     if desk.script.remote.is_some() {
         builder = builder.serve_at(PATH, Remote(Arc::clone(desk)));
+    }
+    if let Some(sources) = desk.script.sources {
+        builder = builder.serve_at(PATH, ScreenCast(sources));
     }
     if desk.script.shortcuts.is_some() {
         builder = builder.serve_at(PATH, Shortcuts(Arc::clone(desk)));
@@ -724,6 +729,21 @@ impl Capture {
     #[zbus(name = "ConnectToEIS")]
     async fn connect_to_eis(&self, _session: ObjectPath<'_>, _options: Options) -> OwnedFd {
         self.0.connect()
+    }
+}
+
+struct ScreenCast(u32);
+
+#[interface(name = "org.freedesktop.portal.ScreenCast", spawn = false)]
+impl ScreenCast {
+    #[zbus(property, name = "version")]
+    async fn version(&self) -> u32 {
+        4
+    }
+
+    #[zbus(property)]
+    async fn available_source_types(&self) -> u32 {
+        self.0
     }
 }
 

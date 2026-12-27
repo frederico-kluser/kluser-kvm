@@ -77,6 +77,24 @@ fn injector(desktop: &Desktop) -> Box<dyn Injector> {
 }
 
 #[test]
+fn o_portal_precisa_oferecer_monitores() {
+    for sources in [None, Some(0), Some(2)] {
+        let Some(desktop) = Desktop::start(Script {
+            sources,
+            ..Script::default()
+        }) else {
+            return;
+        };
+        let answer = desktop.platform().diagnosis().check(Function::ShareScreen);
+        assert_eq!(
+            answer.availability,
+            Availability::Unavailable(Missing::PortalInterface)
+        );
+        assert!(desktop.heard.rest().is_empty());
+    }
+}
+
+#[test]
 fn consultar_nao_abre_sessao_nem_pergunta() {
     for version in [1, 2] {
         let script = Script {
@@ -112,10 +130,10 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         for function in [Function::Control, Function::Receive] {
             assert_eq!(diagnosis.request(function), diagnosis.check(function));
         }
-        assert_eq!(
-            diagnosis.check(Function::ShareScreen).availability,
-            Availability::Unavailable(Missing::NotBuilt)
-        );
+        let screen = diagnosis.check(Function::ShareScreen);
+        assert_eq!(screen.availability, Availability::Unverified);
+        assert_eq!(screen.backend, Some(Backend::Portal { version: 4 }));
+        assert_eq!(diagnosis.request(Function::ShareScreen), screen);
         assert!(desktop.heard.rest().is_empty(), "consultar não pede nada");
     }
 }

@@ -79,13 +79,16 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          cargo build --locked -p kkvm-desktop -p kkvm-agent-app
+          cargo build --locked -p kkvm-desktop -p kkvm-agent-app -p kkvm-imagem-linux -p kkvm-media-windows
           target/debug/kluser-kvm --version
           target/debug/kluser-kvm diagnostico
       # No Linux, a resposta depende da sessão: sem nenhuma, como neste runner, e em um servidor X11.
       - name: Diagnóstico no Linux, sem sessão gráfica e no X11
         if: "!cancelled() && runner.os == 'Linux'"
         run: ci/diagnostico-linux.sh
+      - name: Mostrar uma fonte sintética em um PipeWire isolado
+        if: "!cancelled() && runner.os == 'Linux'"
+        run: ci/imagem-linux.sh
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
