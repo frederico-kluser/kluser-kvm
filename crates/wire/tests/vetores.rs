@@ -154,7 +154,7 @@ fn vetores_tem_o_significado_documentado() {
             "video-fim-por-falha",
             VideoStep::End {
                 stream: 1,
-                failed: true,
+                why: VideoEnd::Failed,
             },
         ),
     ] {
@@ -306,8 +306,14 @@ fn anchor() -> impl Strategy<Value = Anchor> {
 fn video() -> impl Strategy<Value = VideoStep> {
     let stream = 1..=u16::MAX;
     let format = prop_oneof![Just(Format::H264), Just(Format::Vp8)];
-    let size = 1..=u32::MAX;
-    let area = (any::<i32>(), any::<i32>(), size.clone(), size);
+    let why = prop_oneof![
+        Just(VideoEnd::Stopped),
+        Just(VideoEnd::Revoked),
+        Just(VideoEnd::NoFormat),
+        Just(VideoEnd::Failed),
+    ];
+    let (origin, size) = (-(1i32 << 20)..=1 << 20, 1u32..=1 << 16);
+    let area = (origin.clone(), origin, size.clone(), size);
     let area = area.prop_map(|(x, y, width, height)| Area {
         x,
         y,
@@ -326,7 +332,7 @@ fn video() -> impl Strategy<Value = VideoStep> {
         stream
             .clone()
             .prop_map(|stream| VideoStep::Ready { stream }),
-        (stream, any::<bool>()).prop_map(|(stream, failed)| VideoStep::End { stream, failed }),
+        (stream, why).prop_map(|(stream, why)| VideoStep::End { stream, why }),
     ]
 }
 

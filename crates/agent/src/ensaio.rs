@@ -470,6 +470,7 @@ fn nada_e_admitido_enquanto_quem_recebe_ainda_decide() {
     });
     pair.run(2_000 * MS);
     assert!(!pair.a.heard.contains(&Event::Active));
+    assert!(pair.b.heard.contains(&Event::Asked), "o painel de B decide");
     pair.a.desk.tap(A);
     assert_eq!(pair.a.desk.seen(), [down(A), up(A)], "ainda é uso local");
     pair.b.order(Order::Admit);

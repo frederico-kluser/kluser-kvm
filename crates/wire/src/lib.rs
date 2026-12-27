@@ -188,6 +188,8 @@ pub enum StopReason {
     LocalConflict = 11,
     /// Processo auxiliar encerrado.
     ProcessLost = 12,
+    /// A imagem da tela caiu, e ninguém deve agir às cegas.
+    ImageLost = 13,
 }
 
 impl StopReason {
@@ -205,6 +207,7 @@ impl StopReason {
             10 => Self::Incompatible,
             11 => Self::LocalConflict,
             12 => Self::ProcessLost,
+            13 => Self::ImageLost,
             _ => return None,
         })
     }
@@ -283,10 +286,22 @@ pub struct Area {
     pub height: u32,
 }
 
+impl Area {
+    /// Se cabe no protocolo: tem tamanho e nada passa do que um desktop real teria.
+    pub fn is_valid(self) -> bool {
+        const EDGE: i32 = 1 << 20;
+        let (origin, side) = (-EDGE..=EDGE, 1..=1 << 16);
+        origin.contains(&self.x)
+            && origin.contains(&self.y)
+            && side.contains(&self.width)
+            && side.contains(&self.height)
+    }
+}
+
 /// Um compartilhamento de tela.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Showing {
-    /// Número deste compartilhamento, nunca zero e nunca repetido na mesma conexão.
+    /// Qual dos pedidos este atende, a partir de 1. Os dois lados contam, e um número nunca se repete.
     pub stream: u16,
     /// Formato dos quadros.
     pub format: Format,
@@ -297,14 +312,27 @@ pub struct Showing {
 /// Passos do compartilhamento de tela, decidido sempre em quem mostra.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VideoStep {
-    /// Quem controla pede a imagem, e diz o que sabe decodificar.
+    /// Quem controla pede a imagem, e diz o que sabe decodificar. O primeiro pedido é o número 1.
     Ask(Formats),
     /// Quem recebe escolheu o que mostrar. Repetido com o mesmo número, só o lugar mudou.
     Show(Showing),
     /// Quem controla está pronto. Nenhum quadro sai antes disto.
     Ready { stream: u16 },
-    /// A imagem acabou, por escolha de um dos lados ou por falha.
-    End { stream: u16, failed: bool },
+    /// A imagem acabou, ou nem começou. Qualquer um dos dois decide.
+    End { stream: u16, why: VideoEnd },
+}
+
+/// Por que um compartilhamento acabou.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VideoEnd {
+    /// Alguém desligou a imagem ou fechou o seletor. Pode ser pedida de novo.
+    Stopped = 1,
+    /// Quem recebe retirou a permissão. Só outra sessão a devolve.
+    Revoked = 2,
+    /// Quem recebe não comprime nenhum dos formatos do pedido.
+    NoFormat = 3,
+    /// A captura, o codificador ou o decodificador falhou.
+    Failed = 4,
 }
 
 /// Corpo de um pacote.
@@ -845,11 +873,11 @@ fn write_video(w: &mut Writer, step: VideoStep) -> Result<(), WireError> {
             w.u8(3);
             w.u16(stream);
         }
-        VideoStep::End { stream, failed } => {
+        VideoStep::End { stream, why } => {
             check_stream(stream)?;
             w.u8(4);
             w.u16(stream);
-            w.u8(u8::from(failed));
+            w.u8(why as u8);
         }
     }
     Ok(())
@@ -893,7 +921,13 @@ fn read_video(r: &mut Reader<'_>) -> Result<VideoStep, WireError> {
         3 => VideoStep::Ready { stream },
         4 => VideoStep::End {
             stream,
-            failed: read_flag(r)?,
+            why: match r.u8()? {
+                1 => VideoEnd::Stopped,
+                2 => VideoEnd::Revoked,
+                3 => VideoEnd::NoFormat,
+                4 => VideoEnd::Failed,
+                _ => return Err(WireError::Value),
+            },
         },
         _ => return Err(WireError::Value),
     })
@@ -945,13 +979,7 @@ fn check_monitor(count: u8, m: &Monitor) -> Result<(), WireError> {
 }
 
 fn check_area(area: Area) -> Result<(), WireError> {
-    const EDGE: i32 = 1 << 20;
-    check(
-        (-EDGE..=EDGE).contains(&area.x)
-            && (-EDGE..=EDGE).contains(&area.y)
-            && (1..=1 << 16).contains(&area.width)
-            && (1..=1 << 16).contains(&area.height),
-    )
+    check(area.is_valid())
 }
 
 fn check_stream(stream: u16) -> Result<(), WireError> {

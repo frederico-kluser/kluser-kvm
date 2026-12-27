@@ -64,7 +64,8 @@ Fase: 1 desce, 0 sobe. Rolagem é positiva para cima e para a direita.
 
 Motivos de `Stop`: 1 tecla de saída em quem controla, 2 parada em quem recebe, 3 autorização retirada,
 4 prazo, 5 captura perdida, 6 aplicação perdida, 7 fila saturada, 8 violação do protocolo, 9 sessão
-gráfica trocada ou bloqueada, 10 incompatível, 11 conflito com uso local, 12 processo auxiliar perdido.
+gráfica trocada ou bloqueada, 10 incompatível, 11 conflito com uso local, 12 processo auxiliar perdido, 13 imagem
+da tela perdida.
 
 ## Como as vias se encaixam
 
@@ -88,16 +89,18 @@ Os quadros não passam por estas vias. Aqui só se combina quando eles existem, 
 | `1` Ask | quem controla | decodifica H.264 `u8`, decodifica VP8 `u8` |
 | `2` Show | quem recebe | número `u16`, formato `u8` (1 H.264, 2 VP8), tem lugar `u8` e, se tiver, X `i32`, Y `i32`, largura `u32` e altura `u32` |
 | `3` Ready | quem controla | número `u16` |
-| `4` End | os dois | número `u16`, falhou `u8` |
+| `4` End | os dois | número `u16`, motivo `u8`: 1 desligada, 2 permissão retirada, 3 nenhum formato em comum, 4 falha |
 
-- Cada `Ask` abre uma tentativa, que quem recebe numera a partir de 1. Um número não se repete na conexão, e um quadro
-  de um número encerrado é descartado, mesmo que chegue depois.
-- A tentativa só começa antes de o controle estar ativo. Depois disso, quem controla poderia clicar no seletor pela
-  pessoa.
-- A escolha do que mostrar é da pessoa em quem recebe, no seletor do sistema dela. Se ela o fecha, a resposta é `End`
-  sem falha, e não há `Show`.
-- Quem recebe usa o primeiro formato que sabe codificar entre os do `Ask`. Sem nenhum em comum, responde `End` com
-  falha, e o controle segue sem imagem.
+- Cada `Ask` abre uma tentativa, e só há uma de cada vez. O número é a posição do pedido na conexão, a partir de 1, então
+  os dois lados o conhecem sem combinar. Um passo ou um quadro de um número encerrado é descartado, mesmo que chegue
+  depois.
+- A tentativa só começa antes de o controle ser pedido, e quem recebe não o admite com o seletor aberto. Sem isso, quem
+  controla poderia clicar no seletor pela pessoa.
+- A escolha do que mostrar é da pessoa em quem recebe, no seletor do sistema dela. Se ela o fecha, a resposta é `End` com
+  motivo 1, e não há `Show`.
+- Quem recebe usa o primeiro formato que sabe codificar entre os do `Ask`. Sem nenhum em comum, responde `End` com motivo
+  3, e o controle segue sem imagem.
+- Sem a permissão da imagem, ou depois de retirada, a resposta a um `Ask` é `End` com motivo 2.
 - Nenhum quadro sai antes de `Ready`, e o primeiro pode ser decodificado sozinho.
 - `Show` repetido com o mesmo número diz que só o lugar mudou. O lugar usa as unidades de `Geometry`. Sem ele, o ponteiro
   continua relativo, porque não dá para saber onde um clique na imagem cairia.

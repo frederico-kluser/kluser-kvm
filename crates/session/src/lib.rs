@@ -101,7 +101,7 @@ pub enum Cause {
     DesktopChanged,
     /// Processo auxiliar encerrado ou travado.
     ProcessLost,
-    /// A imagem de que o ponteiro dependia terminou.
+    /// A imagem caiu durante o controle, ou foi desligada com o ponteiro sobre ela.
     VideoLost,
     /// Violação do protocolo.
     Protocol,
@@ -125,17 +125,18 @@ pub enum Event {
     TransportUp { epoch: Epoch },
     /// A tecla de saída, ou a parada física de quem recebe, foi ensaiada e reconhecida agora.
     ExitProven { epoch: Epoch },
-    /// Pedido local para começar.
-    Arm,
+    /// Pedido local para começar. Com `over_image`, o ponteiro anda sobre a imagem, então ela precisa estar
+    /// ativa, e o controle termina se ela for desligada.
+    Arm { over_image: bool },
     /// Captura ou aplicação pronta. `neutral` informa se nenhuma tecla ou botão está pressionado.
     DeviceReady { epoch: Epoch, neutral: bool },
     /// Concessão administrativa renovada.
     LeaseRenewed { epoch: Epoch, until: Time },
     /// A fonte de imagem começou.
-    VideoStarted { epoch: Epoch, pointer_depends: bool },
+    VideoStarted { epoch: Epoch },
     /// Desligamento voluntário da imagem, ou retirada só dessa permissão.
     VideoStopped { epoch: Epoch, revoked: bool },
-    /// A imagem caiu sem ninguém pedir.
+    /// A imagem caiu sem ninguém pedir. Durante o controle, ele termina.
     VideoFailed { epoch: Epoch },
     /// Encerrar. Aceito de qualquer origem e em qualquer etapa.
     Stop(Cause),
@@ -500,7 +501,13 @@ impl Machine {
                 session.exit_proven = true;
             }
             // Sem transporte autenticado ou sem saída comprovada, o pedido não tem efeito.
-            (State::Ready, Event::Arm) if session.transport_up && session.exit_proven => {
+            // O mesmo vale para um ponteiro sobre uma imagem que não existe.
+            (State::Ready, Event::Arm { over_image })
+                if session.transport_up
+                    && session.exit_proven
+                    && (!over_image || session.video == Video::On) =>
+            {
+                session.pointer_depends_on_video = over_image;
                 next = State::Armed;
                 deadline = Some(now + self.limits.armed);
                 effects.push(Effect::StartDevice {
@@ -525,15 +532,10 @@ impl Machine {
                     lease.until = lease.until.max(until);
                 }
             }
-            (
-                State::Ready | State::Armed | State::Active,
-                Event::VideoStarted {
-                    epoch: e,
-                    pointer_depends,
-                },
-            ) if e == epoch && session.video == Video::Off => {
-                session.video = Video::On;
-                session.pointer_depends_on_video = pointer_depends;
+            (State::Ready | State::Armed | State::Active, Event::VideoStarted { epoch: e })
+                if e == epoch && session.video == Video::Off =>
+            {
+                session.video = Video::On
             }
             (_, Event::VideoStopped { epoch: e, revoked }) if e == epoch => {
                 let was_on = session.video == Video::On;
@@ -550,7 +552,14 @@ impl Machine {
                     session.video = Video::Off;
                 }
             }
-            // Perder a imagem sem pedir pausa a sessão inteira: ninguém deve clicar às cegas.
+            // Antes do controle, perder a imagem não encerra nada: a pessoa ainda escolhe como seguir.
+            (State::Ready, Event::VideoFailed { epoch: e })
+                if e == epoch && session.video == Video::On =>
+            {
+                session.video = Video::Off;
+                effects.push(Effect::StopVideo { epoch });
+            }
+            // Durante o controle, encerra: ninguém deve clicar às cegas.
             (_, Event::VideoFailed { epoch: e }) if e == epoch && session.video == Video::On => {
                 return self.leave(now, Cause::VideoLost);
             }

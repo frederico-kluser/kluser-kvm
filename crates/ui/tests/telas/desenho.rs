@@ -10,8 +10,8 @@ use egui::{Color32, Key, Rect, Rgba, Shape, Theme, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
 use kkvm_engine::{
-    Abilities, Command, Computer, Failure, Me, Notice, Outcome, PairingView, Receiving,
-    SessionView, Snapshot, Stage, Standing,
+    Abilities, Command, Computer, Failure, ImageEnd, ImageStage, ImageView, Me, Notice, Outcome,
+    PairingView, Receiving, SessionView, Snapshot, Stage, Standing,
 };
 use kkvm_identity::Identity;
 use kkvm_ipc::{Capability, Rehearsal, Waiting};
@@ -100,7 +100,8 @@ fn idle() -> Snapshot {
         abilities: abilities(Availability::Granted),
         notice: None,
         locked: false,
-        video: true,
+        can_show: true,
+        can_watch: true,
     }
 }
 
@@ -143,6 +144,7 @@ fn session(role: Role, stage: Stage) -> SessionView {
             false => Vec::new(),
         },
         monitors: (0, Vec::new()),
+        image: ImageView::default(),
         rtt: limited.then_some(Duration::from_micros(700)),
         until: (stage != Stage::Active).then(in_two_minutes),
         since: (stage == Stage::Active).then(Instant::now),
@@ -159,6 +161,14 @@ fn scenes() -> Vec<Scene> {
         scene(name, "", view)
     };
     let ready = session(Role::Controller, Stage::Ready);
+    // Com a imagem da tela permitida, nesta etapa.
+    let with_image = |role, stage, image, ended| {
+        let mut session = session(role, stage);
+        session.grants.video = true;
+        (session.image.stage, session.image.ended) = (image, ended);
+        session
+    };
+    let choosing = ImageStage::Choosing;
     vec![
         scene("controlar", "Controlar", {
             Snapshot {
@@ -222,6 +232,7 @@ fn scenes() -> Vec<Scene> {
                     cause: Cause::LinkLost,
                     failure: Some(Failure::NoDirectPath),
                     ending: None,
+                    image: None,
                 }),
                 notice: Some(Notice::StuckKeys),
                 ..idle()
@@ -238,6 +249,14 @@ fn scenes() -> Vec<Scene> {
                 ..ready
             }
         }),
+        during(
+            "imagem-a-escolher",
+            with_image(Role::Controller, Stage::Ready, choosing, None),
+        ),
+        during("imagem-que-falhou", {
+            let late = Some(ImageEnd::Late);
+            with_image(Role::Controller, Stage::Ready, ImageStage::Off, late)
+        }),
         during("quase-la", {
             SessionView {
                 waiting: Some(Waiting::Capture),
@@ -247,7 +266,14 @@ fn scenes() -> Vec<Scene> {
         }),
         during("controlando", session(Role::Controller, Stage::Active)),
         during("vai-ser-controlado", session(Role::Receiver, Stage::Ready)),
+        during(
+            "escolher-monitor",
+            with_image(Role::Receiver, Stage::Ready, choosing, None),
+        ),
         during("controlado", session(Role::Receiver, Stage::Active)),
+        during("controlado-com-imagem", {
+            with_image(Role::Receiver, Stage::Active, ImageStage::Live, None)
+        }),
         during("encerrando", session(Role::Receiver, Stage::Leaving)),
     ]
 }

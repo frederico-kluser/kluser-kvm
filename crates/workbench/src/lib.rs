@@ -1,10 +1,11 @@
-//! Computadores completos dentro de um só: a rede é a de verdade, pelo endereço local, e o teclado, o mouse e
-//! os aplicativos são simulados.
+//! Computadores completos dentro de um só: a rede é a de verdade, pelo endereço local, e o teclado, o mouse, os
+//! aplicativos e a imagem da tela são simulados.
 //!
 //! O motor fica com quem ensaia, que decide como a interface dele se comporta.
 
 #![forbid(unsafe_code)]
 
+pub mod studio;
 #[cfg(feature = "window")]
 pub mod window;
 
@@ -20,6 +21,8 @@ use kkvm_net::Interface;
 use kkvm_pairing::{Peer, TrustStore};
 use kkvm_platform::{Held, KeyUsage, Phase};
 use kkvm_session::{Limits, PeerId};
+
+use studio::Projector;
 
 /// Tecla de saída padrão, F8.
 pub const EXIT: KeyUsage = KeyUsage::keyboard(0x41);
@@ -96,6 +99,8 @@ impl Launcher for Threads {
 pub struct Computer {
     /// Teclado, mouse e aplicativos.
     pub desk: Desk,
+    /// O que ele mostra da própria tela e abre da tela dos outros.
+    pub projector: Projector,
     /// Chave desta instalação.
     pub id: PeerId,
     /// Se a rede escolhida existe.
@@ -131,6 +136,7 @@ impl Computer {
         settings.set_nickname(name);
         let computer = Self {
             desk: Desk::new(),
+            projector: Projector::default(),
             id,
             network: Arc::new(AtomicBool::new(true)),
             process: Arc::default(),
@@ -148,7 +154,7 @@ impl Computer {
             // Cada computador usa uma porta livre qualquer.
             port: 0,
             limits,
-            video: true,
+            studio: Some(Arc::new(computer.projector.clone())),
             ..Config::new(identity, peers, settings, Box::new(launcher))
         };
         (computer, config)

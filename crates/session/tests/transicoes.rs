@@ -14,6 +14,8 @@ const BOTH: Grants = Grants {
     input: true,
     video: true,
 };
+/// Começar com o ponteiro solto, que não depende da imagem.
+const ARM: Event = Event::Arm { over_image: false };
 
 fn ms(v: u64) -> Time {
     Duration::from_millis(v)
@@ -47,7 +49,7 @@ fn at(state: State, role: Role, grants: Grants) -> Machine {
     }
     m.handle(ms(2), Event::TransportUp { epoch: e });
     m.handle(ms(3), Event::ExitProven { epoch: e });
-    m.handle(ms(4), Event::Arm);
+    m.handle(ms(4), ARM);
     if state == State::Armed {
         return m;
     }
@@ -113,7 +115,7 @@ fn caminho_completo_nos_dois_papeis() {
 #[test]
 fn evento_invalido_nao_muda_cada_etapa() {
     let invalid = |state, e| match state {
-        State::Local => Event::Arm,
+        State::Local => ARM,
         State::Validating => Event::DeviceReady {
             epoch: e,
             neutral: true,
@@ -127,7 +129,7 @@ fn evento_invalido_nao_muda_cada_etapa() {
             grants: BOTH,
             lease: None,
         },
-        State::Active => Event::Arm,
+        State::Active => ARM,
         State::Leaving => Event::DeviceReady {
             epoch: e,
             neutral: true,
@@ -182,7 +184,7 @@ fn armar_exige_transporte_e_saida_comprovada() {
         if exit {
             m.handle(ms(2), Event::ExitProven { epoch: e });
         }
-        assert!(m.handle(ms(3), Event::Arm).is_empty());
+        assert!(m.handle(ms(3), ARM).is_empty());
         assert_eq!(m.state(), State::Ready);
     }
 }
@@ -303,7 +305,7 @@ fn concessao_online_vence_e_nao_passa_do_limite_absoluto() {
     );
     m.handle(ms(2), Event::TransportUp { epoch: e });
     m.handle(ms(3), Event::ExitProven { epoch: e });
-    m.handle(ms(4), Event::Arm);
+    m.handle(ms(4), ARM);
     m.handle(
         ms(5),
         Event::DeviceReady {
@@ -333,13 +335,7 @@ fn concessao_online_vence_e_nao_passa_do_limite_absoluto() {
 fn video_e_independente_da_entrada() {
     let mut m = at(State::Active, Role::Controller, INPUT);
     let e = epoch(&m);
-    m.handle(
-        ms(9),
-        Event::VideoStarted {
-            epoch: e,
-            pointer_depends: false,
-        },
-    );
+    m.handle(ms(9), Event::VideoStarted { epoch: e });
     assert_eq!(
         m.view().session.unwrap().video,
         Video::Denied,
@@ -349,13 +345,7 @@ fn video_e_independente_da_entrada() {
     let mut m = at(State::Active, Role::Controller, BOTH);
     let e = epoch(&m);
     for i in 0..50 {
-        m.handle(
-            ms(10 + i),
-            Event::VideoStarted {
-                epoch: e,
-                pointer_depends: false,
-            },
-        );
+        m.handle(ms(10 + i), Event::VideoStarted { epoch: e });
         let off = m.handle(
             ms(10 + i),
             Event::VideoStopped {
@@ -376,13 +366,7 @@ fn video_e_independente_da_entrada() {
             revoked: true,
         },
     );
-    m.handle(
-        ms(91),
-        Event::VideoStarted {
-            epoch: e,
-            pointer_depends: false,
-        },
-    );
+    m.handle(ms(91), Event::VideoStarted { epoch: e });
     assert_eq!(
         m.view().session.unwrap().video,
         Video::Denied,
@@ -394,16 +378,44 @@ fn video_e_independente_da_entrada() {
 fn perder_a_imagem_sem_pedir_pausa_a_sessao() {
     let mut m = at(State::Active, Role::Controller, BOTH);
     let e = epoch(&m);
-    m.handle(
-        ms(9),
-        Event::VideoStarted {
-            epoch: e,
-            pointer_depends: true,
-        },
-    );
+    m.handle(ms(9), Event::VideoStarted { epoch: e });
     let effects = m.handle(ms(10), Event::VideoFailed { epoch: e });
     assert_eq!(effects[0], Effect::CloseAdmission { epoch: e });
     assert!(effects.contains(&Effect::StopVideo { epoch: e }));
+    assert_eq!(m.state(), State::Leaving);
+}
+
+#[test]
+fn antes_do_controle_perder_a_imagem_nao_encerra() {
+    let mut m = at(State::Ready, Role::Controller, BOTH);
+    let e = epoch(&m);
+    m.handle(ms(9), Event::VideoStarted { epoch: e });
+    let effects = m.handle(ms(10), Event::VideoFailed { epoch: e });
+    assert_eq!(effects, vec![Effect::StopVideo { epoch: e }]);
+    assert_eq!(m.state(), State::Ready);
+    // E ela pode voltar, se a pessoa pedir.
+    m.handle(ms(11), Event::VideoStarted { epoch: e });
+    assert_eq!(m.view().session.unwrap().video, Video::On);
+}
+
+#[test]
+fn ponteiro_sobre_a_imagem_vive_enquanto_ela_vive() {
+    let over = Event::Arm { over_image: true };
+    let mut m = at(State::Ready, Role::Controller, BOTH);
+    let e = epoch(&m);
+    m.handle(ms(7), Event::TransportUp { epoch: e });
+    m.handle(ms(8), Event::ExitProven { epoch: e });
+    assert_eq!(m.handle(ms(9), over), vec![], "ainda não há imagem");
+    assert_eq!(m.state(), State::Ready);
+    m.handle(ms(10), Event::VideoStarted { epoch: e });
+    m.handle(ms(11), over);
+    assert_eq!(m.state(), State::Armed);
+    let stopped = Event::VideoStopped {
+        epoch: e,
+        revoked: false,
+    };
+    let effects = m.handle(ms(12), stopped);
+    assert_eq!(effects[0], Effect::CloseAdmission { epoch: e });
     assert_eq!(m.state(), State::Leaving);
 }
 
@@ -440,7 +452,7 @@ fn build(code: (u8, u8, bool, bool), epochs: &[Epoch], now: Time) -> Option<Even
         5 => Event::ExitProven {
             epoch: pick(which)?,
         },
-        6 => Event::Arm,
+        6 => Event::Arm { over_image: a },
         7 | 8 => Event::DeviceReady {
             epoch: pick(which)?,
             neutral: a,
@@ -451,7 +463,6 @@ fn build(code: (u8, u8, bool, bool), epochs: &[Epoch], now: Time) -> Option<Even
         },
         11 => Event::VideoStarted {
             epoch: pick(which)?,
-            pointer_depends: a,
         },
         12 => Event::VideoFailed {
             epoch: pick(which)?,

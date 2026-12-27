@@ -171,6 +171,8 @@ impl Hands {
 enum Plot {
     /// Pela tecla de saída, com a imagem da tela pedida e recusada antes.
     ExitKey,
+    /// Pela tecla de saída, com a imagem da tela ligada o tempo todo.
+    WithImage,
     /// Pela tecla de saída, com um botão do mouse pressionado.
     ExitWhileDragging,
     /// Pelo botão de quem recebe.
@@ -184,6 +186,7 @@ enum Plot {
 impl Plot {
     fn of(n: usize) -> Self {
         match n % 10 {
+            3..=5 => Self::WithImage,
             6 => Self::Refused,
             7 => Self::ExitWhileDragging,
             8 => Self::ReceiverStops,
@@ -195,6 +198,7 @@ impl Plot {
     fn describe(self) -> &'static str {
         match self {
             Self::ExitKey => "tecla de saída",
+            Self::WithImage => "tecla de saída, com a imagem da tela",
             Self::ExitWhileDragging => "tecla de saída no meio de um arraste",
             Self::ReceiverStops => "botão de quem recebe",
             Self::NetworkLost => "queda da rede com uma tecla pressionada",
@@ -281,7 +285,7 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     }
     // Um par também pode ser chamado sem estar à vista, no último endereço conhecido, que aqui já mudou.
     a.see("Pronto para receber");
-    let with_video = plot == Plot::ExitKey;
+    let with_video = matches!(plot, Plot::ExitKey | Plot::WithImage);
     if with_video {
         a.click("Pedir também a imagem da tela");
     }
@@ -298,10 +302,20 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
         return 0;
     }
 
+    if plot == Plot::WithImage {
+        b.click("Imagem da tela");
+    }
     b.click("Permitir");
     a.see(format!("Conectado com {}", b.name));
-    a.see("Teclado e mouse permitidos.");
-    let (mut hands, there) = (a.hands(), b.hands());
+    if plot == Plot::WithImage {
+        a.see("Teclado, mouse e imagem da tela permitidos.");
+        b.ask(ToWindow::Choose);
+        a.see("A imagem está chegando.");
+        b.see(format!("A imagem desta tela aparece em {}.", a.name));
+    } else {
+        a.see("Teclado e mouse permitidos.");
+    }
+    let (mut hands, mut there) = (a.hands(), b.hands());
     a.click("Testar a tecla");
     a.see("Aperte e solte F8.");
     hands.tap(EXIT);
@@ -313,39 +327,38 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     let seed = n as u64;
     let mut expected = Edge::done(&script(seed, edges));
     hands.ask(ToHands::Play { seed, edges });
-    let by_a = || {
-        let there = format!("{} encerrou o controle.", a.name);
-        ("Você encerrou o controle.".to_owned(), there)
+    let held = match plot {
+        Plot::ExitWhileDragging => Some(1),
+        Plot::NetworkLost => Some(3),
+        Plot::ExitKey | Plot::WithImage | Plot::ReceiverStops | Plot::Refused => None,
     };
-    let (held, (here, away)) = match plot {
-        Plot::ExitWhileDragging => {
-            hands.ask(ToHands::Button(1, true));
-            hands.tell(ToHands::Tap(EXIT));
-            (Some(1), by_a())
-        }
+    if let Some(button) = held {
+        expected.push(Edge::Button(button, true));
+        hands.ask(ToHands::Button(button, true));
+    }
+    // Sair descarta de propósito o que ainda não saiu daqui. O ensaio é do que já estava em uso lá.
+    there.ask(ToHands::Await(expected.len()));
+    let (here, away) = match plot {
         Plot::ReceiverStops => {
             b.click("Encerrar");
             let here = format!("{} encerrou o controle.", b.name);
-            (None, (here, "Você encerrou o controle.".into()))
+            (here, "Você encerrou o controle.".into())
         }
         Plot::NetworkLost => {
-            hands.ask(ToHands::Button(3, true));
             a.ask(ToWindow::Network(false));
-            (
-                Some(3),
-                ("A rede escolhida saiu do ar".into(), "Fechar".into()),
-            )
+            ("A rede escolhida saiu do ar".into(), "Fechar".into())
         }
-        Plot::ExitKey | Plot::Refused => {
+        Plot::ExitKey | Plot::WithImage | Plot::ExitWhileDragging | Plot::Refused => {
             hands.tell(ToHands::Tap(EXIT));
-            (None, by_a())
+            let away = format!("{} encerrou o controle.", a.name);
+            ("Você encerrou o controle.".to_owned(), away)
         }
     };
     a.see(here);
     b.see(away);
     if let Some(button) = held {
         // Quem recebe já soltou por conta própria, e só agora a pessoa solta de verdade.
-        expected.extend([Edge::Button(button, true), Edge::Button(button, false)]);
+        expected.push(Edge::Button(button, false));
         hands.tell(ToHands::Button(button, false));
     }
     let received = there.over();

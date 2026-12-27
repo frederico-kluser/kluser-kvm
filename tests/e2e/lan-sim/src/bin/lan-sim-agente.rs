@@ -3,8 +3,8 @@
 use std::io::BufReader;
 use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use kkvm_lab::{Action, Desk};
 use kkvm_lan_sim::{BENCH, Edge, FromHands, ToHands, hear, key, say, script};
@@ -14,6 +14,8 @@ use kkvm_platform::{Held, Phase};
 const PACE: Duration = Duration::from_millis(2);
 /// Quanto a bancada pode demorar para ouvir a última mensagem.
 const FAREWELL: Duration = Duration::from_secs(5);
+/// Quanto esperar pelo que ainda não chegou. O que faltar aparece na conferência do fim.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() {
     let bench = std::env::var(BENCH).expect("endereço da bancada");
@@ -26,21 +28,25 @@ fn main() {
         let _ = say(&*bench, message);
     };
 
-    let desk = Desk::new();
-    let (hands, answer) = (desk.clone(), tell.clone());
+    let person = Person {
+        desk: Desk::new(),
+        edges: Arc::default(),
+    };
+    let (hands, answer) = (person.clone(), tell.clone());
     let (listening, heard) = channel::<()>();
     std::thread::spawn(move || {
         while let Ok(Some(ask)) = hear(&mut asks) {
-            act(&hands, ask);
+            hands.act(ask);
             answer(&FromHands::Done);
         }
         drop(listening);
     });
 
-    kkvm_agent::serve_stdio(desk.platform(), || std::process::abort()).expect("painel");
+    let platform = person.desk.platform();
+    kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
     tell(&FromHands::Over {
-        edges: Edge::seen(desk.seen()),
-        pressed: desk.pressed().len(),
+        edges: person.look().clone(),
+        pressed: person.desk.pressed().len(),
     });
     // Terminar aqui derrubaria a conversa, e no Windows a última mensagem se perderia com ela. A bancada fecha o
     // lado dela depois de ouvir.
@@ -48,17 +54,39 @@ fn main() {
     let _ = heard.recv_timeout(FAREWELL);
 }
 
-fn act(desk: &Desk, ask: ToHands) {
-    match ask {
-        ToHands::Tap(usage) => desk.tap(key(usage)),
-        ToHands::Button(button, down) => {
-            let phase = if down { Phase::Down } else { Phase::Up };
-            desk.hold(Held::Button(button), phase);
-        }
-        ToHands::Play { seed, edges } => {
-            for action in script(seed, edges) {
-                desk.act(action);
-                if matches!(action, Action::Key(..) | Action::Button(..)) {
+/// Quem usa o computador simulado, e o que já viu chegar aos aplicativos.
+#[derive(Clone)]
+struct Person {
+    desk: Desk,
+    edges: Arc<Mutex<Vec<Edge>>>,
+}
+
+impl Person {
+    /// Descidas e subidas que os aplicativos receberam até agora.
+    fn look(&self) -> MutexGuard<'_, Vec<Edge>> {
+        let mut edges = self.edges.lock().unwrap_or_else(PoisonError::into_inner);
+        edges.extend(Edge::seen(self.desk.seen()));
+        edges
+    }
+
+    fn act(&self, ask: ToHands) {
+        match ask {
+            ToHands::Tap(usage) => self.desk.tap(key(usage)),
+            ToHands::Button(button, down) => {
+                let phase = if down { Phase::Down } else { Phase::Up };
+                self.desk.hold(Held::Button(button), phase);
+            }
+            ToHands::Play { seed, edges } => {
+                for action in script(seed, edges) {
+                    self.desk.act(action);
+                    if matches!(action, Action::Key(..) | Action::Button(..)) {
+                        std::thread::sleep(PACE);
+                    }
+                }
+            }
+            ToHands::Await(count) => {
+                let deadline = Instant::now() + PATIENCE;
+                while self.look().len() < count && Instant::now() < deadline {
                     std::thread::sleep(PACE);
                 }
             }

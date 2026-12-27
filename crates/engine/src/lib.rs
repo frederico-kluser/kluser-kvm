@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod failure;
+mod image;
 mod lan;
 mod meeting;
 mod process;
@@ -23,6 +24,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 use kkvm_identity::Identity;
+use kkvm_media::Studio;
 use kkvm_net::Interface;
 use kkvm_pairing::TrustStore;
 use kkvm_platform::{Function, KeyUsage};
@@ -35,8 +37,8 @@ pub use failure::Failure;
 pub use process::{Installed, Launcher, Spawned};
 pub use settings::{EXIT_KEYS, Settings};
 pub use view::{
-    Abilities, Computer, Me, Notice, Outcome, PairingView, Receiving, SessionView, Snapshot, Stage,
-    Standing,
+    Abilities, Computer, ImageEnd, ImageStage, ImageView, Me, Notice, Outcome, PairingView,
+    Receiving, SessionView, Snapshot, Stage, Standing,
 };
 
 /// O que a pessoa pede.
@@ -82,7 +84,18 @@ pub enum Command {
     Rehearse,
     /// A tecla de saída foi vista pela janela, quando o ensaio é feito nela.
     KeySeen,
-    /// Começar a controlar.
+    /// Pedir de novo a imagem da tela de quem recebe, antes de começar.
+    AskImage,
+    /// Desligar a imagem, ou deixar de mostrar a tela. Em quem recebe, vale até o fim da sessão.
+    StopImage,
+    /// A imagem ocupa este espaço na janela, na unidade do mouse deste computador. Zero quando não aparece.
+    Canvas {
+        /// Largura.
+        width: u32,
+        /// Altura.
+        height: u32,
+    },
+    /// Começar a controlar. O ponteiro só anda sobre a imagem se ela está em dia e se sabe que monitor mostra.
     Arm(PointerMode),
     /// Encerrar ou cancelar a sessão.
     Stop,
@@ -119,11 +132,11 @@ pub struct Config {
     pub port: u16,
     /// Prazos da sessão.
     pub limits: Limits,
-    /// Se esta versão sabe pedir e compartilhar a imagem da tela.
-    pub video: bool,
-    /// Chamada quando há um retrato novo e, durante uma sessão, a cada 100 ms, para a interface dar uma volta no
-    /// laço dela. No Windows, só um chamado de fora a alcança enquanto alguém arrasta a janela.
-    pub notify: Box<dyn Fn() + Send>,
+    /// Quem captura a tela e abre a imagem do outro computador. Sem isto, o controle funciona sem imagem.
+    pub studio: Option<Arc<dyn Studio>>,
+    /// Chamada quando há um retrato ou uma imagem nova e, durante uma sessão, a cada 100 ms, para a interface
+    /// dar uma volta no laço dela. No Windows, só um chamado de fora a alcança enquanto alguém arrasta a janela.
+    pub notify: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Config {
@@ -142,8 +155,8 @@ impl Config {
             networks: Arc::new(Interface::list),
             port: kkvm_lan_signaling::PORT,
             limits: Limits::default(),
-            video: false,
-            notify: Box::new(|| {}),
+            studio: None,
+            notify: Arc::new(|| {}),
         }
     }
 }
@@ -158,14 +171,13 @@ pub struct Engine {
 
 impl Engine {
     /// Inicia. Nada é anunciado, procurado ou capturado até a pessoa pedir.
-    pub fn start(mut config: Config) -> io::Result<Self> {
+    pub fn start(config: Config) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
         let (commands, orders) = unbounded_channel();
         let (inside, results) = unbounded_channel();
         let beats = Arc::new(AtomicU32::new(0));
-        let notify = std::mem::replace(&mut config.notify, Box::new(|| {}));
         let (ready, started) = std::sync::mpsc::sync_channel(1);
         let shared = Arc::clone(&beats);
         let thread = std::thread::Builder::new()
@@ -175,9 +187,9 @@ impl Engine {
                 let (publisher, view) = watch::channel(Arc::new(core.snapshot()));
                 let _ = ready.send(view);
                 let local = tokio::task::LocalSet::new();
-                local.block_on(&runtime, core.run(orders, results, publisher, notify));
+                local.block_on(&runtime, core.run(orders, results, publisher));
                 drop(local);
-                // Uma consulta às redes ainda em curso não segura o fim do programa.
+                // Uma consulta ao sistema ainda em curso não segura o fim do programa.
                 runtime.shutdown_background();
             })?;
         let view = started

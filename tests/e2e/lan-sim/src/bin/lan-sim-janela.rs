@@ -68,6 +68,13 @@ fn attempt(window: &mut Window, computer: &Computer, ask: &ToWindow) -> Option<F
             computer.network.store(*connected, Ordering::Relaxed);
             true
         }
+        ToWindow::Choose => {
+            let asking = computer.projector.is_asking();
+            if asking {
+                computer.projector.choose(None);
+            }
+            asking
+        }
     };
     done.then_some(FromWindow::Done)
 }

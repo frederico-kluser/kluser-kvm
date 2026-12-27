@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use kkvm_identity::{Identity, PeerId};
 use kkvm_ipc::{Beat, Bytes, Ending, Event, Opening, Order, Rehearsal, Waiting};
 use kkvm_lan_signaling::{Client, Expect, Reply, Request, Topic};
+use kkvm_media::{Shared, Watched};
 use kkvm_net::{Interface, Wire};
 use kkvm_platform::{Availability, Function, Held, Limitation, Monitor, SessionKind};
 use kkvm_session::{Cause, Effect, Epoch, Event as Step, Grants, Role, State};
@@ -22,6 +23,7 @@ use kkvm_transport::{Down, LinkEvent};
 use kkvm_wire::{Body, PointerMode, StopReason};
 
 use crate::Failure;
+use crate::image::Image;
 use crate::lan::addresses_of;
 use crate::process::Worker;
 use crate::run::{Core, Inside};
@@ -43,6 +45,9 @@ const RELEASE: Duration = Duration::from_secs(3);
 /// Depois de uma sessão recebida, um clique na fila ainda pode ter vindo de quem controlava.
 const QUARANTINE: Duration = Duration::from_secs(1);
 
+/// O prazo de quem pede começa antes do de quem decide, pelo tempo de abrir o contato. Uma desistência com menos
+/// do que isto por correr é o prazo de lá que venceu.
+const HEAD_START: Duration = Duration::from_secs(2);
 /// Tempo para o aviso de que este computador está sendo controlado voltar à tela.
 const UNSEEN: Duration = Duration::from_secs(3);
 
@@ -60,11 +65,11 @@ enum Talk {
 
 /// Sessão em andamento.
 pub(crate) struct Session {
-    epoch: Epoch,
+    pub epoch: Epoch,
     pub role: Role,
     peer: PeerId,
     nickname: String,
-    grants: Grants,
+    pub grants: Grants,
     pub interface: Interface,
     talk: Talk,
     id: Option<SessionId>,
@@ -74,6 +79,12 @@ pub(crate) struct Session {
     agent: Option<Worker>,
     /// O processo de entrada abriu a sessão. Daqui em diante é ele quem a encerra.
     pub open: bool,
+    /// O sistema já entregou o que o processo de entrada precisa.
+    pub prepared: bool,
+    /// O par pediu para começar.
+    asked: bool,
+    /// Quem recebe não tem mais nada a decidir na tela.
+    pub admitted: bool,
     /// O processo já encerrou, ou morreu.
     ended: bool,
     /// Última vez que o processo falou.
@@ -86,7 +97,8 @@ pub(crate) struct Session {
     waiting: Option<Waiting>,
     mode: PointerMode,
     limitations: Vec<Limitation>,
-    monitors: (u16, Vec<Monitor>),
+    pub monitors: (u16, Vec<Monitor>),
+    pub image: Image,
     rtt: Option<Duration>,
     since: Option<Instant>,
     failure: Option<Failure>,
@@ -99,6 +111,10 @@ pub(crate) enum Incoming {
     Agent(Option<Event>),
     /// Da conexão.
     Wire(LinkEvent),
+    /// Da captura da tela deste computador.
+    Shared(Shared),
+    /// De quem decodifica a imagem do outro.
+    Watched(Watched),
     /// Quem pediu desistiu antes da decisão.
     GivenUp,
 }
@@ -109,6 +125,7 @@ pub(crate) async fn next(session: &mut Option<Session>) -> Incoming {
         agent,
         wire,
         talk,
+        image,
         ended,
         ..
     }) = session
@@ -136,6 +153,7 @@ pub(crate) async fn next(session: &mut Option<Session>) -> Incoming {
     tokio::select! {
         event = from_agent => Incoming::Agent(event),
         event = from_wire => Incoming::Wire(event),
+        news = image.next() => news,
         () = given_up => Incoming::GivenUp,
     }
 }
@@ -222,6 +240,9 @@ impl Core {
             wire: None,
             agent: None,
             open: false,
+            prepared: false,
+            asked: false,
+            admitted: false,
             ended: false,
             heard: Instant::now(),
             setup: None,
@@ -231,6 +252,7 @@ impl Core {
             mode: PointerMode::Relative,
             limitations: Vec::new(),
             monitors: (0, Vec::new()),
+            image: Image::default(),
             rtt: None,
             since: None,
             failure: None,
@@ -259,9 +281,13 @@ impl Core {
             proven: self.has_proven(),
             rehearsal: session.rehearsal,
             waiting: session.waiting,
-            mode: session.mode,
+            mode: match stage {
+                Stage::Ready if session.can_point() => PointerMode::Absolute,
+                _ => session.mode,
+            },
             limitations: session.limitations.clone(),
             monitors: session.monitors.clone(),
+            image: session.image_view(),
             rtt: session.rtt,
             until: self.machine.next_deadline().map(|at| self.clock.at(at)),
             since: session.since,
@@ -316,7 +342,7 @@ impl Core {
         self.outcome = None;
         let wants = Grants {
             input: true,
-            video: video && self.video,
+            video: video && !self.decodes.is_empty(),
         };
         let me = Arc::clone(&self.me);
         let asking = ask(interface.clone(), addresses, me, peer, wants, self.clock);
@@ -450,7 +476,7 @@ impl Core {
         let epoch = session.epoch;
         let grants = Grants {
             input: true,
-            video: grants.video && session.grants.video && self.video,
+            video: grants.video && session.grants.video && !self.encodes.is_empty(),
         };
         let Talk::Deciding(invited, reply) = std::mem::replace(&mut session.talk, Talk::Settled)
         else {
@@ -558,11 +584,39 @@ impl Core {
             }
             Incoming::Wire(LinkEvent::Up) => self.connected(),
             Incoming::Wire(LinkEvent::Down(down)) => self.disconnected(down),
-            Incoming::Wire(
-                LinkEvent::Image(..) | LinkEvent::Refresh | LinkEvent::Room | LinkEvent::Budget(_),
-            ) => {}
-            Incoming::GivenUp => self.stop(Cause::PeerStop, None),
+            Incoming::Wire(event) => {
+                if let Some(session) = &mut self.session {
+                    match event {
+                        LinkEvent::Image(frame, contiguous) => {
+                            session.image.push(frame, contiguous);
+                        }
+                        LinkEvent::Refresh => session.image.refresh(),
+                        LinkEvent::Room => session.image.make_room(),
+                        LinkEvent::Budget(budget) => session.image.spend(budget),
+                        LinkEvent::Up | LinkEvent::Down(_) | LinkEvent::Packet(..) => {}
+                    }
+                }
+            }
+            Incoming::Shared(news) => self.shared(news),
+            Incoming::Watched(news) => self.watched(news),
+            Incoming::GivenUp => self.given_up(),
         }
+    }
+
+    /// Quem pediu foi embora antes da resposta: desistiu, ou o prazo de lá venceu.
+    fn given_up(&mut self) {
+        let now = self.clock.mono();
+        let left = self
+            .machine
+            .next_deadline()
+            .map(|at| at.saturating_sub(now));
+        self.stop(
+            match left.is_some_and(|left| left < HEAD_START) {
+                true => Cause::Expired,
+                false => Cause::PeerStop,
+            },
+            None,
+        );
     }
 
     fn connected(&mut self) {
@@ -585,6 +639,7 @@ impl Core {
         self.typed = None;
         self.drive(&[Step::TransportUp { epoch }]);
         self.beat();
+        self.ask_for_image();
     }
 
     fn disconnected(&mut self, down: Down) {
@@ -630,10 +685,11 @@ impl Core {
             }
             Event::Prepared(limitations) => {
                 session.limitations = limitations;
+                session.prepared = true;
                 if session.role == Role::Receiver {
-                    // A pessoa daqui aceitou com um clique físico e já tem como parar. Não falta decidir nada.
-                    session.order(Order::Admit);
+                    // A pessoa daqui aceitou com um clique físico e já tem como parar.
                     self.drive(&[Step::ExitProven { epoch }]);
+                    self.share_image();
                 }
             }
             Event::Rehearsal(step) => {
@@ -643,6 +699,10 @@ impl Core {
                 }
             }
             Event::Waiting(what) => session.waiting = Some(what),
+            Event::Asked => {
+                session.asked = true;
+                self.admit();
+            }
             Event::Active => self.activated(epoch),
             Event::Heard(Body::Geometry {
                 geometry,
@@ -655,7 +715,9 @@ impl Core {
                     monitors.clear();
                 }
                 monitors.push(monitor);
+                session.place_pointer();
             }
+            Event::Heard(Body::Video(step)) => self.image_step(step),
             Event::Heard(_) | Event::Cursor(..) | Event::Capabilities(..) => return,
             Event::Ended(ending) => {
                 session.ended = true;
@@ -667,6 +729,16 @@ impl Core {
         self.dirty = true;
     }
 
+    /// Admite a entrada, se o par já pediu e não há seletor à espera da pessoa daqui. Com um aberto, quem
+    /// controla poderia responder por ela.
+    pub(crate) fn admit(&mut self) {
+        let due = |s: &&mut Session| s.asked && !s.admitted && !s.image.is_choosing();
+        if let Some(session) = self.session.as_mut().filter(due) {
+            session.admitted = true;
+            session.order(Order::Admit);
+        }
+    }
+
     /// O processo de entrada admitiu a entrada. Se a máquina não concorda, ela vence.
     fn activated(&mut self, epoch: Epoch) {
         let ready = Step::DeviceReady {
@@ -675,7 +747,7 @@ impl Core {
         };
         match self.session.as_ref().map(|s| s.role) {
             // Em quem recebe, quem pede para começar é o par, dentro do que a pessoa já aceitou.
-            Some(Role::Receiver) => self.drive(&[Step::Arm, ready]),
+            Some(Role::Receiver) => self.drive(&[Step::Arm { over_image: false }, ready]),
             _ => self.drive(&[ready]),
         }
         if self.machine.state() != State::Active {
@@ -711,13 +783,19 @@ impl Core {
         }
     }
 
-    /// Começa a controlar. Sem conexão ou sem ensaio, nada acontece.
+    /// Começa a controlar. Sem conexão, sem ensaio ou com a outra pessoa ainda escolhendo o que mostrar, nada
+    /// acontece.
     pub(crate) fn arm(&mut self, mode: PointerMode) {
-        let controls = |s: &Session| s.role == Role::Controller;
-        if !self.session.as_ref().is_some_and(controls) || !self.has_proven() || !self.focused {
+        let over_image = mode == PointerMode::Absolute;
+        let can = |s: &Session| {
+            let sees = !over_image || s.can_point();
+            s.role == Role::Controller && !s.image.is_choosing() && sees
+        };
+        if !self.session.as_ref().is_some_and(can) || !self.has_proven() || !self.focused {
             return;
         }
-        let effects = self.machine.handle(self.clock.mono(), Step::Arm);
+        let step = Step::Arm { over_image };
+        let effects = self.machine.handle(self.clock.mono(), step);
         let starts = |e: &Effect| matches!(e, Effect::StartDevice { .. });
         if effects.iter().any(starts) {
             if let Some(session) = &mut self.session {
@@ -768,7 +846,7 @@ impl Core {
     }
 
     /// Entrega acontecimentos à máquina e executa o que ela manda, na ordem.
-    fn drive(&mut self, steps: &[Step]) {
+    pub(crate) fn drive(&mut self, steps: &[Step]) {
         let effects = self.machine.handle_batch(self.clock.mono(), steps);
         self.carry_out(&effects);
     }
@@ -781,15 +859,17 @@ impl Core {
         });
         for effect in effects {
             match effect {
-                Effect::CloseAdmission { .. } => self.close_admission(cause),
+                Effect::CloseAdmission { .. } => {
+                    self.close_admission(cause);
+                    self.close_image();
+                }
+                Effect::StopVideo { .. } => self.close_image(),
                 Effect::NotifyPeer { cause, .. } => self.tell_peer(*cause),
                 Effect::KillAgent { .. } => self.lose_agent(),
                 Effect::Ended { cause, .. } => self.finish(*cause),
                 // O processo de entrada devolve o uso local por conta própria, e a conexão só fecha depois das
                 // últimas palavras dele.
-                Effect::ReleaseDevice { .. }
-                | Effect::CloseTransport { .. }
-                | Effect::StopVideo { .. } => {}
+                Effect::ReleaseDevice { .. } | Effect::CloseTransport { .. } => {}
                 // Tratados por quem os provocou.
                 Effect::Validate { .. }
                 | Effect::OpenTransport { .. }
@@ -912,6 +992,7 @@ impl Core {
             cause,
             failure: session.failure,
             ending: session.ending,
+            image: session.image.ended,
         });
         if let Some(wire) = session.wire {
             self.farewells.spawn_local(say_last(wire));
@@ -957,6 +1038,7 @@ impl Core {
         }
         if running {
             self.beat();
+            self.check_image();
         }
         self.drive(&[Step::Tick]);
     }
@@ -974,7 +1056,7 @@ impl Session {
         self.setup = Some(Instant::now() + CONNECT);
     }
 
-    fn order(&mut self, order: Order) {
+    pub fn order(&mut self, order: Order) {
         if let Some(agent) = self.agent.as_mut().filter(|_| !self.ended)
             && !agent.send(order)
         {
@@ -1016,6 +1098,7 @@ fn cause_of(ending: &Ending) -> Cause {
         StopReason::SessionChanged => Cause::DesktopChanged,
         StopReason::LocalConflict => Cause::LocalConflict,
         StopReason::ProcessLost => Cause::ProcessLost,
+        StopReason::ImageLost => Cause::VideoLost,
         StopReason::Protocol | StopReason::Incompatible => Cause::Protocol,
     }
 }
@@ -1028,7 +1111,8 @@ fn reason_of(cause: Cause, role: Role) -> StopReason {
             StopReason::Timeout
         }
         (Cause::DeviceLost, Role::Controller) => StopReason::CaptureLost,
-        (Cause::DeviceLost | Cause::VideoLost, _) => StopReason::InjectionLost,
+        (Cause::DeviceLost, Role::Receiver) => StopReason::InjectionLost,
+        (Cause::VideoLost, _) => StopReason::ImageLost,
         (Cause::DesktopChanged, _) => StopReason::SessionChanged,
         (Cause::ProcessLost, _) => StopReason::ProcessLost,
         (Cause::Protocol, _) => StopReason::Protocol,

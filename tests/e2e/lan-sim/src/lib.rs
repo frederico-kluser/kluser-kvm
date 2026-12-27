@@ -31,6 +31,8 @@ pub enum ToWindow {
     Read,
     /// Conecta ou desconecta o computador da rede.
     Network(bool),
+    /// Espera o seletor do sistema abrir e escolhe um monitor.
+    Choose,
 }
 
 /// Resposta de uma janela.
@@ -53,6 +55,8 @@ pub enum ToHands {
     Button(u8, bool),
     /// Digita e usa o mouse: veja [`script`].
     Play { seed: u64, edges: usize },
+    /// Espera os aplicativos receberem ao todo esta quantidade de descidas e subidas.
+    Await(usize),
 }
 
 /// O que os olhos veem.

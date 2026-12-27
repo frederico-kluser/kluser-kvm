@@ -67,6 +67,7 @@ fn events() -> Vec<Event> {
         Event::Prepared(vec![]),
         Event::Rehearsal(Rehearsal::Refused(DeviceError::Permission)),
         Event::Waiting(Waiting::Neutral),
+        Event::Asked,
         Event::Active,
         Event::Packet(Lane::Input, Bytes(vec![])),
         Event::Heard(Body::Sync { counter: 4 }),

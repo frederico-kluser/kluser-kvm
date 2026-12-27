@@ -116,6 +116,9 @@ impl Receive {
             (Notice::None, _) => {}
             (Notice::Control(Body::Activate { mode }), _) if self.asked.is_none() => {
                 self.asked = Some(mode);
+                if !self.admitted {
+                    out.send(Event::Asked);
+                }
                 self.activate(now, out)?;
             }
             (Notice::Control(body @ Body::Video(_)), _) => out.send(Event::Heard(body)),

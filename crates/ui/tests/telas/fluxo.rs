@@ -19,6 +19,11 @@ fn ask(room: &mut Room, a: usize, b: usize) {
     room.sees(b, &format!("{} quer usar este computador", NAMES[a]));
 }
 
+/// O seletor do sistema abre em `who`.
+fn chooses(room: &mut Room, who: usize) {
+    room.until("o seletor", |room| room[who].computer.projector.is_asking());
+}
+
 /// Do pedido até os dois conectados.
 fn connect(room: &mut Room, a: usize, b: usize) {
     ask(room, a, b);
@@ -161,6 +166,64 @@ fn a_imagem_da_tela_so_vai_se_a_pessoa_marcar() {
     room.click(B, "Imagem da tela");
     room.click(B, "Permitir");
     room.sees(A, "Teclado, mouse e imagem da tela permitidos.");
+    chooses(&mut room, B);
+    room.sees(A, "A pessoa em Sala está escolhendo o que mostrar.");
+    room.sees(B, "Escolha o que mostrar na janela do sistema.");
+
+    // Uma tecla comprovada não basta: falta a pessoa de lá.
+    room.click(A, "Testar a tecla");
+    room.sees(A, "Aperte e solte F8.");
+    room[A].computer.desk.tap(EXIT);
+    room.sees(A, "F8 funciona neste teclado.");
+    assert_eq!(room[A].is_on("Começar a controlar"), Some(false));
+
+    room[B].computer.projector.choose(None);
+    room.sees(A, "A imagem está chegando.");
+    room.sees(B, "A imagem desta tela aparece em Mesa.");
+    begin(&mut room, A, B);
+    room.sees(A, "A imagem da tela de lá está chegando.");
+    types(&mut room, A, B);
+    // Quem é visto para quando quiser, e o controle segue.
+    room.click(B, "Parar de mostrar a tela");
+    room.sees(B, "A imagem da tela não é compartilhada.");
+    room.sees(A, "Sala deixou de mostrar a tela.");
+    types(&mut room, A, B);
+}
+
+#[test]
+fn seguir_sem_a_imagem_ou_pedir_de_novo() {
+    let mut room = Room::paired();
+    room.click(A, "Pedir também a imagem da tela");
+    ask(&mut room, A, B);
+    room.click(B, "Imagem da tela");
+    room.click(B, "Permitir");
+    chooses(&mut room, B);
+    room.click(A, "Seguir sem a imagem");
+    room.sees(A, "Você desligou a imagem.");
+    room.sees(B, "A imagem da tela não é compartilhada.");
+
+    room.click(A, "Pedir a imagem de novo");
+    chooses(&mut room, B);
+    room.click(B, "Não mostrar a tela");
+    room.sees(A, "Sala deixou de mostrar a tela.");
+    // Quem disse não na própria janela não ouve o mesmo pedido outra vez.
+    assert_eq!(room[A].is_on("Pedir a imagem de novo"), None);
+    begin(&mut room, A, B);
+    types(&mut room, A, B);
+}
+
+/// O que este computador não consegue fazer não aparece como escolha.
+#[test]
+fn sem_como_mostrar_nem_abrir_a_imagem_nada_e_oferecido() {
+    let mut room = Room::with(|projectors| projectors[B].speaks(&[], &[]));
+    room.sees(B, "Controlar outro computador");
+    assert_eq!(room[B].is_on("Pedir também a imagem da tela"), None);
+    room.click(A, "Pedir também a imagem da tela");
+    ask(&mut room, A, B);
+    assert_eq!(room[B].is_on("Imagem da tela"), None);
+    room.sees(B, "este computador não consegue mostrá-la");
+    room.click(B, "Permitir");
+    room.sees(A, "Teclado e mouse permitidos.");
 }
 
 #[test]

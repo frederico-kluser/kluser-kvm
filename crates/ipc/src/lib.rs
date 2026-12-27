@@ -194,6 +194,8 @@ pub enum Event {
     Rehearsal(Rehearsal),
     /// O que falta para começar.
     Waiting(Waiting),
+    /// O par pediu para começar, e falta [`Order::Admit`].
+    Asked,
     /// A entrada está admitida.
     Active,
     /// Pacote a enviar ao par.
@@ -273,6 +275,7 @@ message!(Event {
     9 => Holding(held, down),
     10 => Alive(beat, rtt),
     11 => Ended(ending),
+    12 => Asked,
 });
 message!(Held { 1 => Key(key), 2 => Button(button) });
 message!(Rehearsal {
