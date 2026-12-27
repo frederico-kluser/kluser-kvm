@@ -152,7 +152,6 @@ fn sem_o_gancho_a_sessao_termina() {
         desk.changes() == 1
     });
     assert_eq!(injector.held_locally(A), None, "não afirma o que não sabe");
-    assert!(!observer.reaches_foreground());
     let fresh = Observer::shared().unwrap();
     assert!(
         !Arc::ptr_eq(&observer, &fresh),

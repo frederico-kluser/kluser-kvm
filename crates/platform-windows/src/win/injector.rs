@@ -11,7 +11,6 @@ use kkvm_platform::{
     InjectError, Injector, KeyUsage, Limitation, Monitor, Phase, RepeatOwner, ScrollUnit,
     denormalize,
 };
-use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
@@ -30,8 +29,6 @@ use crate::pointer::{Fraction, Wheel};
 pub struct SendInputInjector {
     /// Trocada nos ensaios para simular um sistema que aceita só uma parte.
     send: fn(&[INPUT]) -> usize,
-    /// Trocada nos ensaios para simular um sistema que não deixa consultar o privilégio.
-    outranks: fn(HWND) -> Option<bool>,
     observer: Arc<Observer>,
     /// Última janela em primeiro plano, e se ela recusa a nossa entrada.
     front: (usize, bool),
@@ -49,7 +46,6 @@ impl SendInputInjector {
     pub fn new(observer: Arc<Observer>) -> Self {
         Self {
             send: sys::send,
-            outranks: sys::outranks,
             observer,
             front: (0, false),
             controls: Vec::new(),
@@ -65,19 +61,11 @@ impl SendInputInjector {
         Self { send, ..self }
     }
 
-    #[cfg(test)]
-    pub fn with_ranks(self, outranks: fn(HWND) -> Option<bool>) -> Self {
-        Self { outranks, ..self }
-    }
-
     /// Se a janela em primeiro plano descarta o que vem daqui.
     fn is_blocked(&mut self) -> bool {
         let window = sys::foreground();
         if self.front.0 != window as usize {
-            // Sem poder consultar o privilégio, a resposta vem da prática.
-            let blocked =
-                (self.outranks)(window).unwrap_or_else(|| !self.observer.reaches_foreground());
-            self.front = (window as usize, blocked);
+            self.front = (window as usize, sys::outranks(window));
         }
         self.front.1
     }
@@ -182,19 +170,14 @@ impl Injector for SendInputInjector {
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
         let (down, up, data, vk) =
             button_event(button, sys::buttons_swapped()).ok_or(InjectError::Unmapped)?;
-        let pressing = phase == Phase::Down;
-        // O clique vai para quem está sob o ponteiro, mesmo com outra janela em primeiro plano.
-        let blocked = match phase {
-            Phase::Down => (self.outranks)(sys::under_cursor()),
-            Phase::Up => None,
-        };
-        if blocked == Some(true) {
+        // O clique vai para quem está sob o ponteiro, mesmo com outra janela em primeiro plano. O estado
+        // do botão não serve de prova: ele muda até quando a janela não recebe nada.
+        if phase == Phase::Down && sys::outranks(sys::under_cursor()) {
             return Err(InjectError::Rejected);
         }
-        let flags = if pressing { down } else { up };
+        let flags = if phase == Phase::Down { down } else { up };
         self.apply_phase(phase, sys::mouse_input(0, 0, data, flags, sys::OWN))?;
-        // Uma janela com mais privilégio descarta sem erro, e só o estado do botão mostra isso.
-        if blocked.is_none() && sys::is_down(u32::from(vk)) != pressing {
+        if phase == Phase::Up && sys::is_down(u32::from(vk)) {
             return Err(InjectError::Rejected);
         }
         Ok(())

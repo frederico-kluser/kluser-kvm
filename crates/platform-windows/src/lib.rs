@@ -10,8 +10,9 @@
 //! - o que ele aplicou com `SendInput` **continua pressionado**. Outro processo precisa soltar.
 //!
 //! Uma janela com mais privilégio em primeiro plano, como o Gerenciador de Tarefas, esconde a entrada
-//! dos ganchos e descarta a que é aplicada. A captura termina com [`DeviceError::Partial`] e a
-//! aplicação, com [`InjectError::Rejected`]. O programa nunca pede para rodar como administrador.
+//! dos ganchos e descarta a que é aplicada. Sob o ponteiro ela faz o mesmo com os cliques. Nos dois
+//! casos a captura termina com [`DeviceError::Partial`] e a aplicação, com
+//! [`InjectError::Rejected`]. O programa nunca pede para rodar como administrador.
 //! Enquanto ela está na frente nem a soltura do que ficou pressionado funciona: ela também devolve
 //! [`InjectError::Rejected`] e precisa ser tentada de novo depois.
 //!

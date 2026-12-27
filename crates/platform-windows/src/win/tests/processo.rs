@@ -173,8 +173,10 @@ fn serve() {
                 window.as_ref().map_or(0, count).to_string()
             }
             "capturar" => {
+                drop(capture.take());
+                tap.take();
                 let result = start(Purpose::Control, F8, Arc::clone(&tap) as _);
-                say(result.map(|running| drop(capture.replace(running))))
+                say(result.map(|running| capture = Some(running)))
             }
             "vistos" => {
                 let is_input = |got: &Got| !matches!(got, Got::State(_));
@@ -203,14 +205,6 @@ fn serve() {
                 key.and(button)
             }),
             "clicar" => apply(&mut applier, |it| it.button(4, Phase::Down)),
-            "ignorar privilégio" => {
-                applier = Some(Box::new(injector().with_ranks(|_| None)));
-                "ok".into()
-            }
-            "consultar privilégio" => {
-                applier = Some(Box::new(injector()));
-                "ok".into()
-            }
             "limites" => {
                 let known = |list: Vec<Limitation>| list.contains(&Limitation::HigherPrivilege);
                 let capture = Windows.capture().unwrap().limitations();
@@ -284,22 +278,29 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     // Com uma janela comum na frente, tudo funciona.
     let window: isize = other.ask("janela").parse().unwrap();
     bring_to_front(window as HWND);
+    let (high, common) = ((500, 375), (915, 375));
+    put_cursor(common.0, common.1);
     assert_eq!(other.ask("capturar"), "ok");
     assert_eq!(other.ask("digitar"), "ok");
     eventually("tecla recebida", || other.ask("recebidas") == "2");
-    // O clique vai para quem está sob o ponteiro, e ali a janela tem mais privilégio.
-    let (high, common) = ((500, 375), (915, 375));
+    nudge(1, 0);
+    assert_eq!(other.ask("vistos"), "1");
+    sleep(Duration::from_millis(600));
+    assert_eq!(other.ask("caiu"), "false");
+
+    // O clique vai para quem está sob o ponteiro. Se a janela ali tem mais privilégio, ele nem passa
+    // pelo gancho: a captura não pode esperar por ele.
     put_cursor(high.0, high.1);
-    assert_eq!(other.ask("clicar"), "Rejected");
-    // A resposta é a mesma quando o sistema não deixa consultar.
-    assert_eq!(other.ask("ignorar privilégio"), "ok");
-    assert_eq!(other.ask("digitar"), "ok");
+    eventually("perda percebida", || other.ask("caiu") == "true");
+    assert_eq!(other.ask("capturar"), "ok");
+    nudge(1, 0);
+    assert_eq!(other.ask("caiu"), "true", "no primeiro movimento");
     assert_eq!(other.ask("clicar"), "Rejected");
     assert_eq!(pressed(), [0u32; 0]);
-    assert_eq!(other.ask("consultar privilégio"), "ok");
 
     // Ela vem para a frente no meio do uso, com uma tecla e um botão mantidos.
     put_cursor(common.0, common.1);
+    assert_eq!(other.ask("capturar"), "ok");
     assert_eq!(other.ask("segurar"), "ok");
     bring_to_front(stage.witness.window as HWND);
     eventually("perda percebida", || other.ask("caiu") == "true");

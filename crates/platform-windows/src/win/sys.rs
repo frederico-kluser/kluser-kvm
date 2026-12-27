@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use kkvm_platform::{KeyUsage, Monitor, order_monitors};
 use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HWND, LPARAM, POINT, RECT,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
@@ -21,8 +23,7 @@ use windows_sys::Win32::System::StationsAndDesktops::{
 use windows_sys::Win32::System::SystemInformation::{GetTickCount, OSVERSIONINFOW};
 use windows_sys::Win32::System::SystemServices::SECURITY_MANDATORY_HIGH_RID;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentThreadId, OpenProcessToken,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -35,10 +36,10 @@ use windows_sys::Win32::UI::Input::{
     RIM_TYPEMOUSE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
-    MONITORINFOF_PRIMARY, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED, SPI_GETMOUSE, SPI_GETMOUSESPEED,
-    SystemParametersInfoW, WSF_VISIBLE, WindowFromPoint,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, MONITORINFOF_PRIMARY, PostMessageW,
+    RegisterWindowMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED, SPI_GETMOUSE,
+    SPI_GETMOUSESPEED, SystemParametersInfoW, WSF_VISIBLE, WindowFromPoint,
 };
 
 use crate::keys::{Seen, resolve, scan_from_vk};
@@ -258,35 +259,27 @@ pub fn under_cursor() -> HWND {
     unsafe { WindowFromPoint(POINT { x, y }) }
 }
 
-struct Owned(HANDLE);
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: o identificador foi aberto por quem criou este valor, e só aqui é fechado.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
-/// Nível de integridade de um processo, ou `None` se o sistema não deixa consultar.
-fn integrity(process: HANDLE) -> Option<u32> {
+/// Nível de integridade deste processo, ou `None` se o sistema não responder.
+fn integrity() -> Option<u32> {
     let mut token = null_mut();
-    // SAFETY: `token` é válida para escrita.
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: `token` é válida para escrita, e o pseudoidentificador do processo não se fecha.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return None;
     }
-    let token = Owned(token);
     // A estrutura e, logo depois, o identificador para o qual ela aponta. `u64` garante o alinhamento.
     let mut buffer = [0u64; 16];
     let mut size = 0;
-    // SAFETY: o sistema escreve no máximo o tamanho informado.
+    // SAFETY: o sistema escreve no máximo o tamanho informado, e a ficha é usada pela última vez.
     let ok = unsafe {
-        GetTokenInformation(
-            token.0,
+        let ok = GetTokenInformation(
+            token,
             TokenIntegrityLevel,
             buffer.as_mut_ptr().cast(),
             size_of_val(&buffer) as u32,
             &mut size,
-        )
+        );
+        CloseHandle(token);
+        ok
     };
     if ok == 0 {
         return None;
@@ -300,34 +293,30 @@ fn integrity(process: HANDLE) -> Option<u32> {
     }
 }
 
-/// Nível deste processo. Desconhecido vale zero, e aí qualquer outro programa tem mais.
-fn own_integrity() -> u32 {
-    static LEVEL: OnceLock<u32> = OnceLock::new();
-    // SAFETY: devolve um pseudoidentificador, que não se fecha.
-    *LEVEL.get_or_init(|| integrity(unsafe { GetCurrentProcess() }).unwrap_or(0))
-}
-
 /// Se este processo já roda como administrador. Ele nunca pede para rodar assim.
 pub fn is_elevated() -> bool {
-    own_integrity() >= SECURITY_MANDATORY_HIGH_RID as u32
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| integrity() >= Some(SECURITY_MANDATORY_HIGH_RID as u32))
 }
 
-/// Se a janela é de um programa com mais privilégio que este. O Windows descarta, sem erro, a
-/// entrada que vai para ele, e também a esconde dos ganchos. `None` se o sistema não deixa saber.
-pub fn outranks(window: HWND) -> Option<bool> {
-    let mut id = 0;
-    // SAFETY: `id` é válida para escrita; uma janela que não existe mais a deixa em zero.
-    unsafe { GetWindowThreadProcessId(window, &mut id) };
-    if id == 0 || id == std::process::id() {
-        return Some(false);
+/// Se a janela é de um programa com mais privilégio que este. O Windows descarta, sem erro, as teclas
+/// e os cliques que vão para ele, e também os esconde dos ganchos.
+///
+/// Um programa comum pode não conseguir consultar o privilégio de outro. Mas o Windows também recusa
+/// mensagens para quem tem mais, e aí o erro diz o motivo. Esta mensagem tem um nome só nosso:
+/// ninguém reage a ela.
+pub fn outranks(window: HWND) -> bool {
+    static QUESTION: OnceLock<u32> = OnceLock::new();
+    if window.is_null() {
+        return false;
     }
-    // SAFETY: pede só consulta limitada; o identificador é fechado por `Owned`.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
-    if process.is_null() {
-        return None;
+    // SAFETY: nome estático. A mensagem não leva ponteiros, e uma janela que não existe mais só produz
+    // outro erro.
+    unsafe {
+        let question =
+            *QUESTION.get_or_init(|| RegisterWindowMessageW(windows_sys::w!("kkvm-conferencia")));
+        PostMessageW(window, question, 0, 0) == 0 && GetLastError() == ERROR_ACCESS_DENIED
     }
-    let process = Owned(process);
-    integrity(process.0).map(|level| level > own_integrity())
 }
 
 /// Se este processo está em uma sessão com tela. Serviços não estão.

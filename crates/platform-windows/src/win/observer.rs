@@ -91,11 +91,6 @@ impl Observer {
         }
     }
 
-    /// Se a entrada aplicada aqui chega à janela em primeiro plano, na prática.
-    pub fn reaches_foreground(&self) -> bool {
-        !self.is_lost() && self.pump.reaches_foreground()
-    }
-
     /// Remove o gancho sem avisar ninguém.
     #[cfg(test)]
     pub fn sabotage(&self) {

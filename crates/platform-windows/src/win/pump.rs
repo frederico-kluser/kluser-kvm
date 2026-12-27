@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -31,7 +31,7 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, KEYEVENTF_KEYUP, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+    KEYEVENTF_KEYUP, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::Input::{
     RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE, RegisterRawInputDevices,
@@ -155,7 +155,6 @@ const PATIENCE: Duration = Duration::from_secs(2);
 struct Shared {
     hooks: [AtomicPtr<c_void>; 2],
     window: AtomicPtr<c_void>,
-    mark: AtomicUsize,
     /// Conferências que voltaram por um gancho.
     echoes: AtomicU32,
 }
@@ -178,22 +177,6 @@ impl Shared {
             // SAFETY: a janela é deste processo. Se ela acabou de fechar, a chamada só devolve erro.
             unsafe { PostMessageW(window, message, value, 0) };
         }
-    }
-
-    /// Aplica um evento inofensivo. Devolve se o sistema aceitou e se um gancho o viu.
-    fn knock(&self, input: INPUT) -> (bool, bool) {
-        let before = self.echoes.load(Ordering::Acquire);
-        let sent = sys::send(&[input]) == 1;
-        (sent, self.echoes.load(Ordering::Acquire) != before)
-    }
-
-    fn keyboard_probe(&self) -> INPUT {
-        sys::key_input(
-            VK_PROBE,
-            0,
-            KEYEVENTF_KEYUP,
-            self.mark.load(Ordering::Relaxed),
-        )
     }
 }
 
@@ -230,12 +213,6 @@ impl Pump {
                 error
             })?;
         Ok(pump)
-    }
-
-    /// Confere, de qualquer thread, se a entrada aplicada aqui chega à janela em primeiro plano.
-    /// Para uma janela com mais privilégio o Windows descarta o evento antes dos ganchos.
-    pub fn reaches_foreground(&self) -> bool {
-        self.shared.knock(self.shared.keyboard_probe()).1
     }
 
     /// Devolve a tecla reservada aos aplicativos.
@@ -316,6 +293,8 @@ struct Core {
     handler: Box<dyn Handler>,
     shared: Arc<Shared>,
     window: HWND,
+    /// Marca das conferências desta thread.
+    mark: usize,
     events: [Cell<HWINEVENTHOOK>; 2],
     power: Cell<HPOWERNOTIFY>,
     mouse: Cell<bool>,
@@ -324,6 +303,10 @@ struct Core {
     calls: [Cell<u32>; 2],
     /// Chamadas do gancho de mouse na última notícia de movimento do Raw Input.
     traced: Cell<u32>,
+    /// Se o último evento do mouse foi consumido, o que deixa o ponteiro parado.
+    parked: Cell<bool>,
+    /// Janela sob o ponteiro parado.
+    under: Cell<HWND>,
     lost: Cell<bool>,
     /// Quando terminar mesmo que falte soltar algo.
     deadline: Cell<Option<u32>>,
@@ -339,17 +322,19 @@ impl Core {
         };
         let window = message_window();
         shared.window.store(window, Ordering::Release);
-        shared.mark.store(sys::probe_mark(id), Ordering::Release);
         Self {
             handler,
             shared,
             window,
+            mark: sys::probe_mark(id),
             events: [Cell::new(null_mut()), Cell::new(null_mut())],
             power: Cell::new(0),
             mouse: Cell::new(false),
             watch: Cell::new(Watch::new(sys::clock(), sys::last_input())),
             calls: [Cell::new(0), Cell::new(0)],
             traced: Cell::new(0),
+            parked: Cell::new(false),
+            under: Cell::new(null_mut()),
             lost: Cell::new(false),
             deadline: Cell::new(None),
         }
@@ -428,15 +413,17 @@ impl Core {
         Ok(())
     }
 
-    /// Confere um gancho aplicando um evento que ele mesmo consome.
+    /// Confere um gancho aplicando um evento inofensivo, que ele mesmo consome.
     fn probe(&self, which: usize) -> Result<(), DeviceError> {
         let input = if which == KEYBOARD {
-            self.shared.keyboard_probe()
+            sys::key_input(VK_PROBE, 0, KEYEVENTF_KEYUP, self.mark)
         } else {
             let (x, y) = sys::cursor().ok_or(DeviceError::SessionChanged)?;
-            sys::move_to_pixel(x, y, self.shared.mark.load(Ordering::Relaxed))
+            sys::move_to_pixel(x, y, self.mark)
         };
-        let (_, seen) = self.shared.knock(input);
+        let before = self.shared.echoes.load(Ordering::Acquire);
+        sys::send(&[input]);
+        let seen = self.shared.echoes.load(Ordering::Acquire) != before;
         let mut watch = self.watch.get();
         watch.probed(sys::last_input());
         self.watch.set(watch);
@@ -461,7 +448,19 @@ impl Core {
         if check.probe[MOUSE] && self.mouse.get() {
             self.verify(MOUSE);
         }
+        if self.parked.get() {
+            self.look_under();
+        }
         self.try_leave();
+    }
+
+    /// Os cliques vão para a janela sob o ponteiro, mesmo parado. Se ela tem mais privilégio, o gancho
+    /// não os vê, e eles agiriam aqui.
+    fn look_under(&self) {
+        let window = sys::under_cursor();
+        if self.under.replace(window) != window && sys::outranks(window) {
+            self.lose(DeviceError::Partial);
+        }
     }
 
     fn verify(&self, which: usize) {
@@ -507,7 +506,7 @@ impl Core {
     ) -> Verdict {
         self.calls[which].set(self.calls[which].get().wrapping_add(1));
         if sys::is_probe(mark) {
-            if mark != self.shared.mark.load(Ordering::Relaxed) {
+            if mark != self.mark {
                 return Verdict::Pass;
             }
             self.shared.echoes.fetch_add(1, Ordering::Release);
@@ -519,6 +518,10 @@ impl Core {
         if is_late(waited, started.elapsed()) {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
+        }
+        let parked = verdict == Verdict::Swallow;
+        if which == MOUSE && self.parked.replace(parked) != parked && parked {
+            self.look_under();
         }
         self.try_leave();
         verdict
@@ -570,7 +573,7 @@ impl Drop for Core {
 fn blame() -> DeviceError {
     if !sys::receives_input() {
         DeviceError::SessionChanged
-    } else if sys::outranks(sys::foreground()) != Some(false) {
+    } else if sys::outranks(sys::foreground()) {
         // Uma janela com mais privilégio está na frente e esconde a entrada dela.
         DeviceError::Partial
     } else {

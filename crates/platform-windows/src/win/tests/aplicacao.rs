@@ -294,9 +294,11 @@ fn cada_tecla_do_mapa_chega_como_ela_mesma() {
     };
     // Instalado depois, é chamado primeiro: nenhuma destas teclas chega ao sistema.
     let _echoing = Echoing(Pump::start(options, Box::new(Echo(echo))).unwrap());
-    let mut applied = 0;
+    let mut costs = Vec::new();
     for entry in ALL {
+        let started = Instant::now();
         let result = injector.key(entry.key, Phase::Down, false);
+        let cost = started.elapsed();
         if entry.windows.to_native().is_none() {
             assert_eq!(result, Err(InjectError::Unmapped), "{}", entry.label);
             continue;
@@ -313,10 +315,12 @@ fn cada_tecla_do_mapa_chega_como_ela_mesma() {
         let got: Vec<_> = seen.try_iter().filter(is_real).collect();
         let key = Seen::Key(expected);
         assert_eq!(got, [(key, true), (key, false)], "{}", entry.label);
-        applied += 1;
+        costs.push(cost);
     }
     report(format_args!(
-        "{applied} teclas aplicadas e vistas pelo gancho"
+        "{} teclas aplicadas e vistas pelo gancho; custo de cada uma, com ele: {}",
+        costs.len(),
+        percentiles(costs)
     ));
     // Pause com Ctrl muda de código, e a soltura acompanha a descida.
     let (control, pause) = (KeyUsage::keyboard(0xE0), KeyUsage::keyboard(0x48));
@@ -378,6 +382,21 @@ fn deslocamento_e_exato_em_qualquer_configuracao() {
         injector.move_by(dx, dy).unwrap();
         assert_eq!(sys::cursor(), Some((x + expected.0, y + expected.1)));
     }
+    // Muitos passos, cada um exato.
+    let mut costs = Vec::new();
+    for step in 1..=250 {
+        for sign in [1, -1] {
+            let (dx, dy) = (sign * (step % 40 + 1), sign * (step % 7));
+            let from = sys::cursor().unwrap();
+            let started = Instant::now();
+            injector
+                .move_by(i64::from(dx) * 256, i64::from(dy) * 256)
+                .unwrap();
+            costs.push(started.elapsed());
+            assert_eq!(sys::cursor(), Some((from.0 + dx, from.1 + dy)));
+        }
+    }
+    report(format_args!("custo de mover: {}", percentiles(costs)));
     // Na borda ele para, sem erro.
     injector.move_by(-1_000_000 * 256, 0).unwrap();
     assert_eq!(sys::cursor(), Some((0, y)));
@@ -460,21 +479,6 @@ fn aceite_parcial_ou_nenhum_nao_vira_sucesso() {
     let unmapped = Err(InjectError::Unmapped);
     assert_eq!(injector.key(brightness, Phase::Down, false), unmapped);
     stage.witness.expect(&[(WM_MOUSEWHEEL, 120)]);
-}
-
-#[test]
-fn sem_saber_o_privilegio_a_pratica_responde() {
-    let Some(stage) = stage() else { return };
-    let mut injector = injector().with_ranks(|_| None);
-    tap(&mut injector, &[A]);
-    injector.button(button::BACK, Phase::Down).unwrap();
-    injector.button(button::BACK, Phase::Up).unwrap();
-    stage.witness.expect(&[
-        (WM_KEYDOWN, VK_A),
-        (WM_KEYUP, VK_A),
-        (WM_XBUTTONDOWN, 1),
-        (WM_XBUTTONUP, 1),
-    ]);
 }
 
 /// Quem recebe, com o adaptador de verdade.
