@@ -1,0 +1,156 @@
+@@ placa-caida-continua | src/win/share.rs | share::a_placa
+<<<
+        self.gpu.check()?;
+
+===
+
+>>>
+@@ chave-nao-forcada | src/win/encoder.rs | codec:: fake::
+<<<
+        if key {
+
+===
+        if key && false {
+
+>>>
+@@ gop-de-fabrica | src/win/encoder.rs | codec::
+<<<
+        let _ = FOREVER
+            .iter()
+            .any(|gop| set(&CODECAPI_AVEncMPVGOPSize, (*gop).into()).is_ok());
+
+===
+
+>>>
+@@ codificador-sem-pressa | src/win/encoder.rs | codec::
+<<<
+        let _ = set(&CODECAPI_AVLowLatencyMode, true.into());
+
+===
+
+>>>
+@@ prova-so-abre | src/win/encoder.rs | fake::
+<<<
+            if alone != key || !good {
+
+===
+            if !good {
+
+>>>
+@@ prova-nao-olha | src/win/encoder.rs | fake::
+<<<
+            if alone != key || !good {
+
+===
+            if alone != key {
+
+>>>
+@@ sem-cabecalho-ao-lado | src/win/encoder.rs | fake::
+<<<
+                        self.learn();
+
+===
+
+>>>
+@@ sem-paciencia-com-mudo | src/win/encoder.rs | fake::
+<<<
+                return Err(E_FAIL.into());
+            }
+        }
+        self.waiting[place] -= 1;
+===
+                continue;
+            }
+        }
+        self.waiting[place] -= 1;
+>>>
+@@ decodificador-sem-pressa | src/win/decoder.rs | codec::
+<<<
+            let now = 1_u32.into();
+
+===
+            let now = 0_u32.into();
+
+>>>
+@@ lugar-cheio | src/win/decoder.rs | codec::
+<<<
+            buffer.SetCurrentLength(0)?;
+
+===
+
+>>>
+@@ estragado-passa | src/win/decoder.rs | codec::o_que_nao
+<<<
+let picture = (!is_broken).then(
+===
+let picture = (!is_broken || true).then(
+>>>
+@@ gigante-passa | src/win/decoder.rs | codec::o_que_nao
+<<<
+filter(|sps| !sps.is_too_large())
+===
+filter(|_| true)
+>>>
+@@ lugar-devolvido-cedo | src/win/decoder.rs | codec::imagens
+<<<
+                if unsafe { buffer.0.Unlock() }.is_ok() {
+
+===
+                if unsafe { buffer.0.Unlock() }.is_err() {
+
+>>>
+@@ morto-continua | src/win/watch.rs | codec::um_decodificador
+<<<
+            if !is_lost {
+
+===
+            if !is_lost || true {
+
+>>>
+@@ placa-sem-conferir | src/win/watch.rs | codec::a_placa
+<<<
+        if !agrees {
+
+===
+        if !agrees && false {
+
+>>>
+@@ seletor-sem-frente | src/win/picker.rs | picker::o_seletor
+<<<
+            if process != GetCurrentProcessId() {
+
+===
+            if process != GetCurrentProcessId() && false {
+
+>>>
+@@ seletor-nao-fecha | src/win/picker.rs | picker::encerrar
+<<<
+            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+
+===
+            let _ = frame;
+
+>>>
+@@ seletor-ainda-a-vista | src/win/picker.rs | picker::encerrar measure::abrir_e_fechar_o_seletor
+<<<
+                sleep(Duration::from_millis(5));
+
+===
+                break;
+
+>>>
+@@ teclado-nao-volta | src/win/picker.rs | picker::desistir
+<<<
+            let _ = unsafe { SetForegroundWindow(open.front) };
+
+===
+            let _ = open.front;
+
+>>>
+@@ escolha-tardia-vale | src/win/picker.rs | picker:: share::
+<<<
+            _ if line.is_stopped() => Err(End::Cancelled),
+
+===
+
+>>>
