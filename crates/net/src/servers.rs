@@ -118,6 +118,9 @@ pub struct Troubles {
     pub relay: Option<Trouble>,
     /// A placa em uso sumiu, ou trocou de endereço.
     pub moved: bool,
+    /// Por onde a sessão passava, se chegou a haver um caminho. Daí em diante, o que faltou no começo não explica
+    /// mais uma queda, e um relay que não estava em uso também não.
+    pub route: Option<RouteKind>,
 }
 
 impl fmt::Display for Trouble {
@@ -154,6 +157,14 @@ impl fmt::Display for Troubles {
         f.write_str(match self {
             Self { moved: true, .. } => {
                 "A rede deste computador mudou. Peça a sessão de novo."
+            }
+            Self {
+                route: Some(RouteKind::Relay(_)),
+                relay: Some(trouble @ (Trouble::Expired | Trouble::Lost)),
+                ..
+            } => return trouble.fmt(f),
+            Self { route: Some(_), .. } => {
+                "O outro computador parou de responder. Peça a sessão de novo."
             }
             Self {
                 relay: Some(Trouble::Absent),
@@ -355,6 +366,13 @@ mod tests {
         texts.push(explains(troubles.to_string()));
         troubles.stun = Some(Silent);
         texts.push(explains(troubles.to_string()));
+        // Uma sessão que abriu sem relay e caiu depois não caiu por falta dele.
+        troubles.route = Some(RouteKind::Direct);
+        texts.push(explains(troubles.to_string()));
+        troubles.relay = Some(Lost);
+        assert_ne!(troubles.to_string(), Lost.to_string());
+        troubles.route = Some(RouteKind::Relay(RelayTransport::Udp));
+        assert_eq!(troubles.to_string(), Lost.to_string());
         troubles.moved = true;
         texts.push(explains(troubles.to_string()));
 

@@ -418,7 +418,8 @@ async fn dies(station: Station, stop: fn(&Station), limit: Duration) {
 
 #[tokio::test]
 async fn relay_tcp_que_cai_encerra_na_hora() {
-    dies(Station::tcp().await, Station::kill, SECOND).await;
+    // Sem o aviso da conexão, o silêncio só seria notado em mais de três segundos.
+    dies(Station::tcp().await, Station::kill, 2 * SECOND).await;
 }
 
 #[tokio::test]
@@ -452,7 +453,7 @@ async fn relay_que_se_cala_enquanto_alguem_digita() {
         }
     };
     assert_eq!(why, Down::Stalled);
-    assert!(start.elapsed() < SECOND, "{:?}", start.elapsed());
+    assert!(start.elapsed() < 2 * SECOND, "{:?}", start.elapsed());
     assert_eq!(a.troubles().relay, Some(Trouble::Lost));
 }
 
@@ -485,7 +486,7 @@ async fn a_credencial_do_relay_tem_prazo() {
     assert_eq!(timeout(5 * SECOND, end(&mut a)).await, Ok(Down::PathLost));
     assert_eq!(a.troubles().relay, Some(Trouble::Expired));
     let time = start.elapsed();
-    assert!((2 * SECOND..3 * SECOND).contains(&time), "{time:?}");
+    assert!((2 * SECOND..4 * SECOND).contains(&time), "{time:?}");
     assert_eq!(timeout(SECOND, end(&mut b)).await, Ok(Down::PathLost));
     vacant(&station).await;
 

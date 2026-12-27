@@ -101,15 +101,12 @@ pub(crate) async fn gather(
     let access = servers.relay.as_ref();
     let limits = access.map(|a| (a.max_bits_per_second, a.max_packets_per_second));
     let (bits, packets) = limits.unwrap_or(USUAL);
-    let expires = access.map(|a| {
-        let margin = MARGIN.min(a.valid_for / 10);
-        start + (a.valid_for - margin)
-    });
+    let expires = access.map(|a| start + usable(a.valid_for));
     let online = Online {
         troubles: Troubles {
             stun: seen.err(),
             relay: relay.as_ref().err().copied(),
-            moved: false,
+            ..Troubles::default()
         },
         reserved: place
             .zip(relay.as_ref().ok())
@@ -126,7 +123,6 @@ pub(crate) async fn gather(
         expires,
         image_limit: relay::image_limit(bits, packets),
         route: None,
-        relayed: false,
     };
     let settings = Settings {
         paths,
@@ -138,6 +134,11 @@ pub(crate) async fn gather(
         settings,
         online,
     })
+}
+
+/// Por quanto tempo usar uma credencial que vale isto.
+fn usable(valid_for: Duration) -> Duration {
+    valid_for - MARGIN.min(valid_for / 10)
 }
 
 /// Os endereços de cada placa que podem ser vigiados. O deste próprio computador não some.
@@ -196,9 +197,8 @@ pub(crate) struct Online {
     /// Quando a credencial do relay deixa de servir.
     expires: Option<Instant>,
     image_limit: u32,
-    /// O último caminho visto, e se passa por um relay.
+    /// O último caminho visto.
     route: Option<(SocketAddr, SocketAddr)>,
-    relayed: bool,
 }
 
 impl Online {
@@ -227,7 +227,7 @@ impl Online {
     pub fn stop(&mut self) {
         // Quem espera uma resposta do par desiste antes de o relay ser dado por perdido. Se foi a rede daqui que
         // mudou, a culpa não é dele.
-        let blamed = self.relayed && !self.troubles.moved;
+        let blamed = self.is_relayed() && !self.troubles.moved;
         let relay = self.relay.take().filter(|_| blamed);
         if relay.is_some_and(|r| r.is_silent(Instant::now())) {
             self.troubles.relay = Some(Trouble::Lost);
@@ -264,12 +264,17 @@ impl Online {
         }
         let now = Instant::now();
         self.route = link.route();
-        self.relayed = matches!(self.kind(link), Some(RouteKind::Relay(_)));
+        self.troubles.route = self.kind(link);
+        let relayed = self.is_relayed();
         if let Some(relay) = &mut self.relay {
-            relay.set_in_use(now, self.relayed);
+            relay.set_in_use(now, relayed);
         }
-        link.limit_images(now, self.relayed.then_some(self.image_limit));
+        link.limit_images(now, relayed.then_some(self.image_limit));
         true
+    }
+
+    fn is_relayed(&self) -> bool {
+        matches!(self.troubles.route, Some(RouteKind::Relay(_)))
     }
 
     /// Atende o relay e a vigia das placas. `Ready` se algo andou.
@@ -376,6 +381,14 @@ mod tests {
             kind: Kind::Wired,
             subnets: addresses.iter().map(subnet).collect(),
         }
+    }
+
+    #[test]
+    fn o_relay_e_largado_antes_de_a_credencial_vencer() {
+        let minute = Duration::from_secs(60);
+        assert_eq!(usable(75 * minute), 75 * minute - MARGIN);
+        assert_eq!(usable(minute), Duration::from_secs(54));
+        assert_eq!(usable(Duration::ZERO), Duration::ZERO);
     }
 
     #[test]
