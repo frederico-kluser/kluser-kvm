@@ -303,3 +303,17 @@ fn o_seletor_espera_a_janela_do_programa() {
     show.closer = None;
     assert!(!picker.is_open());
 }
+
+/// Um pedido sobreposto não toma a vez, nem fica esperando a sessão terminar.
+#[test]
+fn o_segundo_seletor_nao_fica_na_fila() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do seletor", PLACE);
+    let (first, picker) = ask(&canvas);
+    let second = share();
+    assert_eq!(second.next(), Shared::Ended(End::Failed));
+    assert!(picker.is_open());
+    drop(first);
+    eventually("seletor fechado", || !picker.is_open());
+    nothing_opens();
+}

@@ -15,8 +15,11 @@ mod share;
 mod tests;
 mod watch;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::{Arc, OnceLock};
 use std::thread::Builder;
+use std::time::Duration;
 
 use kkvm_media::{Closer, End, Format, Outlet, Reel, Studio};
 use windows::Win32::UI::HiDpi::{
@@ -38,10 +41,18 @@ impl Studio for System {
     }
 
     fn share(&self, format: Format, outlet: Outlet) -> Closer {
-        start(outlet, move |outlet, line| match format {
-            Format::H264 => share::show(outlet, line),
-            Format::Vp8 => Err(End::Unsupported),
-        })
+        let (mut ending, closer) = prepare(outlet);
+        if format != Format::H264 {
+            ending.outlet.end(End::Unsupported);
+        } else if !BUSY.swap(true, Ordering::AcqRel) {
+            ending.picker = true;
+            if let Some(worker) = worker() {
+                // Se a thread acabou, o descarte avisa a falha. Nunca guardar
+                // outra escolha para o fim de uma sessão em andamento.
+                let _ = worker.try_send(ending);
+            }
+        }
+        closer
     }
 
     fn watch(&self, format: Format, reel: Reel) {
@@ -53,16 +64,67 @@ impl Studio for System {
     }
 }
 
-/// Faz `work` em outra thread, que acaba quando o que volta é descartado.
-fn start(
-    outlet: Outlet,
-    work: impl FnOnce(&Outlet, &Line) -> Result<(), End> + Send + 'static,
-) -> Closer {
+// O seletor cria recursos ligados à thread. Manter um único apartamento
+// depois da primeira escolha, sem conservar a janela, o item ou a captura.
+// Nunca há mais de um pedido, mesmo se a thread parar de responder.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+fn worker() -> Option<&'static SyncSender<Ending>> {
+    static SENDER: OnceLock<Option<SyncSender<Ending>>> = OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            let (tx, rx) = sync_channel::<Ending>(1);
+            Builder::new()
+                .name("tela".into())
+                .spawn(move || {
+                    know_dpi();
+                    if !library::start_com() {
+                        return;
+                    }
+                    let Ok(_apartment) = library::Apartment::enter() else {
+                        return;
+                    };
+                    while capture::dispatch() {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(ending) => {
+                                if !ending.line.is_stopped()
+                                    && let Err(why) = share::show(&ending.outlet, &ending.line)
+                                {
+                                    ending.outlet.end(why);
+                                }
+                            }
+                            Err(RecvTimeoutError::Timeout) => continue,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                })
+                .ok()?;
+            Some(tx)
+        })
+        .as_ref()
+}
+
+fn prepare(outlet: Outlet) -> (Ending, Closer) {
     let line = Arc::new(Line::default());
     let ending = Ending {
         outlet: outlet.clone(),
         line: Arc::clone(&line),
+        picker: false,
     };
+    let closer = Closer::new(move || {
+        outlet.end(End::Cancelled);
+        line.stop();
+    });
+    (ending, closer)
+}
+
+/// Nos ensaios, uma captura que já tem a fonte dispensa o seletor.
+#[cfg(test)]
+fn start(
+    outlet: Outlet,
+    work: impl FnOnce(&Outlet, &Line) -> Result<(), End> + Send + 'static,
+) -> Closer {
+    let (ending, closer) = prepare(outlet);
     let work = move || {
         know_dpi();
         if let Err(why) = work(&ending.outlet, &ending.line) {
@@ -71,22 +133,23 @@ fn start(
     };
     // Se a thread não nasce, `ending` some aqui mesmo e diz que falhou.
     let _ = Builder::new().name("tela".into()).spawn(work);
-    Closer::new(move || {
-        outlet.end(End::Cancelled);
-        line.stop();
-    })
+    closer
 }
 
 /// O fim de quem mostra, também se a thread entra em pânico.
 struct Ending {
     outlet: Outlet,
     line: Arc<Line>,
+    picker: bool,
 }
 
 impl Drop for Ending {
     fn drop(&mut self) {
         // Só o primeiro motivo vale: isto não faz nada depois de um fim normal.
         self.outlet.end(End::Failed);
+        if self.picker {
+            BUSY.store(false, Ordering::Release);
+        }
         self.line.finish();
     }
 }
