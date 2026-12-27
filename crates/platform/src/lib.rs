@@ -227,6 +227,9 @@ pub trait LocalWatch: Send {
 pub trait LocalSink: Send + Sync {
     /// Tecla física. O retorno só é respeitado quando o sistema permite consumir.
     fn key(&self, key: KeyUsage, phase: Phase) -> Verdict;
+    /// Parada pedida por um caminho do sistema que não diz a tecla, como um atalho global. Encerra o
+    /// controle, seja qual for a tecla de saída.
+    fn stop(&self);
     /// A sessão gráfica foi bloqueada, trocada ou vai suspender. Encerra o controle.
     fn session_changed(&self);
 }
