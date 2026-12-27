@@ -32,7 +32,7 @@ O diagnóstico mostra qual caso vale no computador em uso, antes de iniciar.
 ## Tecla de saída
 
 F8 por padrão, configurável. Ela é ensaiada antes de cada sessão: sem o ensaio, o controle não começa.
-Ela encerra o controle em A sem depender da rede nem de B, e qualquer tecla em B também encerra.
+Ela encerra o controle em A sem depender da rede nem de B. No teclado de B, a tecla de saída dele também encerra.
 
 ## Exceções
 

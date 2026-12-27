@@ -195,10 +195,15 @@ fn save(path: &Path, owner: &PeerId, peers: &[Peer]) -> Result<(), StoreError> {
             .collect(),
     };
     let text = serde_json::to_string_pretty(&file).map_err(|_| StoreError::Corrupted)?;
+    Ok(replace_file(path, &text)?)
+}
+
+/// Troca o conteúdo de um arquivo de uma vez, só legível por esta conta. Uma queda no meio não o deixa pela
+/// metade.
+pub fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    // Grava ao lado e troca de uma vez: uma queda no meio não deixa a lista pela metade.
     let partial = path.with_extension("parcial");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -208,6 +213,5 @@ fn save(path: &Path, owner: &PeerId, peers: &[Peer]) -> Result<(), StoreError> {
     out.write_all(text.as_bytes())?;
     out.sync_all()?;
     drop(out);
-    std::fs::rename(&partial, path)?;
-    Ok(())
+    std::fs::rename(&partial, path)
 }

@@ -18,6 +18,7 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Transporte com perda, corte e canal extra | comprovado em simulação | `crates/transport/tests` |
 | Transporte por soquetes reais | comprovado em um só computador | `crates/net/tests/loopback.rs` |
 | Descoberta e negociação direta, sem internet | comprovado em um só computador | `crates/{discovery,lan-signaling}/tests` |
+| Motor do aplicativo, do pareamento ao fim da sessão, com rede real e teclado e mouse simulados | comprovado em um só computador | `crates/engine/tests` |
 | Descoberta e modo somente LAN entre computadores | pendente | |
 | Interface | pendente | |
 | Sinalizador e modo online | pendente | |
