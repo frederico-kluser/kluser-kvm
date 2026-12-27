@@ -913,6 +913,7 @@ impl Core {
 
     /// Prova ao processo de entrada que o painel continua andando.
     fn beat(&mut self) {
+        self.nudge = true;
         self.turns = self.turns.wrapping_add(1);
         let beat = Beat {
             interface: self.beats.load(std::sync::atomic::Ordering::Relaxed),

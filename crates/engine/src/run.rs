@@ -108,6 +108,8 @@ pub(crate) struct Core {
     pub notice: Option<Notice>,
     /// Há algo novo para mostrar.
     pub dirty: bool,
+    /// A interface precisa provar que está viva.
+    pub nudge: bool,
 }
 
 impl Core {
@@ -146,6 +148,7 @@ impl Core {
             outcome: None,
             notice: None,
             dirty: true,
+            nudge: false,
         }
     }
 
@@ -160,8 +163,11 @@ impl Core {
         let mut tick = Instant::now();
         let mut closing = None;
         loop {
-            if std::mem::take(&mut self.dirty) {
+            let news = std::mem::take(&mut self.dirty);
+            if news {
                 view.send_replace(Arc::new(self.snapshot()));
+            }
+            if std::mem::take(&mut self.nudge) || news {
                 notify();
             }
             tokio::select! {

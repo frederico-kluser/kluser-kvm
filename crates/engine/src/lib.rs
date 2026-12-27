@@ -121,7 +121,8 @@ pub struct Config {
     pub limits: Limits,
     /// Se esta versão sabe pedir e compartilhar a imagem da tela.
     pub video: bool,
-    /// Chamada quando há um retrato novo.
+    /// Chamada quando há um retrato novo e, durante uma sessão, a cada 100 ms, para a interface dar uma volta no
+    /// laço dela. No Windows, só um chamado de fora a alcança enquanto alguém arrasta a janela.
     pub notify: Box<dyn Fn() + Send>,
 }
 
