@@ -32,12 +32,22 @@ fn connect(room: &mut Room, a: usize, b: usize) {
     room.sees(b, &format!("{} vai usar este computador", NAMES[a]));
 }
 
+/// Testa a tecla de saída.
+fn rehearse(room: &mut Room, who: usize) {
+    room.click(who, "Testar a tecla");
+    room.sees(who, "Aperte e solte F8.");
+    room[who].computer.desk.tap(EXIT);
+    room.sees(who, "F8 funciona neste teclado.");
+}
+
 /// Testa a tecla de saída e começa.
 fn begin(room: &mut Room, a: usize, b: usize) {
-    room.click(a, "Testar a tecla");
-    room.sees(a, "Aperte e solte F8.");
-    room[a].computer.desk.tap(EXIT);
-    room.sees(a, "F8 funciona neste teclado.");
+    rehearse(room, a);
+    start(room, a, b);
+}
+
+/// Começa, com a tecla já testada.
+fn start(room: &mut Room, a: usize, b: usize) {
     room.click(a, "Começar a controlar");
     room.sees(a, &format!("Controlando {}", NAMES[b]));
     room.sees(b, &format!("{} está usando este computador", NAMES[a]));
@@ -171,16 +181,13 @@ fn a_imagem_da_tela_so_vai_se_a_pessoa_marcar() {
     room.sees(B, "Escolha o que mostrar na janela do sistema.");
 
     // Uma tecla comprovada não basta: falta a pessoa de lá.
-    room.click(A, "Testar a tecla");
-    room.sees(A, "Aperte e solte F8.");
-    room[A].computer.desk.tap(EXIT);
-    room.sees(A, "F8 funciona neste teclado.");
+    rehearse(&mut room, A);
     assert_eq!(room[A].is_on("Começar a controlar"), Some(false));
 
     room[B].computer.projector.choose(None);
     room.sees(A, "A imagem está chegando.");
     room.sees(B, "A imagem desta tela aparece em Mesa.");
-    begin(&mut room, A, B);
+    start(&mut room, A, B);
     room.sees(A, "A imagem da tela de lá está chegando.");
     types(&mut room, A, B);
     // Quem é visto para quando quiser, e o controle segue.

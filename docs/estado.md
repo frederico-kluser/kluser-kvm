@@ -26,6 +26,7 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Cem sessões seguidas alternando os papéis, com mais de cem mil descidas e subidas conferidas | comprovado em um só computador, com teclado e mouse simulados | `reports/lan-sim.md` |
 | Janela em cada sistema | pendente | |
 | Sinalizador, com login e credenciais do relay | comprovado em um só computador | `apps/signal/tests` |
-| Modo online no aplicativo | pendente | |
+| Cliente do modo online, contra o sinalizador e uma réplica do portão de entrada | comprovado em um só computador | `crates/online/tests` |
+| Modo online no aplicativo, com servidor e relay de verdade | pendente | |
 | Retorno de tela | pendente | |
 | Instaladores | pendente | |

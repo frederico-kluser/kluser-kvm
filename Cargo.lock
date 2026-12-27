@@ -2805,6 +2805,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-online"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "httpdate",
+ "kkvm-identity",
+ "kkvm-online",
+ "kkvm-session",
+ "kkvm-signal",
+ "kkvm-signal-api",
+ "kkvm-signaling-protocol",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "kkvm-pairing"
 version = "0.0.0"
 dependencies = [
