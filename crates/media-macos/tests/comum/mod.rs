@@ -1,6 +1,7 @@
 //! O que os ensaios deste crate dividem.
 #![allow(dead_code)]
 
+use std::cell::Cell;
 use std::pin::pin;
 use std::process::Command;
 use std::sync::Arc;
@@ -57,6 +58,8 @@ pub struct Viewer {
     watching: Watching,
     /// Um aviso por imagem.
     shown: Receiver<()>,
+    /// Quadros entregues.
+    pushed: Cell<u32>,
 }
 
 impl Viewer {
@@ -66,12 +69,18 @@ impl Viewer {
             let _ = tell.send(());
         });
         studio.watch(Format::H264, reel);
-        Self { watching, shown }
+        let pushed = Cell::new(0);
+        Self {
+            watching,
+            shown,
+            pushed,
+        }
     }
 
     /// Entrega um quadro. `contiguous` diz se nenhum se perdeu antes dele.
     pub fn push(&self, frame: Coded, contiguous: bool) {
-        self.watching.push(frame, contiguous);
+        self.pushed.set(self.pushed.get() + 1);
+        self.watching.push(frame, self.pushed.get(), contiguous);
     }
 
     /// Espera a próxima imagem. O número diz quantas já houve.
