@@ -92,6 +92,29 @@ fn so_o_dedo_conta_e_uma_vez_por_transicao() {
 }
 
 #[test]
+fn bloco_numerico_aplicado_com_shift_nao_parece_um_dedo() {
+    let Some(_stage) = stage() else { return };
+    let mut injector = injector();
+    let (_watch, desk) = watch();
+    let [num_lock, shift, four] = [0x53, 0xE1, 0x5C].map(KeyUsage::keyboard);
+    // Com e sem Num Lock, seja qual for o estado inicial. No fim ele volta ao que era.
+    for _ in 0..2 {
+        injector.key(num_lock, Phase::Down, false).unwrap();
+        injector.key(num_lock, Phase::Up, false).unwrap();
+        injector.key(shift, Phase::Down, false).unwrap();
+        // Com Num Lock, o Windows entrega a soltura desta sem dizer que veio de um programa.
+        injector.key(four, Phase::Down, false).unwrap();
+        injector.key(four, Phase::Up, false).unwrap();
+        injector.key(shift, Phase::Up, false).unwrap();
+    }
+    assert_eq!(desk.take().len(), 0);
+    for key in [shift, four] {
+        assert_eq!(injector.held_locally(key), Some(false));
+    }
+    assert_eq!(pressed(), [0u32; 0]);
+}
+
+#[test]
 fn tecla_consumida_nao_chega_ao_aplicativo() {
     let Some(stage) = stage() else { return };
     let (mut watch, desk) = watch();

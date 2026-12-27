@@ -4,7 +4,10 @@
 use super::*;
 
 use std::collections::BTreeMap;
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_WHEEL;
 
 fn say(line: std::fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stdout().lock(), "SONDA {line}");
@@ -90,6 +93,53 @@ fn repete() {
             "RESUMO com {load} threads ocupadas em {cpus} processadores: {runs} rodadas, falhas {failures:?}"
         ));
     }
+}
+
+/// Percorre os ensaios que esperam uma pessoa, com entrada simulada no lugar dela.
+#[test]
+fn sem_ninguem() {
+    if !is_disposable() || is_child() {
+        return;
+    }
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    see_real_pixels();
+    let witness = Witness::open(200, 600);
+    witness.show();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["fisico", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("KKVM_SONDA", "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    for line in lines.map_while(Result::ok) {
+        say(format_args!("FISICO {line}"));
+        if line.starts_with("1. ") {
+            sleep(Duration::from_millis(500));
+            strike(SCAN_F8, false);
+        }
+        if line.contains("Experimente") {
+            sleep(Duration::from_millis(500));
+            paced(2_000, 1_000, |i| nudge(if i % 2 == 0 { 3 } else { -3 }, 0));
+            strike(SCAN_A, false);
+            let wheel = sys::mouse_input(0, 0, 120, MOUSEEVENTF_WHEEL, OTHER);
+            sys::send(&[wheel]);
+            strike(SCAN_F8, false);
+        }
+        if line.starts_with("3. ") {
+            say(format_args!(
+                "FISICO janela durante o controle: {:x?}",
+                witness.take()
+            ));
+        }
+        if line.starts_with("Por 10 s") {
+            sleep(Duration::from_millis(500));
+            for phase in [true, false, true, false] {
+                sys::send(&[key(SCAN_A, false, phase, FINGER)]);
+            }
+        }
+    }
+    say(format_args!("FISICO {}", child.wait().unwrap()));
 }
 
 #[test]

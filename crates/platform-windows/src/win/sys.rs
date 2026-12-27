@@ -166,6 +166,20 @@ pub fn held_keys() -> impl Iterator<Item = KeyUsage> {
         })
 }
 
+/// Botões que o sistema dá como pressionados, na ordem que a pessoa escolheu para eles.
+pub fn held_buttons() -> impl Iterator<Item = u8> {
+    // O estado é o do botão físico: esquerdo, direito, do meio e os dois laterais.
+    let physical = if buttons_swapped() {
+        [2, 1, 4, 5, 6]
+    } else {
+        [1, 2, 4, 5, 6]
+    };
+    (1..)
+        .zip(physical)
+        .filter(|(_, vk)| is_down(*vk))
+        .map(|(button, _)| button)
+}
+
 /// Scan code de um código virtual no layout desta thread, com o prefixo no byte alto.
 pub fn scan_of(vk: u32) -> u32 {
     // SAFETY: consulta uma tabela; códigos desconhecidos devolvem zero.

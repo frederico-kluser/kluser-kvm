@@ -169,12 +169,15 @@ fn have_no_desktop() {
     }
 }
 
-/// Aplica só depois que uma janela de mais privilégio veio para a frente, como se ela chegasse entre
-/// a conferência e a aplicação.
-fn send_late(inputs: &[INPUT]) -> usize {
-    println!("\n= conferido");
-    eventually("janela na frente", || sys::outranks(sys::foreground()));
-    sys::send(inputs)
+/// Aplica com uma janela de mais privilégio na frente, visível em uma só das duas conferências: ela
+/// chega logo depois da primeira ou sai logo antes da segunda.
+fn send_across(inputs: &[INPUT]) -> usize {
+    let blocked = || sys::outranks(sys::foreground());
+    let leaving = blocked();
+    let sent = if leaving { sys::send(inputs) } else { 0 };
+    println!("\n= no meio");
+    eventually("troca da janela na frente", || blocked() != leaving);
+    if leaving { sent } else { sys::send(inputs) }
 }
 
 fn say(result: Result<(), impl Debug>) -> String {
@@ -207,6 +210,7 @@ fn serve() {
     let mut capture = None;
     let mut watching = None;
     let mut applier: Option<Box<dyn Injector>> = None;
+    let mut crossed = None;
     let mut window = None;
     for order in std::io::stdin().lines().map_while(Result::ok) {
         let answer = match order.as_str() {
@@ -258,9 +262,9 @@ fn serve() {
                 let button = it.button(5, Phase::Up);
                 key.and(button)
             }),
-            "soltar tarde" => {
-                let mut late = injector().with_sender(send_late);
-                say(late.key(SHIFT, Phase::Up, false))
+            "soltar no meio" => {
+                let applier = crossed.get_or_insert_with(|| injector().with_sender(send_across));
+                say(applier.key(SHIFT, Phase::Up, false))
             }
             "clicar" => apply(&mut applier, |it| it.button(4, Phase::Down)),
             "limites" => {
@@ -407,22 +411,25 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     assert_eq!(other.ask("clicar"), "Rejected");
     assert_eq!(pressed(), [0u32; 0]);
 
-    // Ela vem para a frente no meio do uso, com uma tecla e um botão mantidos.
+    // Ela vem para a frente com uma tecla e um botão mantidos, no meio de uma soltura.
     put_cursor(COMMON.0, COMMON.1);
     assert_eq!(other.ask("vigiar"), "ok");
     assert_eq!(other.ask("segurar"), "ok");
     assert_eq!(other.ask("trocas"), "0");
-    assert_eq!(other.ask("soltar tarde"), "conferido");
+    assert_eq!(other.ask("soltar no meio"), "no meio");
     bring_to_front(stage.witness.window as HWND);
-    assert_eq!(other.answer(), "Rejected", "chegou no meio da soltura");
+    assert_eq!(other.answer(), "Rejected", "ela chegou");
     // Quem recebe é avisado: sem ver o teclado físico, a sessão não pode continuar.
     eventually("sessão encerrada", || other.ask("trocas") == "1");
     assert_eq!(other.ask("digitar"), "Rejected");
     assert_eq!(other.ask("soltar"), "Rejected");
-    assert!(sys::is_down(VK_LSHIFT), "ninguém comum solta com ela ali");
     stage.witness.expect(&[]);
-    // Quando ela sai da frente, uma nova tentativa solta.
+    // E sai no meio de outra.
+    assert_eq!(other.ask("soltar no meio"), "no meio");
     bring_to_front(common);
+    assert_eq!(other.answer(), "Rejected", "ela saiu");
+    assert!(sys::is_down(VK_LSHIFT), "ninguém comum solta com ela ali");
+    // Longe dela, uma nova tentativa solta.
     assert_eq!(other.ask("soltar"), "ok");
     assert_eq!(pressed(), [0u32; 0]);
 }

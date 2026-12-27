@@ -87,8 +87,10 @@ impl Capture for HookCapture {
             held: Held::new(),
             open: AtomicBool::new(true),
         });
-        for key in sys::held_keys() {
-            shared.held.set(Slot::key(key), State::Passed);
+        // Os aplicativos já viram estes descerem.
+        let keys = sys::held_keys().map(Slot::key);
+        for slot in keys.chain(sys::held_buttons().map(Slot::button)) {
+            shared.held.set(slot, State::Passed);
         }
         let control = options.purpose == Purpose::Control;
         let catcher = Catcher {

@@ -8,6 +8,7 @@
 
 use super::*;
 
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicU32;
 
 use kkvm_guard::{ExitCause, Gate, Rehearsal};
@@ -22,6 +23,9 @@ struct Counted {
     /// Teclas, botões e rolagens.
     counts: [AtomicU32; 3],
     moves: Mutex<Vec<Instant>>,
+    /// Onde o ponteiro estava no primeiro movimento consumido, e se saiu de lá durante algum outro.
+    home: OnceLock<Option<(i32, i32)>>,
+    strayed: AtomicBool,
     state: Mutex<Option<TapState>>,
 }
 
@@ -41,8 +45,15 @@ impl Tap for Counted {
         self.gate.button(button, phase)
     }
     fn motion(&self, dx: i32, dy: i32) -> Verdict {
-        self.moves.lock().unwrap().push(Instant::now());
-        self.gate.motion(dx, dy)
+        let verdict = self.gate.motion(dx, dy);
+        if verdict == Verdict::Swallow {
+            self.moves.lock().unwrap().push(Instant::now());
+            let here = sys::cursor();
+            if *self.home.get_or_init(|| here) != here {
+                self.strayed.store(true, Ordering::Relaxed);
+            }
+        }
+        verdict
     }
     fn scroll(&self, dx: i32, dy: i32, unit: ScrollUnit) -> Verdict {
         self.count(2);
@@ -81,14 +92,15 @@ fn fisico_controle() {
     let tap = Arc::new(Counted {
         gate: Arc::clone(&gate),
         counts: Default::default(),
-        moves: Mutex::new(Vec::with_capacity(100_000)),
+        moves: Mutex::new(Vec::with_capacity(200_000)),
+        home: OnceLock::new(),
+        strayed: AtomicBool::new(false),
         state: Mutex::default(),
     });
     gate.expect_capture();
     let mut capture = start(Purpose::Control, F8, Arc::clone(&tap) as _).expect("captura");
     eventually("nada pressionado", || capture.is_neutral());
     assert!(gate.engage(), "{:?}", gate.capture_ended());
-    let before = sys::cursor();
     let started = Instant::now();
     while gate.exit_cause().is_none() {
         reader.wait(Duration::from_millis(20), &mut |_| {});
@@ -96,7 +108,6 @@ fn fisico_controle() {
             gate.disengage(ExitCause::Requested);
         }
     }
-    let still = sys::cursor() == before;
     capture.release();
     let lasted = started.elapsed().as_millis();
     capture.stop();
@@ -105,9 +116,10 @@ fn fisico_controle() {
     let [keys, clicks, wheel] = tap.counts.each_ref().map(|n| n.load(Ordering::Relaxed));
     let moves = tap.moves.lock().unwrap();
     report(format_args!(
-        "encerrou em {lasted} ms por {:?}, com a captura em {:?}; ponteiro parado: {still}",
+        "encerrou em {lasted} ms por {:?}, com a captura em {:?}; ponteiro parado: {}",
         gate.exit_cause(),
-        tap.state.lock().unwrap()
+        tap.state.lock().unwrap(),
+        !tap.strayed.load(Ordering::Relaxed)
     ));
     report(format_args!(
         "teclas {keys}, botões {clicks}, rolagens {wheel}, movimentos {}, sem equivalente {}",

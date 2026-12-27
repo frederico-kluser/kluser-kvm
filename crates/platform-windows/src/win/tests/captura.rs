@@ -153,6 +153,26 @@ fn o_que_o_destino_deixa_passar_chega_inteiro() {
 }
 
 #[test]
+fn o_que_ja_estava_pressionado_sobe_aqui() {
+    let Some(stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    down(SCAN_A);
+    click(MOUSEEVENTF_LEFTDOWN, 0);
+    let mut capture = control(&tap);
+    assert!(!capture.is_neutral());
+    click(MOUSEEVENTF_LEFTUP, 0);
+    up(SCAN_A);
+    assert!(capture.is_neutral());
+    capture.stop();
+    stage.witness.expect(&[
+        (WM_KEYDOWN, VK_A),
+        (WM_LBUTTONDOWN, 0),
+        (WM_LBUTTONUP, 0),
+        (WM_KEYUP, VK_A),
+    ]);
+}
+
+#[test]
 fn toque_e_caneta_na_tela_sao_uso_local() {
     let Some(stage) = stage() else { return };
     let tap = Recorder::new(true);
