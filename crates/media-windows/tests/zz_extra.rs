@@ -59,11 +59,14 @@ fn zz_mutate() {
         let verdict = if build.status.success() {
             let run = cargo(&[&["--", "--test-threads=1"][..], &filters].concat());
             let out = String::from_utf8_lossy(&run.stdout).into_owned();
-            let failed: Vec<&str> = out
+            // Com as mensagens na hora, o resultado de cada um pode ficar em outra linha. A lista do fim não.
+            let mut failed: Vec<&str> = out
                 .lines()
-                .filter(|line| line.starts_with("test ") && line.ends_with("FAILED"))
-                .filter_map(|line| line.split_whitespace().nth(1))
+                .filter_map(|line| line.strip_prefix("    "))
+                .filter(|line| line.contains("::") && !line.contains(' '))
                 .collect();
+            failed.sort_unstable();
+            failed.dedup();
             let ran = out.lines().filter(|line| line.starts_with("test win") || line.starts_with("test ")).count();
             match run.status.success() {
                 true => format!("SOBREVIVEU a {ran} ensaios"),

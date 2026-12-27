@@ -15,7 +15,9 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, InternalGetWindowText, IsWindowVisible,
+};
 use windows::core::{BOOL, Interface, Result, factory};
 
 use super::gpu::Size;
@@ -104,10 +106,10 @@ pub fn size(item: &GraphicsCaptureItem) -> Option<Size> {
 fn titles() -> Vec<String> {
     unsafe extern "system" fn add(window: HWND, to: LPARAM) -> BOOL {
         let mut title = [0; 512];
-        // SAFETY: `to` é a lista de `titles`, que espera a enumeração. O título de outro programa vem do
-        // sistema, sem esperar por ele.
+        // SAFETY: `to` é a lista de `titles`, que espera a enumeração. O título vem do sistema. A pergunta comum iria à
+        // janela, e uma deste programa só responde com a thread dela livre.
         unsafe {
-            let length = GetWindowTextW(window, &mut title);
+            let length = InternalGetWindowText(window, &mut title);
             if length > 0 && IsWindowVisible(window).as_bool() {
                 let all = &mut *(to.0 as *mut Vec<String>);
                 all.push(String::from_utf16_lossy(&title[..length as usize]));

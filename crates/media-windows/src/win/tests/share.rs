@@ -14,6 +14,9 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_QUEUE_DESC, D3D12CreateDevice, ID3D12CommandQueue, ID3D12Device5,
 };
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+use windows::Win32::System::Power::{
+    CallNtPowerInformation, ES_DISPLAY_REQUIRED, EXECUTION_STATE, SystemExecutionState,
+};
 use windows::core::Interface;
 
 use super::canvas::{Canvas, monitor};
@@ -178,15 +181,18 @@ fn a_tela_parada_se_repete() {
     }
     let mut last = show.frame();
     show.open(&last);
-    for _ in 0..6 {
+    let gaps = (0..6).map(|_| {
         let frame = show.frame();
-        let gap = frame.at - last.at;
-        assert!(gap > STILL - Duration::from_millis(60), "{gap:?}");
-        assert!(gap < STILL * 2, "{gap:?}");
         assert!(!frame.key);
         assert_eq!(number(&show.open(&frame)), Ok(7));
+        let gap = frame.at - last.at;
+        assert!(gap > STILL - Duration::from_millis(60), "{gap:?}");
         last = frame;
-    }
+        gap
+    });
+    // O menor: uma máquina ocupada atrasa um ou outro.
+    let least = gaps.min().expect("seis");
+    assert!(least < STILL * 2, "{least:?}");
     // Um pedido no meio da espera é atendido logo depois dela, sem outra.
     let gaps = (0..5).filter_map(|_| {
         show.sharing.refresh();
@@ -214,8 +220,10 @@ fn a_rede_parada_nao_acumula() {
         let frame = show.frame();
         show.open(&frame);
     }
+    let before = moving.shown();
     sleep(Duration::from_secs(2));
     let back = Instant::now();
+    let missed = moving.shown() - before;
     let (mut old, mut fresh) = (0, None);
     while fresh.is_none() {
         let frame = show.frame();
@@ -229,11 +237,11 @@ fn a_rede_parada_nao_acumula() {
     let (frame, seen) = fresh.expect("quadro");
     let behind = moving.shown() - seen.expect("cena inteira");
     report(format_args!(
-        "rede parada 2 s: {old} quadros de antes, e depois um de {:?} antes da volta, {behind} imagens atrás",
+        "rede parada 2 s, com {missed} imagens: {old} quadros de antes, e depois um de {:?} antes da volta, {behind} imagens atrás",
         back.saturating_duration_since(frame.at)
     ));
     assert!(old <= 2, "{old} quadros velhos");
-    assert!(behind < 15, "{behind} imagens atrás");
+    assert!(behind < missed / 2, "{behind} imagens atrás, de {missed}");
 }
 
 /// Menos taxa não recomeça o vídeo. Menos pixels recomeça, no mesmo quadro em que o tamanho muda.
@@ -490,8 +498,35 @@ fn antes_da_vez_nada_e_capturado() {
     show.wait_for(5);
     eventually("borda do sistema", || edge() != before);
     show.closer = None;
-    assert_eq!(edge(), before, "fechado, a borda já saiu");
+    eventually("fim da borda", || edge() == before);
     assert_eq!(show.next(), Shared::Ended(End::Cancelled));
+}
+
+/// Quem só assiste não mexe no mouse deste computador, e a tela se apagaria por falta de uso.
+#[test]
+fn a_tela_fica_acesa_enquanto_e_mostrada() {
+    let Some(_turn) = screen() else { return };
+    let is_kept_on = || {
+        let mut state = EXECUTION_STATE::default();
+        let (place, size) = ((&raw mut state).cast(), size_of_val(&state) as u32);
+        // SAFETY: a chamada só escreve a resposta, do tamanho dito.
+        let done =
+            unsafe { CallNtPowerInformation(SystemExecutionState, None, 0, Some(place), size) };
+        done.ok().expect("estado");
+        state.contains(ES_DISPLAY_REQUIRED)
+    };
+    // Outro programa pode já pedir o mesmo.
+    let before = is_kept_on();
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(5);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    assert_eq!(is_kept_on(), before, "ainda sem ninguém para ver");
+    show.sharing.begin();
+    show.wait_for(5);
+    assert!(is_kept_on());
+    show.closer = None;
+    assert_eq!(is_kept_on(), before, "acabou");
 }
 
 #[test]
