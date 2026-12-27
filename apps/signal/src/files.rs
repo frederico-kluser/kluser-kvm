@@ -6,12 +6,12 @@
 //! Nenhum dos dois tem acesso, mensagem, endereço de rede ou horário.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use data_encoding::HEXLOWER;
 use kkvm_identity::{PeerId, is_valid};
-use kkvm_pairing::clean_nickname;
+use kkvm_pairing::{clean_nickname, replace_file};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -278,7 +278,11 @@ impl Folder {
         &self,
         change: impl FnOnce(&mut Registry) -> Result<T, FileError>,
     ) -> Result<T, FileError> {
-        let lock = private_file(&self.0.join(LOCK))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let lock = options.open(self.0.join(LOCK))?;
         lock.lock()?;
         let mut registry = self.registry()?;
         let result = change(&mut registry)?;
@@ -313,29 +317,8 @@ impl Folder {
         parsed.map(Some).map_err(|_| FileError::Corrupted(name))
     }
 
-    /// Grava ao lado e troca de uma vez: uma queda no meio não deixa o arquivo pela metade.
     fn replace(&self, name: &str, content: &impl Serialize) -> Result<(), FileError> {
         let text = serde_json::to_string_pretty(content).map_err(std::io::Error::from)?;
-        let partial = self.0.join(name).with_extension("parcial");
-        let mut file = private_file(&partial)?;
-        file.set_len(0)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&partial, self.0.join(name))?;
-        Ok(())
+        Ok(replace_file(&self.0.join(name), &text)?)
     }
-}
-
-/// Abre um arquivo que só a conta atual lê, criando-o se preciso.
-fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(path)?;
-    // O modo acima só vale para arquivo novo.
-    #[cfg(unix)]
-    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    Ok(file)
 }
