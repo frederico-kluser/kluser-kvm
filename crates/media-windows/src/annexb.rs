@@ -50,6 +50,25 @@ pub fn header(frame: &[u8]) -> Option<&[u8]> {
         .find(|unit| kind(unit) == SPS)
 }
 
+/// Vale tentar este quadro em um decodificador novo, sem referência ao anterior.
+pub fn independent(frame: &[u8]) -> bool {
+    let mut sequence = false;
+    let mut picture = false;
+    for unit in units(frame) {
+        match kind(unit) {
+            SPS => {
+                sequence = sps::Sps::parse(unit).is_some_and(|s| !s.is_too_large());
+                picture = false;
+            }
+            PPS => picture = unit.len() > 1,
+            KEY => return sequence && picture && unit.len() > 1,
+            SLICE => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// O que o codificador devolveu não serve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unusable {
@@ -170,6 +189,17 @@ mod tests {
             let simple = bytes.windows(3).position(|w| w == [0, 0, 1]);
             assert_eq!(start(&bytes, 0), simple, "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn so_reabre_em_fatia_independente_com_os_dois_cabecalhos() {
+        assert!(independent(&frame(&[&RAW, &PICTURE, &ALONE])));
+        assert!(!independent(&frame(&[&RAW, &PICTURE, &NEXT])));
+        assert!(!independent(&frame(&[&RAW, &ALONE])));
+        assert!(!independent(&frame(&[&PICTURE, &ALONE])));
+        assert!(!independent(&frame(&[&RAW[..3], &PICTURE, &ALONE])));
+        assert!(!independent(&frame(&[&RAW, &PICTURE, &ALONE[..1]])));
+        assert!(!independent(&frame(&[&RAW, &PICTURE, &NEXT, &ALONE])));
     }
 
     #[test]

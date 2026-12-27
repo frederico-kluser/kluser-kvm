@@ -355,6 +355,17 @@ fn a_placa_precisa_concordar_com_o_processador() {
     }
 }
 
+/// Um decodificador por software pode aceitar a primeira chave sem devolver a imagem.
+#[test]
+fn um_decodificador_mudo_na_primeira_chave_da_lugar_a_outro() {
+    let frames = clip(SMALL, 2, &[1]);
+    let mut eyes = Eyes::new(Decoder::software().expect("decodificador"), None);
+    let first = eyes.accept(&frames[0], Ok(None)).expect("primeira imagem");
+    assert_eq!(number(&first), Ok(1));
+    let second = eyes.look(&frames[1]).expect("imagem dependente");
+    assert_eq!(number(&second), Ok(2));
+}
+
 /// O decodificador morre no meio: outro assume, e a imagem volta no próximo quadro que se decodifica sozinho.
 #[test]
 fn um_decodificador_que_morre_da_lugar_a_outro() {

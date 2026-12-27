@@ -112,6 +112,7 @@ impl Decoder {
         })
     }
 
+    #[cfg(test)]
     pub fn is_hardware(&self) -> bool {
         self.gpu.is_some()
     }

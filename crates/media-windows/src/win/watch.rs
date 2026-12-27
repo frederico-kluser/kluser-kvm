@@ -75,11 +75,20 @@ impl Eyes {
     /// A imagem de um quadro, se ele abre.
     pub fn look(&mut self, bytes: &[u8]) -> Option<Picture> {
         let seen = self.main.open(bytes);
+        self.accept(bytes, seen)
+    }
+
+    /// Um quadro independente pode ser o primeiro a revelar um decodificador mudo.
+    /// Tenta uma única vez com outro, inclusive quando o primeiro já era por software.
+    pub(super) fn accept(
+        &mut self,
+        bytes: &[u8],
+        seen: Result<Option<Picture>>,
+    ) -> Option<Picture> {
         let Some((mut software, left)) = self.check.take() else {
             let is_lost = match &seen {
                 Ok(Some(_)) => false,
-                // O da placa provou que abre, e parou de abrir.
-                Ok(None) => self.main.is_hardware() && annexb::header(bytes).is_some(),
+                Ok(None) => annexb::independent(bytes),
                 Err(_) => true,
             };
             if !is_lost {

@@ -27,6 +27,9 @@ O CI repete os dois ensaios de fechamento três vezes em `--release` em um runne
 
 As regressões específicas cobrem a devolução da textura, a retenção do lugar até o último leitor,
 a recusa de um quadro-chave sem PPS e o prazo para um codificador que deixa de responder.
+Quando um decodificador por software aceita a primeira chave sem devolver a imagem, o visor
+tenta a mesma chave em um decodificador novo uma vez. Um quadro dependente sem imagem não
+provoca a troca. O CI simula o primeiro resultado vazio e confere também o quadro seguinte.
 
 ## Critérios
 
