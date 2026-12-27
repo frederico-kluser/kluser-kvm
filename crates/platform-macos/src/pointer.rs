@@ -31,22 +31,43 @@ impl Rest {
 #[derive(Debug, Default)]
 pub(crate) struct Hold {
     anchor: Option<Point>,
+    /// Onde o cursor estava antes do movimento em andamento.
+    before: Option<Point>,
     jump: Point,
 }
 
 impl Hold {
-    /// Deslocamento feito pela pessoa, sem o salto de um reposicionamento anterior.
-    pub(crate) fn travel(&mut self, dx: f64, dy: f64) -> Point {
-        let jump = std::mem::take(&mut self.jump);
-        Point {
-            x: dx - jump.x,
-            y: dy - jump.y,
+    /// Deslocamento feito pela pessoa, sem os saltos de reposicionamento.
+    ///
+    /// `at` é a posição que o evento daria ao cursor. No primeiro movimento, um salto que ninguém
+    /// fez pode vir no delta, depois de um controle anterior, ou na posição, se quem controlava
+    /// morreu. Vale o menor dos dois.
+    pub(crate) fn travel(
+        &mut self,
+        delta: Point,
+        at: Point,
+        cursor: impl FnOnce() -> Option<Point>,
+    ) -> Point {
+        if self.anchor.is_some() {
+            let jump = std::mem::take(&mut self.jump);
+            return Point {
+                x: delta.x - jump.x,
+                y: delta.y - jump.y,
+            };
         }
+        self.before = cursor();
+        self.before
+            .map(|before| Point {
+                x: at.x - before.x,
+                y: at.y - before.y,
+            })
+            .filter(|step| step.x.hypot(step.y) < delta.x.hypot(delta.y))
+            .unwrap_or(delta)
     }
 
     /// Depois de engolir um movimento: para onde devolver o cursor, se ele saiu do lugar.
     pub(crate) fn keep(&mut self, cursor: Point) -> Option<Point> {
-        let anchor = *self.anchor.get_or_insert(cursor);
+        let anchor = *self.anchor.get_or_insert(self.before.unwrap_or(cursor));
         if (cursor.x - anchor.x).abs() < 1.0 && (cursor.y - anchor.y).abs() < 1.0 {
             return None;
         }
@@ -158,48 +179,107 @@ mod tests {
         }
     }
 
-    /// Como o sistema se comporta: o cursor anda ou não com o evento engolido, para na borda, e
-    /// cada reposicionamento aparece somado ao delta seguinte.
-    fn simulate(cursor_moves: bool, steps: &[(f64, f64)]) -> ((f64, f64), Point) {
-        let mut hold = Hold::default();
-        let start = p(1_900.0, 500.0);
-        let (mut cursor, mut pending) = (start, p(0.0, 0.0));
-        let mut sum = (0.0, 0.0);
-        for &(dx, dy) in steps {
-            let raw = p(dx + pending.x, dy + pending.y);
-            pending = p(0.0, 0.0);
-            if cursor_moves {
-                cursor = p(
-                    (cursor.x + dx).clamp(0.0, 1_919.0),
-                    (cursor.y + dy).clamp(0.0, 1_079.0),
-                );
-            }
-            let travel = hold.travel(raw.x, raw.y);
-            sum = (sum.0 + travel.x, sum.1 + travel.y);
-            if let Some(back) = hold.keep(cursor) {
-                pending = p(back.x - cursor.x, back.y - cursor.y);
-                cursor = back;
+    /// Como o sistema se comporta: a posição do mouse anda e para na borda, o cursor a segue ou não
+    /// com o evento engolido, e cada reposicionamento aparece somado ao delta seguinte.
+    struct Screen {
+        cursor_moves: bool,
+        cursor: Point,
+        mouse: Point,
+        pending: Point,
+        hold: Hold,
+    }
+
+    impl Screen {
+        fn new(cursor_moves: bool) -> Self {
+            let start = p(1_900.0, 500.0);
+            Self {
+                cursor_moves,
+                cursor: start,
+                mouse: start,
+                pending: Point::default(),
+                hold: Hold::default(),
             }
         }
-        (sum, cursor)
+
+        fn place(&mut self, at: Point) {
+            self.pending.x += at.x - self.mouse.x;
+            self.pending.y += at.y - self.mouse.y;
+            (self.cursor, self.mouse) = (at, at);
+        }
+
+        fn motion(&mut self, dx: f64, dy: f64) -> (f64, f64) {
+            let pending = std::mem::take(&mut self.pending);
+            self.mouse = p(
+                (self.mouse.x + dx).clamp(0.0, 1_919.0),
+                (self.mouse.y + dy).clamp(0.0, 1_079.0),
+            );
+            let cursor = self.cursor;
+            let delta = p(dx + pending.x, dy + pending.y);
+            let travel = self.hold.travel(delta, self.mouse, || Some(cursor));
+            if self.cursor_moves {
+                self.cursor = self.mouse;
+            }
+            if let Some(back) = self.hold.keep(self.cursor) {
+                self.place(back);
+            }
+            (travel.x, travel.y)
+        }
+
+        fn run(&mut self, steps: &[(f64, f64)]) -> (f64, f64) {
+            steps.iter().fold((0.0, 0.0), |sum, &(dx, dy)| {
+                let step = self.motion(dx, dy);
+                (sum.0 + step.0, sum.1 + step.1)
+            })
+        }
     }
 
     #[test]
     fn o_salto_do_reposicionamento_nao_vira_movimento() {
         let steps = vec![(10.0, 2.0); 40];
         for cursor_moves in [false, true] {
-            let (sum, cursor) = simulate(cursor_moves, &steps);
-            assert_eq!(sum, (400.0, 80.0), "cursor anda: {cursor_moves}");
-            // Quando ele anda, a âncora é a primeira posição vista, a um passo do início.
-            assert!((cursor.x - 1_900.0).abs() <= 10.0, "{cursor:?}");
+            let mut screen = Screen::new(cursor_moves);
+            assert_eq!(screen.run(&steps), (400.0, 80.0), "{cursor_moves}");
+            assert_eq!(screen.cursor, p(1_900.0, 500.0));
         }
+    }
+
+    #[test]
+    fn controlar_de_novo_nao_herda_o_salto_da_volta() {
+        let steps = vec![(-10.0, 2.0); 40];
+        for cursor_moves in [false, true] {
+            let mut screen = Screen::new(cursor_moves);
+            screen.run(&steps);
+            // Sair devolve o cursor, e ninguém mexe no mouse até o controle seguinte.
+            let back = screen.hold.free().unwrap();
+            screen.place(back);
+            // Um salto do tamanho do próprio passo não se distingue dele.
+            let (x, y) = screen.run(&steps);
+            assert!(
+                (x + 400.0).abs() <= 10.0 && (y - 80.0).abs() <= 2.0,
+                "{x} {y}"
+            );
+        }
+    }
+
+    #[test]
+    fn controlar_depois_de_uma_morte_nao_herda_a_distancia() {
+        let mut screen = Screen::new(false);
+        // Quem controlava morreu sem devolver o cursor: o mouse está longe dele.
+        screen.mouse = p(40.0, 900.0);
+        assert_eq!(screen.run(&[(3.0, 0.0); 5]), (15.0, 0.0));
     }
 
     #[test]
     fn contra_a_borda_o_deslocamento_continua() {
         let steps = vec![(60.0, 0.0); 30];
         for cursor_moves in [false, true] {
-            assert_eq!(simulate(cursor_moves, &steps).0, (1_800.0, 0.0));
+            let mut screen = Screen::new(cursor_moves);
+            assert_eq!(
+                screen.run(&steps[..1]),
+                (19.0, 0.0),
+                "só o primeiro é cortado"
+            );
+            assert_eq!(screen.run(&steps[1..]), (1_740.0, 0.0), "{cursor_moves}");
         }
     }
 
@@ -211,7 +291,8 @@ mod tests {
         assert_eq!(hold.keep(p(9.0, 5.0)), Some(p(5.0, 5.0)));
         assert_eq!(hold.free(), Some(p(5.0, 5.0)));
         assert_eq!(hold.free(), None);
-        assert_eq!(hold.travel(3.0, 0.0), p(3.0, 0.0));
+        let (step, at) = (p(3.0, 0.0), p(8.0, 5.0));
+        assert_eq!(hold.travel(step, at, || Some(p(5.0, 5.0))), step);
     }
 
     #[test]

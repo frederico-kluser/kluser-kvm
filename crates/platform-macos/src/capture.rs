@@ -18,10 +18,10 @@ pub(crate) enum Input {
         number: i64,
         phase: Phase,
     },
-    /// Deslocamento informado pelo sistema, em pontos.
+    /// Deslocamento informado pelo sistema, em pontos, e aonde ele levaria o cursor.
     Motion {
-        dx: f64,
-        dy: f64,
+        delta: Point,
+        at: Point,
     },
     Wheel(Wheel),
     /// Aviso que acompanha cada clique (evento do sistema de subtipo 7).
@@ -69,8 +69,9 @@ impl<C: Cursor> Grip<C> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn travel(&self, dx: f64, dy: f64) -> Point {
-        self.state().hold.travel(dx, dy)
+    fn travel(&self, delta: Point, at: Point) -> Point {
+        let cursor = || self.cursor.position();
+        self.state().hold.travel(delta, at, cursor)
     }
 
     fn keep(&self) {
@@ -145,8 +146,8 @@ impl<C: Cursor> Interpreter<C> {
                 };
                 self.button
             }
-            Input::Motion { dx, dy } => {
-                let travel = self.grip.travel(dx, dy);
+            Input::Motion { delta, at } => {
+                let travel = self.grip.travel(delta, at);
                 let verdict = self.tap.motion(fixed(travel.x), fixed(travel.y));
                 match verdict {
                     Verdict::Swallow => self.grip.keep(),
@@ -304,41 +305,47 @@ mod tests {
         assert!(b.gate.tail_finished());
     }
 
+    /// Movimento de `dx` pontos a partir de `from`.
+    fn motion(from: f64, dx: f64) -> Input {
+        Input::Motion {
+            delta: Point { x: dx, y: 0.0 },
+            at: Point {
+                x: from + dx,
+                y: 9.0,
+            },
+        }
+    }
+
     #[test]
     fn o_cursor_fica_parado_no_controle_e_volta_uma_vez_ao_sair() {
         let mut b = Bench::new(Purpose::Control);
         b.move_cursor(40.0);
-        let step = Input::Motion { dx: 5.0, dy: 0.0 };
-        assert_eq!(b.feed(step), Verdict::Swallow);
+        assert_eq!(b.feed(motion(40.0, 5.0)), Verdict::Swallow);
         // Pior caso: o cursor andou mesmo com o evento engolido, e o delta seguinte traz o salto.
         b.move_cursor(47.0);
-        b.feed(step);
+        b.feed(motion(45.0, 5.0));
         assert_eq!(b.placed(), [40.0]);
-        b.feed(Input::Motion {
-            dx: 5.0 - 7.0,
-            dy: 0.0,
-        });
+        b.feed(motion(40.0, 5.0 - 7.0));
         let Some(Captured::Motion(total)) = b.captured().pop() else {
             panic!("sem movimento");
         };
         assert_eq!((total.x, total.y), (3 * 5 * 256, 0));
         b.key(F8_CODE, Phase::Down);
-        assert_eq!(b.feed(step), Verdict::Pass);
-        assert_eq!(b.feed(step), Verdict::Pass);
+        assert_eq!(b.feed(motion(40.0, 5.0)), Verdict::Pass);
+        assert_eq!(b.feed(motion(45.0, 5.0)), Verdict::Pass);
         assert_eq!(b.placed(), [40.0, 41.0, 40.0]);
     }
 
     #[test]
     fn depois_de_soltar_um_movimento_em_transito_nao_prende_de_novo() {
         let mut b = Bench::new(Purpose::Control);
-        let step = Input::Motion { dx: 5.0, dy: 0.0 };
-        b.feed(step);
+        b.feed(motion(0.0, 5.0));
         b.grip.release();
         b.grip.release();
         assert_eq!(b.placed().len(), 2);
         // A guarda ainda não soube, então o veredito continua sendo engolir.
         b.move_cursor(900.0);
-        assert_eq!(b.feed(step), Verdict::Swallow);
+        assert_eq!(b.feed(motion(900.0, 5.0)), Verdict::Swallow);
         assert_eq!(b.placed().len(), 2);
     }
 

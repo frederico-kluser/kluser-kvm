@@ -95,10 +95,16 @@ pub(crate) fn read(kind: CGEventType, event: &CGEvent) -> Input {
         CGEventType::MouseMoved
         | CGEventType::LeftMouseDragged
         | CGEventType::RightMouseDragged
-        | CGEventType::OtherMouseDragged => Input::Motion {
-            dx: double(event, CGEventField::MouseEventDeltaX),
-            dy: double(event, CGEventField::MouseEventDeltaY),
-        },
+        | CGEventType::OtherMouseDragged => {
+            let at = CGEvent::location(Some(event));
+            Input::Motion {
+                delta: Point {
+                    x: double(event, CGEventField::MouseEventDeltaX),
+                    y: double(event, CGEventField::MouseEventDeltaY),
+                },
+                at: Point { x: at.x, y: at.y },
+            }
+        }
         CGEventType::ScrollWheel => Input::Wheel(wheel(event)),
         _ => Input::Other,
     }
