@@ -3,6 +3,7 @@
 //! O sistema entrega cada imagem em uma thread dele. Só a mais nova fica guardada, e quem comprime a busca
 //! quando tem a vez.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -101,15 +102,18 @@ impl Capture {
         let slot = Arc::new(Slot::default());
         let to = Arc::clone(&slot);
         type Pool = Direct3D11CaptureFramePool;
-        pool.FrameArrived(&TypedEventHandler::<Pool, IInspectable>::new(
+        let arrival = pool.FrameArrived(&TypedEventHandler::<Pool, IInspectable>::new(
             move |pool: Ref<Pool>, _| {
                 // Esvaziar até o fim: a que sobrasse seria entregue no lugar de uma mais nova.
                 while let Some(frame) = pool.as_ref().and_then(|p| p.TryGetNextFrame().ok()) {
                     // A que sobra é solta fora da trava.
-                    let _old = to.change(|state| match state.closed {
-                        true => Some(frame),
-                        false => state.newest.replace(frame),
+                    let (closed, _old) = to.change(|state| match state.closed {
+                        true => (true, Some(frame)),
+                        false => (false, state.newest.replace(frame)),
                     });
+                    if closed {
+                        break;
+                    }
                 }
                 Ok(())
             },
@@ -119,6 +123,7 @@ impl Capture {
         let _ = session.SetMinUpdateInterval(INTERVAL);
         let capture = Self(Handle {
             session,
+            arrival,
             pool,
             slot,
         });
@@ -167,6 +172,7 @@ impl Drop for Capture {
 #[derive(Clone)]
 pub struct Handle {
     session: GraphicsCaptureSession,
+    arrival: i64,
     pool: Direct3D11CaptureFramePool,
     slot: Arc<Slot>,
 }
@@ -185,6 +191,9 @@ impl Handle {
             return;
         };
         drop(last);
+        // Não deixar novos avisos entrarem durante o encerramento da sessão.
+        // O que já estava em curso vê `closed` e também devolve seu quadro.
+        let _ = self.pool.RemoveFrameArrived(self.arrival);
         let _ = self.session.Close();
         let _ = self.pool.Close();
     }
@@ -192,24 +201,32 @@ impl Handle {
 
 /// O que a pessoa escolheu.
 ///
-/// O sistema avisa quando ele deixa de existir (`Closed`), mas só a uma thread que atende mensagens de janela. A da
-/// captura não atende: ela dorme até ter a vez ou uma imagem. Ainda assim é preciso pedir o aviso: sem ninguém à
-/// espera dele, uma janela fechada continua com nome e tamanho.
+/// O aviso de fechamento pode chegar antes da consulta ao nome e ao tamanho. Mantemos a consulta
+/// porque a thread que aguarda quadros nem sempre recebe mensagens de janela.
 pub struct Source {
     pub item: GraphicsCaptureItem,
     notice: i64,
+    gone: Arc<AtomicBool>,
 }
 
 impl Source {
     pub fn new(item: GraphicsCaptureItem) -> Result<Self> {
         type Item = GraphicsCaptureItem;
-        let ignore = TypedEventHandler::<Item, IInspectable>::new(|_, _| Ok(()));
-        let notice = item.Closed(&ignore)?;
-        Ok(Self { item, notice })
+        let gone = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&gone);
+        let closed = TypedEventHandler::<Item, IInspectable>::new(move |_, _| {
+            flag.store(true, Ordering::Release);
+            Ok(())
+        });
+        let notice = item.Closed(&closed)?;
+        Ok(Self { item, notice, gone })
     }
 
     /// Se deixou de existir. Uma janela minimizada ou escondida ainda existe.
     pub fn is_gone(&self) -> bool {
+        if self.gone.load(Ordering::Acquire) {
+            return true;
+        }
         let name = self.item.DisplayName();
         monitors::size(&self.item).is_none() && name.map_or(true, |name| name.is_empty())
     }

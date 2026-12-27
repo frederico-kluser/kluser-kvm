@@ -168,9 +168,7 @@ pub fn present(
 struct Stage<'a> {
     source: &'a Source,
     line: &'a Line,
-    gpu: Gpu,
     light: Light,
-    capture: Capture,
     /// Maior imagem que cabe nela.
     room: Size,
     /// A última imagem, que se repete quando nada muda, e o branco dela, se veio com a luz linear.
@@ -178,7 +176,10 @@ struct Stage<'a> {
     /// Se ela já passou pelo conversor.
     is_drawn: bool,
     converter: Option<Converter>,
+    // Na saída normal ou com erro, devolva o último quadro antes de fechar a sessão e a placa.
+    capture: Capture,
     compressor: Compressor,
+    gpu: Gpu,
 }
 
 impl<'a> Stage<'a> {

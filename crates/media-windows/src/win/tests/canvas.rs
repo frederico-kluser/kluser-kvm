@@ -189,14 +189,20 @@ impl Canvas {
     pub fn item(&self) -> GraphicsCaptureItem {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         let interop = interop.expect("captura");
-        let mut item = None;
-        // Logo depois de criada, ela às vezes ainda não pode ser capturada.
-        eventually("janela capturável", || {
+        // Espere a composição da janela antes da primeira consulta. Se o serviço não
+        // responder, informe a categoria do erro, sem o nome ou o identificador da janela.
+        Self::settle();
+        let start = Instant::now();
+        loop {
             // SAFETY: a janela é nossa e está viva.
-            item = unsafe { interop.CreateForWindow(self.window()) }.ok();
-            item.is_some()
-        });
-        item.expect("janela")
+            match unsafe { interop.CreateForWindow(self.window()) } {
+                Ok(item) => return item,
+                Err(error) if start.elapsed() >= Duration::from_secs(10) => {
+                    panic!("a captura recusou a janela de ensaio ({:?})", error.code());
+                }
+                Err(_) => sleep(Duration::from_millis(20)),
+            }
+        }
     }
 
     /// Mostra uma cena nova a cada imagem que o Windows monta, até o que volta ser descartado.

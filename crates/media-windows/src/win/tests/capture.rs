@@ -144,24 +144,32 @@ fn a_janela_que_some_e_notada() {
     let gpu = Gpu::open().expect("placa");
     let canvas = Canvas::open("Ensaio da captura", PLACE);
     canvas.show(4);
+    report(format_args!("janelas criadas: 1"));
     let source = Source::new(canvas.item()).expect("aviso");
     let capture = Capture::open(&gpu, &source.item, SIZE, false).expect("captura");
     wait_for(&gpu, &capture, 4);
     assert!(!source.is_gone());
-    for how in [SW_MINIMIZE, SW_HIDE] {
+    report(format_args!("capturas abertas: 1"));
+    for (index, how) in [SW_MINIMIZE, SW_HIDE].into_iter().enumerate() {
         canvas.change(how);
+        report(format_args!("mudanças de estado: {}", index + 1));
         sleep(Duration::from_millis(500));
         assert!(!source.is_gone(), "{how:?}");
         canvas.change(SW_SHOWNORMAL);
         canvas.show(5);
         wait_for(&gpu, &capture, 5);
+        report(format_args!("janelas restauradas: {}", index + 1));
         canvas.show(4);
     }
     // A janela responde à mesma thread que terminou de pintá-la antes de ser destruída.
     Canvas::settle();
+    report(format_args!("pedidos de fechamento: 1"));
     drop(canvas);
+    report(format_args!("janelas destruídas: 1"));
     let took = eventually("fim da janela", || source.is_gone());
     report(format_args!("captura: a janela sumiu, e soube em {took:?}"));
+    drop(capture);
+    report(format_args!("capturas encerradas: 1"));
 }
 
 /// A janela muda de tamanho: a imagem diz o tamanho novo, e vem cortada só se não cabe.
