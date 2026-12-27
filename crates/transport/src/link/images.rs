@@ -47,12 +47,16 @@ pub(super) struct Images {
     allowed: bool,
     sends: bool,
     last: u16,
+    /// Teto do caminho, em bits por segundo.
+    limit: u32,
     track: Option<Track>,
 }
 
 struct Track {
     mid: Mid,
     pt: Pt,
+    /// O que foi pedido por quem mostra, sem contar o teto do caminho. Quem assiste não tem.
+    pace: Option<Pace>,
     start: Instant,
     /// Tempo do último quadro, na unidade do RTP.
     ticks: u64,
@@ -66,6 +70,7 @@ impl Images {
             allowed,
             sends,
             last: 0,
+            limit: u32::MAX,
             track: None,
         }
     }
@@ -103,21 +108,43 @@ impl Link {
         format: Format,
         pace: Pace,
     ) -> Result<(), TrackError> {
-        let mid = self.open_track(now, stream, format, true)?;
+        let mid = self.open_track(now, stream, format, Some(pace))?;
         let (ssrc, again) = sources(stream);
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Video);
         api.declare_stream_tx(ssrc, Some(again), mid, None);
-        let mut network = self.rtc.bwe();
-        network.reset(Bitrate::bps(pace.first.into()));
-        network.set_bitrate(Bitrate::ZERO, Bitrate::bps(pace.most.into()));
+        self.apply_pace();
         self.tick(now);
         Ok(())
     }
 
+    /// Teto da imagem neste caminho, em bits por segundo. Vale para a trilha aberta e para as próximas. A
+    /// medição da rede recomeça, porque o teto só muda quando o caminho é outro.
+    pub fn limit_images(&mut self, now: Instant, most: Option<u32>) {
+        let limit = most.unwrap_or(u32::MAX);
+        if std::mem::replace(&mut self.images.limit, limit) == limit {
+            return;
+        }
+        if let Some(first) = self.apply_pace() {
+            self.events.push_back(LinkEvent::Budget(first));
+            self.tick(now);
+        }
+    }
+
+    /// Diz à pilha quanto a trilha aberta pode ocupar. Devolve a suposição até a primeira medição.
+    fn apply_pace(&mut self) -> Option<u32> {
+        let limit = self.images.limit;
+        let pace = self.images.track.as_ref()?.pace?;
+        let first = pace.first.min(limit);
+        let mut network = self.rtc.bwe();
+        network.reset(Bitrate::bps(first.into()));
+        network.set_bitrate(Bitrate::ZERO, Bitrate::bps(pace.most.min(limit).into()));
+        Some(first)
+    }
+
     /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
     pub fn watch(&mut self, now: Instant, stream: u16, format: Format) -> Result<(), TrackError> {
-        let mid = self.open_track(now, stream, format, false)?;
+        let mid = self.open_track(now, stream, format, None)?;
         let (ssrc, again) = sources(stream);
         let mut api = self.rtc.direct_api();
         api.declare_media(mid, MediaKind::Video);
@@ -132,9 +159,9 @@ impl Link {
         now: Instant,
         stream: u16,
         format: Format,
-        sends: bool,
+        pace: Option<Pace>,
     ) -> Result<Mid, TrackError> {
-        if !self.images.allowed || self.images.sends != sends {
+        if !self.images.allowed || self.images.sends != pace.is_some() {
             return Err(TrackError::NotAllowed);
         }
         if stream <= self.images.last {
@@ -150,6 +177,7 @@ impl Link {
                 Format::Vp8 => VP8,
             }
             .into(),
+            pace,
             start: now,
             ticks: 0,
             full: false,
@@ -241,7 +269,8 @@ impl Link {
             }
             Event::KeyframeRequest(request) if request.mid == track.mid => LinkEvent::Refresh,
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                LinkEvent::Budget(u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX))
+                let estimate = u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX);
+                LinkEvent::Budget(estimate.min(self.images.limit))
             }
             _ => return,
         };

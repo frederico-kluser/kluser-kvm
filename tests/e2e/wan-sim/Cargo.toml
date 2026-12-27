@@ -1,0 +1,23 @@
+[package]
+name = "kkvm-wan-sim"
+description = "Ensaio da conexão pela internet, com NAT, firewall e relay em espaços de rede do Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# O laboratório é feito de espaços de rede. Nos outros sistemas, o programa só explica isso.
+[target.'cfg(target_os = "linux")'.dependencies]
+kkvm-lab.workspace = true
+kkvm-net.workspace = true
+kkvm-transport.workspace = true
+kkvm-wire.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "time"] }
+
+[lints]
+workspace = true
