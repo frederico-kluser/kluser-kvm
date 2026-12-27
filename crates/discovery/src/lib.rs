@@ -247,8 +247,11 @@ impl Drop for Browser {
     }
 }
 
-/// Se o próprio sistema impede este programa de falar com a rede local, como o macOS faz sem a permissão
-/// “Rede local”. Serve para dizer à pessoa onde está o problema quando ninguém aparece.
+/// Se o próprio sistema impede este programa de falar com a rede local. Serve para dizer à pessoa onde está
+/// o problema quando ninguém aparece.
+///
+/// Sem a permissão “Rede local”, o macOS responde que o destino é inalcançável. Nos outros sistemas essa
+/// resposta só fala da rota, e uma regra de firewall aparece como permissão negada.
 pub fn is_blocked(interface: &Interface) -> bool {
     interface.subnets.iter().any(|subnet| {
         let IpAddr::V4(address) = subnet.address else {
@@ -262,13 +265,10 @@ pub fn is_blocked(interface: &Interface) -> bool {
                 (Ipv4Addr::new(224, 0, 0, 251), mdns_sd::MDNS_PORT),
             )
         };
-        ask().is_err_and(|e| {
-            matches!(
-                e.kind(),
-                io::ErrorKind::PermissionDenied
-                    | io::ErrorKind::HostUnreachable
-                    | io::ErrorKind::NetworkUnreachable
-            )
+        ask().is_err_and(|e| match e.kind() {
+            io::ErrorKind::PermissionDenied => true,
+            io::ErrorKind::HostUnreachable => cfg!(target_os = "macos"),
+            _ => false,
         })
     })
 }
