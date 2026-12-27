@@ -1,5 +1,6 @@
 //! Um compartilhamento, do seletor até o último quadro.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kkvm_media::{Area, Closer, End, Outlet, Quality};
@@ -34,13 +35,8 @@ pub(super) fn share(outlet: Outlet) -> Closer {
 pub(super) struct Session {
     outlet: Outlet,
     slot: Slot<News<Image>>,
-    state: Mutex<State>,
-}
-
-#[derive(Default)]
-struct State {
-    closed: bool,
-    capture: Option<Capture>,
+    closed: AtomicBool,
+    capture: Mutex<Option<Capture>>,
 }
 
 define_class!(
@@ -92,41 +88,39 @@ define_class!(
 );
 
 impl Listener {
-    fn new(outlet: Outlet) -> Retained<Self> {
+    pub(super) fn new(outlet: Outlet) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Session {
             outlet,
             slot: Slot::new(),
-            state: Mutex::default(),
+            closed: AtomicBool::new(false),
+            capture: Mutex::new(None),
         });
         // SAFETY: é o começo comum de um `NSObject`.
         unsafe { msg_send![super(this), init] }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        let state = &self.ivars().state;
-        state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn capture(&self) -> MutexGuard<'_, Option<Capture>> {
+        let capture = &self.ivars().capture;
+        capture.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn is_closed(&self) -> bool {
-        self.lock().closed
+        self.ivars().closed.load(Ordering::SeqCst)
     }
 
     /// A pessoa escolheu um monitor.
-    fn begin(&self, filter: &SCContentFilter) {
-        let mut state = self.lock();
-        if state.closed {
+    pub(super) fn begin(&self, filter: &SCContentFilter) {
+        let mut capture = self.capture();
+        if self.is_closed() {
             return;
         }
-        if state.capture.is_some() {
-            drop(state);
+        if capture.is_some() {
             // Mostrar outra coisa exige outro pedido.
             return self.finish(End::SourceGone);
         }
         let this = self.retain();
-        state.capture = Capture::start(filter, &this);
-        let started = state.capture.is_some();
-        drop(state);
-        if !started || !spawn("kkvm-mostra", move || this.run()) {
+        *capture = Capture::start(filter, &this);
+        if capture.is_none() || !spawn("kkvm-mostra", move || this.run()) {
             self.finish(End::Failed);
         }
     }
@@ -143,17 +137,14 @@ impl Listener {
     pub(super) fn finish(&self, why: End) {
         self.ivars().outlet.end(why);
         self.ivars().slot.close();
-        picker::close(self.retain());
+        picker::close(&self.retain());
     }
 
-    /// Encerra tudo. Só volta quando a captura parou.
-    fn close(&self) {
-        let mut state = self.lock();
-        state.closed = true;
-        let capture = state.capture.take();
-        drop(state);
+    /// Encerra tudo. Só volta quando a captura parou, mesmo se é outra thread que a para.
+    pub(super) fn close(&self) {
+        self.ivars().closed.store(true, Ordering::SeqCst);
         self.finish(End::Cancelled);
-        drop(capture);
+        *self.capture() = None;
     }
 }
 
@@ -162,7 +153,7 @@ impl Stage for Listener {
     type Encoder = Encoder;
 
     fn request(&self, form: Form) {
-        if let Some(capture) = &mut self.lock().capture {
+        if let Some(capture) = &mut *self.capture() {
             capture.request(form, &self.retain());
         }
     }

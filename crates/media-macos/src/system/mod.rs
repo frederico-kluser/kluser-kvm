@@ -1,5 +1,6 @@
 //! O que é do macOS.
 
+mod awake;
 mod capture;
 mod decoder;
 mod encoder;

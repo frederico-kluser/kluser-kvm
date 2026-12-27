@@ -7,6 +7,7 @@ limite() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
 passo sistema
 sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu; uptime
+ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' || echo "a placa não diz quanto trabalha"
 
 passo amostra
 KKVM_AMOSTRA="$W/macos.h264" cargo test --locked -p kkvm-media-macos --lib -- --ignored --nocapture gravar_amostra 2>&1 | tail -8
@@ -57,7 +58,10 @@ fim() {
   if [ "$("$M" seletor | tr -dc 0-9)" != 0 ]; then echo "   seletor aberto depois do fim"; aperta Cancel; fi
   cat "$L"
 }
-indicador() { "$M" menus | grep -i "controlcenter$\|recording" | sed 's/.*Description=/   indicador: /'; }
+indicador() {
+  "$M" menus | grep -i "controlcenter$\|recording" | sed 's/.*Description=/   indicador: /'
+  echo "   acordado: $(pmset -g assertions | grep -c 'A tela está')"
+}
 foto() {
   screencapture -x -t jpg "$W/f.jpg" && sips -Z 900 -s formatOptions 50 "$W/f.jpg" >/dev/null 2>&1 \
     && { echo "FOTO-INICIO $1"; base64 -b 2000 -i "$W/f.jpg"; echo "FOTO-FIM $1"; }
@@ -67,6 +71,8 @@ foto() {
 ensaia "cancelar no botão" tela 5; abre; aperta Cancel; fim
 ensaia "cancelar com Esc" tela 5; abre; sleep 1; "$M" tecla 53; "$M" espera fecha 5; fim
 ensaia "desistir, e escolher depois no seletor que ficou" desistir; abre; ate "se o seletor" 20; "$M" seletor; aperta "Share Apple"; sleep 2; indicador; fim
+
+ensaia "outro pedido antes de encerrar o primeiro" trocar; abre; aperta "Share Apple"; abre; aperta "Share Apple"; fim
 
 "$M" modo 1920 1080 600 & D=$!
 sleep 3

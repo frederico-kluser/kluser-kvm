@@ -1,7 +1,6 @@
 //! Os ensaios. Como no aplicativo, a thread principal fica com o laço da interface, e tudo vem de outra.
 
 use std::panic;
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,7 +10,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
 use crate::cena::Scene;
-use crate::comum::{LONG, Viewer, now, processor, wait};
+use crate::comum::{LONG, Meter, Viewer, now, output, wait};
 
 /// Quanto uma pessoa pode demorar no seletor.
 const CHOICE: Duration = Duration::from_secs(120);
@@ -45,8 +44,11 @@ fn rehearse() -> Outcome {
         "tela" => screen(&*studio, time),
         "cena" => scene(&*studio, time),
         "repetir" => repeat(&*studio, count.unwrap_or(50)),
+        "trocar" => replace(&*studio),
         "desistir" => give_up(&*studio),
-        _ => Err("use tela <segundos>, cena <segundos>, repetir <vezes> ou desistir".into()),
+        _ => {
+            Err("use tela <segundos>, cena <segundos>, repetir <vezes>, trocar ou desistir".into())
+        }
     }
 }
 
@@ -140,7 +142,7 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
     let mut seen = Samples::default();
     let (mut keys, mut bytes, mut size) = (0, 0, (0, 0));
     let (mut last, mut wrong) = (0, Vec::new());
-    let (before, start) = (processor(), Instant::now());
+    let (meter, start) = (Meter::start(), Instant::now());
     while start.elapsed() < time {
         let frame = show.frame()?;
         compressed.add(frame.at.elapsed());
@@ -162,7 +164,6 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
         }
     }
     let seconds = start.elapsed().as_secs_f64();
-    let after = processor();
     println!("imagens de {} × {}", size.0, size.1);
     println!("  da tela ao quadro comprimido: {}", compressed.summary());
     println!("  do quadro à imagem aberta:    {}", opened.summary());
@@ -174,11 +175,7 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
         compressed.len() as f64 / seconds,
         bytes as f64 * 8.0 / seconds / 1e6,
     );
-    let [own, encodes, decodes] =
-        std::array::from_fn(|who| (after[who] - before[who]) / seconds * 100.0);
-    println!(
-        "  processador: {own:.0}% aqui, {encodes:.0}% no serviço de compressão e {decodes:.0}% no de abertura"
-    );
+    println!("  {}", meter.summary());
     match wrong.first() {
         Some(first) => Err(format!("{} imagens erradas, como {first}", wrong.len())),
         None => Ok(()),
@@ -276,11 +273,7 @@ fn settled() -> [u64; 4] {
     thread::sleep(Duration::from_secs(3));
     let files = std::fs::read_dir("/dev/fd").map_or(0, Iterator::count) as u64;
     let me = std::process::id().to_string();
-    let output = Command::new("top")
-        .args(["-l", "1", "-stats", "th,ports,mem", "-pid", &me])
-        .output()
-        .expect("top");
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let text = output("top", &["-l", "1", "-stats", "th,ports,mem", "-pid", &me]);
     let row = text.lines().last().unwrap_or_default();
     let number = |column: usize| {
         let word = row.split_whitespace().nth(column).unwrap_or_default();
@@ -295,6 +288,23 @@ fn settled() -> [u64; 4] {
         }
     };
     [number(0), files, number(1), number(2)]
+}
+
+/// Pede de novo antes de encerrar, como quem para e recomeça depressa. O fim do primeiro não pode atingir o
+/// segundo.
+fn replace(studio: &dyn Studio) -> Outcome {
+    let mut first = Show::open(studio)?;
+    first.frame()?;
+    let mut second = Show::open(studio)?;
+    println!(
+        "primeira captura encerrada em {} ms",
+        first.close().as_millis()
+    );
+    for _ in 0..5 {
+        second.frame()?;
+    }
+    finish(second);
+    Ok(())
 }
 
 /// Encerra com o seletor aberto.

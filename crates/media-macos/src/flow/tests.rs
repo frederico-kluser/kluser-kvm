@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 use kkvm_media::{Shared, Sharing};
 
 use super::*;
-use crate::comum::{LONG, now, wait};
+use crate::comum::{LONG, now, until, wait};
 
 const DESK: Place = Place {
     x: 0.0,
@@ -164,12 +164,12 @@ impl Show {
 
     /// O primeiro quadro assim, depois dos que já estavam a caminho.
     fn frame_with(&self, wanted: impl Fn(&Coded) -> bool) -> Coded {
-        loop {
-            let frame = self.frame();
-            if wanted(&frame) {
-                return frame;
-            }
-        }
+        let mut found = None;
+        until(|| {
+            found = Some(self.frame()).filter(&wanted);
+            found.is_some()
+        });
+        found.expect("quadro")
     }
 
     fn frame_of(&self, image: u8) -> Coded {
@@ -183,10 +183,11 @@ impl Show {
 
     /// Como o laço terminou. Os quadros prontos são levados, para ele não esperar pela rede.
     fn end(self) -> Result<(), End> {
-        while !self.flow.is_finished() {
+        until(|| {
             self.has_frame();
             thread::sleep(Duration::from_millis(1));
-        }
+            self.flow.is_finished()
+        });
         self.flow.join().expect("sem pânico")
     }
 }
@@ -300,10 +301,11 @@ fn outra_qualidade_muda_o_tamanho_pedido() {
         size: (640, 360),
         rate: 30,
     };
-    while show.stage.forms.lock().expect("sem pânico").last() != Some(&wanted) {
+    until(|| {
         show.has_frame();
         thread::yield_now();
-    }
+        show.stage.forms.lock().expect("sem pânico").last() == Some(&wanted)
+    });
     show.slot.put(sized(2, DESK, (640, 360)));
     assert!(show.frame_of(2).key);
 }

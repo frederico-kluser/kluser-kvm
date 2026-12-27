@@ -27,10 +27,12 @@ use objc2_video_toolbox::{
 use super::encoder::Encoder;
 use super::image::Image;
 use super::{Mac, capture, decoder};
-use crate::comum::{LONG, Viewer, number, processor};
+use crate::comum::{LONG, Meter, Viewer, number};
 use crate::flow::Encoder as _;
 use crate::nal;
 use crate::sps::Sps;
+
+mod direct;
 
 /// Uma imagem como a captura a entrega. `yuv` dá a cor de um pixel, em BT.709 e de 16 a 235.
 fn paint(size: (u32, u32), yuv: impl Fn(u32, u32) -> [u8; 3]) -> Image {
@@ -114,12 +116,17 @@ fn open(frame: Coded) -> Picture {
     viewer.see().1
 }
 
+/// Tipos das unidades de um quadro, sem os avisos que o codificador comum acrescenta.
 fn kinds(frame: &Coded) -> Vec<u8> {
-    nal::units(&frame.bytes).map(nal::kind).collect()
+    const NOTICE: u8 = 6;
+    let kinds = nal::units(&frame.bytes).map(nal::kind);
+    kinds.filter(|kind| *kind != NOTICE).collect()
 }
 
 #[test]
 fn o_que_sai_e_o_combinado_e_volta_igual() {
+    // SAFETY: é uma constante do sistema.
+    let quick = unsafe { kVTVideoEncoderSpecification_EnableLowLatencyRateControl };
     for size in [
         (1_920, 1_080),
         (1_280, 720),
@@ -127,33 +134,38 @@ fn o_que_sai_e_o_combinado_e_volta_igual() {
         (2_202, 942),
         (640, 360),
     ] {
-        let encoder = Encoder::new(size, Quality::FULL).expect("codificador");
-        let viewer = Viewer::new(&Mac);
-        for (expected, key) in (1..).zip([true, false, false, true, false]) {
-            let frame = compress(&encoder, &numbered(size, expected), key);
-            assert_eq!(frame.key, key, "{size:?}, quadro {expected}");
-            let kinds = kinds(&frame);
-            let (head, slices) = kinds.split_at(if key { 2 } else { 0 });
-            let slice = if key { 5 } else { 1 };
-            assert!(
-                !slices.is_empty() && slices.iter().all(|kind| *kind == slice),
-                "{kinds:?}"
-            );
-            if key {
-                assert_eq!(head, [nal::SPS, nal::PPS]);
-                let sps = nal::units(&frame.bytes).next().and_then(Sps::read);
-                let sps = sps.expect("SPS");
-                assert_eq!((sps.profile, sps.size), (100, size));
-                assert!(sps.level <= 42, "nível {}", sps.level);
-                assert_eq!((sps.full, sps.matrix), (Some(false), Some(1)));
-                assert_eq!(sps.reorder.unwrap_or(0), 0);
+        let images: Vec<_> = (1..=5).map(|number| numbered(size, number)).collect();
+        // O de baixa latência e, para quem não o tem, o comum.
+        for wanted in [&[quick][..], &[]] {
+            let encoder = Encoder::open(size, Quality::FULL, wanted).expect("codificador");
+            let viewer = Viewer::new(&Mac);
+            for (expected, image) in (1..).zip(&images) {
+                let key = matches!(expected, 1 | 4);
+                let frame = compress(&encoder, image, key);
+                assert_eq!(frame.key, key, "{size:?}, quadro {expected}");
+                let kinds = kinds(&frame);
+                let (head, slices) = kinds.split_at(if key { 2 } else { 0 });
+                let slice = if key { 5 } else { 1 };
+                assert!(
+                    !slices.is_empty() && slices.iter().all(|kind| *kind == slice),
+                    "{kinds:?}"
+                );
+                if key {
+                    assert_eq!(head, [nal::SPS, nal::PPS]);
+                    let sps = nal::units(&frame.bytes).next().and_then(Sps::read);
+                    let sps = sps.expect("SPS");
+                    assert_eq!((sps.profile, sps.size), (100, size));
+                    assert!(sps.level <= 42, "nível {}", sps.level);
+                    assert_eq!((sps.full, sps.matrix), (Some(false), Some(1)));
+                    assert_eq!(sps.reorder.unwrap_or(0), 0);
+                }
+                viewer.push(frame, true);
+                let (count, picture) = viewer.see();
+                assert_eq!(count, u64::from(expected));
+                assert_eq!((picture.width, picture.height), size);
+                assert!(!picture.colors.full);
+                assert_eq!(number(&picture), Ok(expected), "{size:?}");
             }
-            viewer.push(frame, true);
-            let (count, picture) = viewer.see();
-            assert_eq!(count, u64::from(expected));
-            assert_eq!((picture.width, picture.height), size);
-            assert!(!picture.colors.full);
-            assert_eq!(number(&picture), Ok(expected), "{size:?}");
         }
     }
 }
@@ -292,8 +304,7 @@ fn medir() {
         );
         let images: Vec<_> = (0..60).map(|number| busy(size, number)).collect();
         let (tell, frames) = channel::<(Coded, Duration)>();
-        let before = processor();
-        let start = Instant::now();
+        let (meter, start) = (Meter::start(), Instant::now());
         let watcher = thread::spawn(move || {
             let viewer = Viewer::new(&Mac);
             let (mut compressed, mut opened) = (Samples::default(), Samples::default());
@@ -321,7 +332,6 @@ fn medir() {
         drop((encoder, tell));
         let (compressed, opened, bytes) = watcher.join().expect("sem pânico");
         let seconds = start.elapsed().as_secs_f64();
-        let after = processor();
         println!("  comprimir: {}", compressed.summary());
         println!("  abrir:     {}", opened.summary());
         println!(
@@ -329,10 +339,6 @@ fn medir() {
             compressed.len() as f64 / seconds,
             bytes as f64 * 8.0 / seconds / 1e6,
         );
-        let [own, encodes, decodes] =
-            std::array::from_fn(|who| (after[who] - before[who]) / seconds * 100.0);
-        println!(
-            "  processador: {own:.0}% aqui, {encodes:.0}% no serviço de compressão e {decodes:.0}% no de abertura"
-        );
+        println!("  {}", meter.summary());
     }
 }

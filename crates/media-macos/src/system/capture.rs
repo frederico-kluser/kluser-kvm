@@ -23,6 +23,7 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutputType,
 };
 
+use super::awake::Awake;
 use super::image::Image;
 use super::share::Listener;
 use crate::flow::{Form, News, Shot};
@@ -40,6 +41,7 @@ pub(super) struct Capture {
     form: Form,
     /// Avisa quando a captura terminou de começar.
     started: Receiver<()>,
+    _awake: Awake,
 }
 
 // SAFETY: `SCStream` não pertence a uma thread, e quem guarda a captura faz uma chamada por vez.
@@ -92,6 +94,7 @@ impl Capture {
             stream,
             form,
             started,
+            _awake: Awake::new(),
         })
     }
 
@@ -138,6 +141,8 @@ fn settings(form: Form) -> Retained<SCStreamConfiguration> {
         let settings = SCStreamConfiguration::new();
         settings.setWidth(width as usize);
         settings.setHeight(height as usize);
+        // Arredondar os lados muda um pouco a proporção. Sem isto, a sobra viraria uma faixa preta.
+        settings.setPreservesAspectRatio(false);
         // Dois terços do intervalo entre quadros. Com o intervalo inteiro, o sistema pularia a imagem que
         // chegasse um pouco antes da hora.
         settings.setMinimumFrameInterval(CMTime::new(2, 3 * rate));
