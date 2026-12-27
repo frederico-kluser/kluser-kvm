@@ -43,8 +43,17 @@ pub(crate) trait Probe {
 #[derive(Debug, Default)]
 pub(crate) struct Memory {
     input_granted: AtomicBool,
+    keyboard_incomplete: AtomicBool,
     screen_granted: AtomicBool,
     screen_asked: AtomicBool,
+}
+
+impl Memory {
+    /// Registra se o teclado chegou à última captura. É a única resposta que o uso dá e o sistema
+    /// não.
+    pub(crate) fn keyboard(&self, complete: bool) {
+        self.keyboard_incomplete.store(!complete, Relaxed);
+    }
 }
 
 const NO_SESSION: &str = "Abra o programa dentro da sua sessão gráfica do Mac.";
@@ -61,6 +70,15 @@ const INPUT_UNVERIFIED: &str = "O macOS não informa se a permissão do teclado 
     ele funcionar só em parte, abra Ajustes do Sistema > Privacidade e Segurança > Ignorar a \
     Proteção do Sistema e dos Apps (System & App Protection Override) e confira se este programa \
     está com Ignorar Proteções do Sistema (Bypass ou Override System Protections).";
+
+const INCOMPLETE_SPLIT: &str = "O teclado chegou incompleto na última vez. Abra Ajustes do Sistema > \
+    Privacidade e Segurança > Ignorar a Proteção do Sistema e dos Apps (System & App Protection \
+    Override) e escolha Ignorar Proteções do Sistema (Bypass ou Override System Protections) para \
+    este programa. Com Escolher Apps, parte das teclas não chega.";
+
+const INCOMPLETE: &str = "O teclado chegou incompleto na última vez. Em Ajustes do Sistema > \
+    Privacidade e Segurança > Acessibilidade (no macOS 27, Controle do Dispositivo e Acesso a \
+    Dados), desligue e ligue este programa, e feche outros programas que mudam o teclado.";
 
 const SCREEN: &str = "Abra Ajustes do Sistema > Privacidade e Segurança > Gravação do Áudio do \
     Sistema e da Tela e ligue este programa.";
@@ -84,10 +102,12 @@ impl<P: Probe> Diagnoser<P> {
         let missing = match self.probe.input() {
             Access::Granted => {
                 self.memory.input_granted.store(true, Relaxed);
-                return if split {
-                    (Availability::Unverified, Some(INPUT_UNVERIFIED))
-                } else {
-                    (Availability::Granted, None)
+                let incomplete = self.memory.keyboard_incomplete.load(Relaxed);
+                return match (incomplete, split) {
+                    (true, true) => (Availability::Unverified, Some(INCOMPLETE_SPLIT)),
+                    (true, false) => (Availability::Unverified, Some(INCOMPLETE)),
+                    (false, true) => (Availability::Unverified, Some(INPUT_UNVERIFIED)),
+                    (false, false) => (Availability::Granted, None),
                 };
             }
             _ if self.memory.input_granted.load(Relaxed) => Availability::Revoked,
@@ -281,6 +301,28 @@ mod tests {
                     assert!(help.contains(part), "{part}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn captura_incompleta_muda_o_aviso_ate_o_teclado_chegar() {
+        for (version, place) in [
+            (Version(27, 3), "Override System Protections"),
+            (Version(27, 2), "Acessibilidade"),
+        ] {
+            let memory = Arc::new(Memory::default());
+            let d = Diagnoser::new(Fake::new(version, Access::Granted), Arc::clone(&memory));
+            let before = d.check(Function::Control);
+            memory.keyboard(false);
+            let c = d.check(Function::Control);
+            assert_eq!(c.availability, Availability::Unverified);
+            let help = c.help.expect("sem aviso");
+            assert!(
+                help.contains("incompleto") && help.contains(place),
+                "{help}"
+            );
+            memory.keyboard(true);
+            assert_eq!(d.check(Function::Control), before);
         }
     }
 

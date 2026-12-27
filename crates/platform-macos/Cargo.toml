@@ -13,10 +13,55 @@ kkvm-input-map.workspace = true
 kkvm-platform.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGSession", "CGWindow"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo"] }
-objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "hidsystem"] }
+block2 = { version = "0.6.2", default-features = false, features = ["std"] }
+objc2 = { version = "0.6.4", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSEvent",
+    "NSGraphicsContext",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSWorkspace",
+    "objc2-core-graphics",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "CFDictionary",
+    "CFMachPort",
+    "CFNumber",
+    "CFRunLoop",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "CGSession",
+    "CGWindow",
+    "libc",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "NSGeometry",
+    "NSNotification",
+    "NSOperation",
+    "NSProcessInfo",
+    "NSString",
+] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "hidsystem", "libc"] }
+
+[dev-dependencies]
+kkvm-guard.workspace = true
+kkvm-receiver.workspace = true
+kkvm-wire.workspace = true
 
 [lints]
 workspace = true

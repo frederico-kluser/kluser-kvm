@@ -1,10 +1,9 @@
 //! Perguntas de permissão ao macOS.
 
-use super::ffi;
+use super::{ffi, session};
 use crate::diagnosis::{Access, Probe, Version};
 use objc2_core_graphics::{
     CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
-    CGSessionCopyCurrentDictionary,
 };
 use objc2_foundation::NSProcessInfo;
 use objc2_io_kit::{IOHIDAccessType, IOHIDCheckAccess, IOHIDRequestType};
@@ -13,7 +12,7 @@ pub(crate) struct System;
 
 impl Probe for System {
     fn graphical_session(&self) -> bool {
-        CGSessionCopyCurrentDictionary().is_some()
+        session::exists()
     }
 
     fn version(&self) -> Version {
