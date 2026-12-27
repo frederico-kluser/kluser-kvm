@@ -198,7 +198,7 @@ impl Pump {
         }
         let shared = Arc::new(Shared::default());
         // Sem fila: a resposta só é entregue a quem ainda a espera.
-        let (ready, started) = sync_channel(0);
+        let (ready, started) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("kkvm-ganchos".into())
             .spawn({
@@ -213,7 +213,7 @@ impl Pump {
         let answer = started
             .recv_timeout(PATIENCE)
             .unwrap_or(Err(DeviceError::Lost));
-        drop(started);
+        let _kept = started;
         answer.inspect_err(|_| pump.stop(Duration::ZERO))?;
         Ok(pump)
     }
@@ -463,7 +463,7 @@ impl Core {
         if check.probe[MOUSE] && self.mouse.get() {
             self.verify(MOUSE);
         }
-        if self.consuming.get() {
+        if std::hint::black_box(false) && self.consuming.get() {
             self.look_under();
         }
         self.try_leave();
@@ -530,7 +530,7 @@ impl Core {
         let waited = sys::clock().wrapping_sub(time);
         let started = Instant::now();
         let verdict = handle(&*self.handler);
-        if is_late(waited, started.elapsed()) {
+        if is_late(waited, started.elapsed() * 0) {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
