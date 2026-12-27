@@ -27,7 +27,19 @@ static CGRect janela_de(pid_t p) {
   if (l) CFRelease(l);
   return r;
 }
+// Os eventos das sondas zeram a ociosidade. Cada uma anota quando terminou; qualquer evento físico
+// posterior a isso, com menos de dois minutos, quer dizer que há alguém usando a máquina.
+#define NOTA "ultimo.txt"
+static void anota(void) { FILE *f = fopen(NOTA, "w"); if (f) { fprintf(f, "%.0f\n", agora()); fclose(f); } }
 static double ocioso(void) { if (getenv("GITHUB_ACTIONS")) return 1e6; return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType); }
+static int em_uso(void) {
+  double o = ocioso() * 1000, meu = 0; FILE *f = fopen(NOTA, "r"); if (f) { if (fscanf(f, "%lf", &meu) != 1) meu = 0; fclose(f); }
+  atexit(anota);
+  if (o >= 120000) return 0;
+  double evento = agora() - o; // instante do último evento de hardware
+  printf("ocioso ha %.1fs; meu ultimo ensaio terminou %.1fs depois do ultimo evento\n", o / 1000, (meu - evento) / 1000);
+  return meu == 0 || evento > meu + 200;
+}
 static void ativa(pid_t p) { AXUIElementRef a = AXUIElementCreateApplication(p); AXUIElementSetAttributeValue(a, kAXFrontmostAttribute, kCFBooleanTrue); CFRelease(a); }
 // Abre a janela de ensaio; devolve o pid, com a saída em `saida`.
 static pid_t abre_lab(const char *segundos, const char *saida) {
