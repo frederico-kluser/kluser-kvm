@@ -69,7 +69,7 @@ jobs:
         if: "!cancelled() && runner.os != 'Linux'"
         run: >-
           cargo clippy --locked --all-targets --keep-going -p kkvm-agent-app -p kkvm-desktop
-          -p kkvm-lab-window -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
+          -p kkvm-lab-window -p kkvm-media-macos -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
       # Lado a lado, como instalados: o processo de entrada nasce, consulta o sistema e responde.
       - name: Diagnóstico pelos programas de verdade
         if: "!cancelled()"
