@@ -353,6 +353,9 @@ fn cerca_da_rede_local() {
     let open = |a: &str| Fence::Open.allows(a.parse().expect("endereço"));
     assert!(open("8.8.8.8:5000") && open("[2001:db8::1]:40000"));
     assert!(!open("127.0.0.1:5000") && !open("8.8.8.8:80") && !open("224.0.0.1:5000"));
+    let relayed = Fence::Relayed(Box::new(Fence::Open));
+    let relayed = |a: &str| relayed.allows(a.parse().expect("endereço"));
+    assert!(relayed("8.8.8.8:5000") && !relayed("8.8.8.8:80") && !relayed("127.0.0.1:5000"));
     // Prefixos extremos não estouram a conta.
     let all = Subnet {
         address: "10.0.0.1".parse().expect("ip"),
