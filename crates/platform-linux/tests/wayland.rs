@@ -104,7 +104,11 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         let receive = diagnosis.check(Function::Receive);
         assert_eq!(receive.availability, Availability::Unverified);
         assert_eq!(receive.backend, Some(Backend::Portal { version: 2 }));
-        assert_eq!(receive.limitations, [Limitation::LocalStateUnknown]);
+        assert_eq!(
+            receive.limitations,
+            [Limitation::LocalStateUnknown, Limitation::StopByButton],
+            "o atalho ajuda, mas não é uma promessa"
+        );
         for function in [Function::Control, Function::Receive] {
             assert_eq!(diagnosis.request(function), diagnosis.check(function));
         }
@@ -170,6 +174,49 @@ fn sem_portal_que_sirva_a_funcao_nao_existe_e_isso_e_explicado() {
         Missing::PortalInterface,
     );
     without(pointer_only, Function::Receive, Missing::PortalInterface);
+}
+
+/// Até o 48, o GNOME só devolve a entrada se o portal responder. Se ele travasse, a tecla de saída não
+/// devolveria nada.
+#[test]
+fn gnome_que_nao_devolve_sozinho_so_recebe() {
+    for (version, controls) in [("46.3", false), ("", false), ("49.0", true), ("50.1", true)] {
+        let script = Script {
+            gnome: Some(version),
+            ..Script::default()
+        };
+        let Some(desktop) = Desktop::start(script) else {
+            return;
+        };
+        let platform = desktop.platform();
+        let diagnosis = platform.diagnosis();
+        let control = diagnosis.check(Function::Control);
+        if controls {
+            assert_eq!(control.availability, Availability::Unverified, "{version}");
+        } else {
+            assert_eq!(
+                control.availability,
+                Availability::Unavailable(Missing::SystemVersion),
+                "{version}"
+            );
+            assert!(control.help.unwrap().contains("GNOME") && control.backend.is_none());
+        }
+        let refused = platform.capture().err();
+        let expected = (!controls).then_some(DeviceError::Unsupported);
+        assert_eq!(refused, expected, "{version}");
+        let receive = diagnosis.check(Function::Receive);
+        assert_eq!(receive.availability, Availability::Unverified, "{version}");
+        drop(injector(&desktop));
+    }
+    // Um desktop que se declara GNOME e não diz a versão.
+    let Some(desktop) = Desktop::start(Script::default()) else {
+        return;
+    };
+    let platform = kkvm_platform_linux::open(Environment {
+        desktop: Some("ubuntu:GNOME".into()),
+        ..desktop.environment()
+    });
+    assert_eq!(platform.capture().err(), Some(DeviceError::Unsupported));
 }
 
 /// O programa desiste do diagnóstico em 15 s. Um portal mudo não pode gastar o prazo dele uma vez por
@@ -821,7 +868,10 @@ fn aplica_teclado_e_mouse_sem_pedir_tela() {
         "só teclado e ponteiro foram pedidos"
     );
     assert_eq!(injector.repeat(), RepeatOwner::System);
-    assert_eq!(injector.limitations(), [Limitation::LocalStateUnknown]);
+    assert_eq!(
+        injector.limitations(),
+        [Limitation::LocalStateUnknown, Limitation::StopByButton]
+    );
     assert_eq!(injector.held_locally(A), None);
 
     injector.key(SHIFT, Phase::Down, false).unwrap();
@@ -922,7 +972,11 @@ fn sem_posicao_absoluta_o_movimento_e_so_relativo() {
     assert!(injector.monitors().is_empty());
     assert_eq!(
         injector.limitations(),
-        [Limitation::LocalStateUnknown, Limitation::RelativeOnly]
+        [
+            Limitation::LocalStateUnknown,
+            Limitation::StopByButton,
+            Limitation::RelativeOnly
+        ]
     );
     assert_eq!(injector.move_to(0, 0, 0), Err(InjectError::Rejected));
     injector.move_by(256, 0).unwrap();
@@ -1133,26 +1187,24 @@ fn atalho_global_para_o_controle() {
     );
     let (sink, seen) = witness();
     watch.start(sink).unwrap();
-    desktop.shortcut(true);
-    desktop.shortcut(false);
-    for phase in [Phase::Down, Phase::Up] {
-        assert_eq!(
-            seen.recv_timeout(apoio::PATIENCE),
-            Ok(Local::Key(F8, phase))
-        );
+    // O portal não diz a tecla. Quem recebe não precisa adivinhar: um aperto é uma parada, e soltar
+    // não é nada.
+    for _ in 0..2 {
+        desktop.shortcut(true);
+        desktop.shortcut(false);
+        assert_eq!(seen.recv_timeout(apoio::PATIENCE), Ok(Local::Stop));
     }
     watch.stop();
     desktop.shortcut(true);
+    desktop.shortcut(false);
     // Trocar a tecla nas configurações do sistema não atrapalha.
     desktop.signal(SHORTCUTS, "ShortcutsChanged", |session| {
         (session, shortcut("parar", "Ctrl+Pausa"))
     });
     let (sink, seen_again) = witness();
     watch.start(sink).unwrap();
-    desktop.shortcut(false);
-    until("sinais na ordem", || {
-        seen_again.try_iter().last() == Some(Local::Key(F8, Phase::Up))
-    });
+    desktop.shortcut(true);
+    assert_eq!(seen_again.recv_timeout(apoio::PATIENCE), Ok(Local::Stop));
     assert!(
         seen.try_iter().next().is_none(),
         "parada, não conta mais nada"
@@ -1346,6 +1398,7 @@ fn um_computador_controla_o_outro() {
     b.exits();
 }
 
+/// Vale para qualquer tecla de saída: a de quem recebe aqui é outra, F9, e o atalho encerra assim mesmo.
 #[test]
 fn quem_recebe_para_pelo_atalho_global() {
     let (Some(near), Some(far)) = (

@@ -13,7 +13,7 @@ use kkvm_platform::{Limitation, Platform};
 use kkvm_session::Role;
 use kkvm_wire::PointerMode;
 
-use super::{F8, PATIENCE, until};
+use super::{F8, F9, PATIENCE, until};
 
 /// Cadência dos sinais de vida do painel, bem abaixo do prazo em que a vigia o dá por morto.
 const BEAT: Duration = Duration::from_millis(50);
@@ -141,6 +141,8 @@ fn listen(mut input: PipeReader, panel: &Sender<Event>, peer: &Sender<Order>) {
 
 /// Dois computadores ligados. Quem recebe já pode receber; `rehearse` ensaia a tecla de saída em
 /// quem controla, e `cross` faz o que mais a pessoa precisar fazer para começar.
+///
+/// Cada um tem a própria tecla de saída: F8 em quem controla, F9 em quem recebe.
 pub fn controlling(
     near: Box<dyn Platform>,
     far: Box<dyn Platform>,
@@ -153,11 +155,11 @@ pub fn controlling(
         let orders = Arc::clone(&to.orders);
         std::thread::spawn(move || packets.iter().all(|order| send(&orders, &order)));
     }
-    for (agent, role) in [(&near, Role::Controller), (&far, Role::Receiver)] {
+    for (agent, role, key) in [(&near, Role::Controller, F8), (&far, Role::Receiver, F9)] {
         agent.order(Order::Open(Opening {
             role,
             generation: 1,
-            key: F8,
+            key,
         }));
     }
     far.prepared();

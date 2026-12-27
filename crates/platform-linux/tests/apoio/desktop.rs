@@ -30,6 +30,7 @@ use super::{PATIENCE, missing};
 
 const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
+const SHELL: &str = "/org/gnome/Shell";
 
 pub const CAPTURE: &str = "InputCapture";
 pub const REMOTE: &str = "RemoteDesktop";
@@ -95,6 +96,12 @@ impl Bus {
         })
     }
 
+    /// Queda abrupta.
+    pub fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
     /// Para o barramento sem fechá-lo, como em um sistema travado, até descartar a guarda.
     pub fn freeze(&self) -> Frozen {
         let process = self.child.id();
@@ -142,6 +149,8 @@ pub struct Script {
     pub capture: Option<u32>,
     pub remote: Option<u32>,
     pub shortcuts: Option<u32>,
+    /// Versão do GNOME por trás do portal. Vazia quando ele não a diz, e `None` em outro desktop.
+    pub gnome: Option<&'static str>,
     /// Dispositivos anunciados.
     pub offered: u32,
     pub answer: Answer,
@@ -168,6 +177,7 @@ impl Default for Script {
             capture: Some(2),
             remote: Some(2),
             shortcuts: Some(1),
+            gnome: None,
             offered: BOTH,
             answer: Answer::Grant(BOTH),
             zones: vec![(1_920, 1_080, 0, 0)],
@@ -395,6 +405,13 @@ async fn open(address: &str, desk: &Arc<Desk>) -> zbus::Result<Connection> {
     if desk.script.shortcuts.is_some() {
         builder = builder.serve_at(PATH, Shortcuts(Arc::clone(desk)));
     }
+    if let Some(version) = desk.script.gnome {
+        builder = builder.name("org.gnome.Mutter.InputCapture");
+        if !version.is_empty() {
+            let shell = Shell(version);
+            builder = builder.name("org.gnome.Shell").serve_at(SHELL, shell);
+        }
+    }
     let portal = builder.build().await?;
     let names = DBusProxy::new(&portal).await?;
     let mut owners = names.receive_name_owner_changed().await?;
@@ -544,6 +561,16 @@ fn number(options: &Options, key: &str) -> Option<u32> {
     match options.get(key).map(|value| &**value) {
         Some(Variant::U32(number)) => Some(*number),
         _ => None,
+    }
+}
+
+struct Shell(&'static str);
+
+#[interface(name = "org.gnome.Shell")]
+impl Shell {
+    #[zbus(property)]
+    async fn shell_version(&self) -> &str {
+        self.0
     }
 }
 

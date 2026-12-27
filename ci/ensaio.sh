@@ -1,181 +1,113 @@
 #!/usr/bin/env bash
-# Sondagem descartável do runner. Termina sempre com erro para o resto do CI não rodar.
+# Correções do #6: compila, testa e mostra que cada teste novo falha sem a correção dele.
 set -uo pipefail
+bash ci/dependencias-linux.sh > /dev/null
+cargo clippy -p kkvm-platform-linux -p kkvm-agent -p kkvm-ui --all-targets --locked -- -D warnings 2>&1 | grep -v "Compiling\|Checking\|Download" | head -300
+[ "${PIPESTATUS[0]}" = 0 ] || exit 1
+cargo test -p kkvm-platform-linux --locked --test x11 --test wayland --test x11_completo --lib 2>&1 | grep -v "Compiling\|Download" | tee "$SAIDA/testes.txt" | tail -400
+echo "== fim dos testes: ${PIPESTATUS[0]}"
 
-say() { echo; echo "##### $* [$(date +%H:%M:%S)]"; }
-
-say maquina
-uname -r; nproc; free -m | head -2; id
-ls -l /dev/dri /dev/udmabuf /dev/kvm 2>&1
-modinfo -F filename vgem vkms udmabuf 2>&1
-ls /lib/modules/"$(uname -r)"/kernel/drivers/gpu/drm 2>&1 | head -60
-apt-cache policy linux-modules-extra-"$(uname -r)" 2>/dev/null | head -4
-
-say instalar
-sudo apt-get update -qq
-t=$SECONDS
-sudo apt-get install -y -qq --no-install-recommends \
-  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev >/dev/null 2>&1; echo "dev $? $((SECONDS-t)) s"
-t=$SECONDS
-sudo apt-get install -y -qq --no-install-recommends \
-  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-  gstreamer1.0-libav gstreamer1.0-pipewire gstreamer1.0-tools >/dev/null 2>&1; echo "gst $? $((SECONDS-t)) s"
-t=$SECONDS
-sudo apt-get install -y -qq --no-install-recommends \
-  pipewire pipewire-bin wireplumber xdg-desktop-portal-wlr xdg-desktop-portal sway dbus-daemon python3-gi \
-  gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gir1.2-glib-2.0 >/dev/null 2>&1; echo "sessao $? $((SECONDS-t)) s"
-for p in gnome-shell xdg-desktop-portal-gnome mutter-common libmutter-18-dev libpipewire-0.3-dev clang libclang-dev; do
-  printf '%s: ' "$p"; apt-get install -s --no-install-recommends "$p" 2>/dev/null | grep -c '^Inst'
-  apt-get install --no-install-recommends --assume-no "$p" 2>/dev/null | grep -i 'disk space\|download size\|Space needed'
-done
-dpkg -l | grep -E 'gstreamer|libx264|openh264|libav(codec|util)|pipewire|wireplumber|sway|wlr|xdg-desktop' | awk '{print $2,$3}'
-which gcc clang cc pkg-config; pkg-config --modversion gstreamer-1.0 gstreamer-video-1.0 gstreamer-app-1.0
-
-say elementos
-time gst-inspect-1.0 >/dev/null 2>&1
-time gst-inspect-1.0 >/dev/null 2>&1
-for e in x264enc openh264enc vah264enc vah264lpenc vapostproc nvh264enc vp8enc avdec_h264 openh264dec vah264dec \
-  nvh264dec vp8dec pipewiresrc pipewiresink videoconvertscale h264parse waylandsink avdec_vp8; do
-  if gst-inspect-1.0 --exists "$e"; then echo "tem $e"; else echo "sem $e"; fi
-done
-gst-inspect-1.0 videoconvertscale | grep -A6 -E 'n-threads|method|matrix-mode|primaries-mode|chroma-mode' | head -60
-gst-inspect-1.0 avdec_h264 | grep -A4 -E 'max-threads|output-corrupt|thread-type|min-force|qos|std-compliance|direct-rendering|lowres' | head -60
-gst-inspect-1.0 vp8enc | grep -A3 -E 'deadline|cpu-used|end-usage|target-bitrate|keyframe-m|lag-in|threads|buffer-|error-res|undershoot|overshoot|dropframe|token|static-t|max-intra' | head -90
-
-say velocidade
-for f in "x264enc tune=zerolatency speed-preset=superfast bitrate=8000 key-int-max=100000 bframes=0" \
-  "x264enc tune=zerolatency speed-preset=veryfast bitrate=8000 key-int-max=100000 bframes=0" \
-  "x264enc tune=zerolatency speed-preset=ultrafast bitrate=8000 key-int-max=100000 bframes=0" \
-  "openh264enc bitrate=8000000 complexity=low usage-type=screen rate-control=bitrate gop-size=100000" \
-  "openh264enc bitrate=8000000 complexity=low rate-control=bitrate gop-size=100000 multi-thread=4" \
-  "vp8enc deadline=1 cpu-used=8 threads=4 end-usage=cbr target-bitrate=8000000 keyframe-max-dist=100000"; do
-  echo "--- $f"
-  timeout 90 gst-launch-1.0 -q videotestsrc num-buffers=300 pattern=smpte ! \
-    video/x-raw,format=I420,width=1920,height=1080,framerate=60/1 ! queue max-size-buffers=2 ! $f ! fakesink sync=false 2>&1 | tail -2
-  s=$(date +%s%N); timeout 90 gst-launch-1.0 -q videotestsrc num-buffers=300 pattern=smpte ! \
-    video/x-raw,format=I420,width=1920,height=1080,framerate=60/1 ! $f ! fakesink sync=false >/dev/null 2>&1
-  e=$(date +%s%N); echo "$(( (e-s)/300000 )) us por quadro, com a origem"
-done
-for n in 1 2 4; do for m in bilinear nearest-neighbour; do
-  s=$(date +%s%N); gst-launch-1.0 -q videotestsrc num-buffers=300 pattern=smpte ! \
-    video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! \
-    videoconvertscale n-threads=$n method=$m ! video/x-raw,format=NV12,colorimetry=bt709 ! fakesink sync=false >/dev/null 2>&1
-  e=$(date +%s%N); echo "BGRx para NV12, $n threads, $m: $(( (e-s)/300000 )) us com a origem"
-done; done
-s=$(date +%s%N); gst-launch-1.0 -q videotestsrc num-buffers=300 pattern=smpte ! \
-  video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! fakesink sync=false >/dev/null 2>&1
-e=$(date +%s%N); echo "so a origem BGRx: $(( (e-s)/300000 )) us"
-
-say portal
-R=$(mktemp -d); mkdir -p "$R"/{run,config/sway,config/xdg-desktop-portal,config/xdg-desktop-portal-wlr,home}; chmod 700 "$R/run"
-cat >"$R/config/sway/config" <<'CFG'
-output HEADLESS-1 resolution 1280x720 position 0,0 scale 1
-default_border none
-CFG
-printf '[preferred]\ndefault=wlr\n' >"$R/config/xdg-desktop-portal/portals.conf"
-printf '[screencast]\nchooser_type=simple\nchooser_cmd=echo HEADLESS-1\n' >"$R/config/xdg-desktop-portal-wlr/config"
-cat >"$R/portal.py" <<'PY'
-import sys, time, os
-import gi
-gi.require_version("Gst", "1.0"); gi.require_version("GstApp", "1.0")
-from gi.repository import Gio, GLib, Gst, GstApp
-Gst.init(None)
-bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-me = bus.get_unique_name()[1:].replace(".", "_")
-loop = GLib.MainLoop()
-P, O = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
-SC = "org.freedesktop.portal.ScreenCast"
-count = 0
-def request(method, sig, *args, **options):
-    global count
-    count += 1
-    token = f"t{count}"
-    path = f"/org/freedesktop/portal/desktop/request/{me}/{token}"
-    result = []
-    def heard(c, s, o, i, m, p):
-        result.append(p.unpack()); loop.quit()
-    sub = bus.signal_subscribe(P, "org.freedesktop.portal.Request", "Response", path, None, 0, heard)
-    options["handle_token"] = GLib.Variant("s", token)
-    bus.call_sync(P, O, SC, method, GLib.Variant(sig, (*args, options)), None, 0, 20000)
-    GLib.timeout_add_seconds(20, loop.quit)
-    loop.run()
-    bus.signal_unsubscribe(sub)
-    print(method, result, flush=True)
-    return result[0]
-for prop in ("version", "AvailableSourceTypes", "AvailableCursorModes"):
-    v = bus.call_sync(P, O, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (SC, prop)), None, 0, 20000)
-    print(prop, v.unpack(), flush=True)
-code, r = request("CreateSession", "(a{sv})", session_handle_token=GLib.Variant("s", "s1"))
-session = r["session_handle"]
-t = time.monotonic()
-request("SelectSources", "(oa{sv})", session, types=GLib.Variant("u", 1), cursor_mode=GLib.Variant("u", 2))
-code, r = request("Start", "(osa{sv})", session, "")
-print("escolha em", round(time.monotonic() - t, 3), "s")
-node, props = r["streams"][0]
-fds = bus.call_with_unix_fd_list_sync(P, O, SC, "OpenPipeWireRemote", GLib.Variant("(oa{sv})", (session, {})), None, 0, 20000, None)
-fd = fds[1].get(0)
-f = Gst.DeviceProviderFactory.find("pipewiredeviceprovider")
-prov = f.get()
-prov.set_property("fd", fd)
-print("provedor", prov.start())
-for d in prov.get_devices():
-    print("no", d.get_property("id"), d.get_property("serial"), d.get_device_class(), d.get_properties().to_string()[:1500])
-    print("  caps", d.get_caps().to_string()[:600] if d.get_caps() else None)
-serial = [d.get_property("serial") for d in prov.get_devices()][0]
-pipe = Gst.parse_launch(
-    f"pipewiresrc name=s fd={fd} target-object={serial} on-disconnect=none min-buffers=4 "
-    "stream-properties=p,node.dont-fallback=true,node.dont-move=true ! "
-    "video/x-raw,format={BGRx,BGRA,RGBx,RGBA},max-framerate=[1/1,60/1] ! appsink name=a sync=false max-buffers=1 drop=true")
-pipe.set_state(Gst.State.PLAYING)
-a = pipe.get_by_name("a")
-begin = time.monotonic(); n = 0; first = None; caps = None; ages = []
-while time.monotonic() - begin < 4:
-    s = a.try_pull_sample(200 * Gst.MSECOND)
-    if s is None: continue
-    if first is None:
-        first = time.monotonic() - begin; caps = s.get_caps().to_string()
-        b = s.get_buffer(); print("memoria", b.n_memory(), [b.peek_memory(i).allocator.mem_type if b.peek_memory(i).allocator else None for i in range(b.n_memory())])
-    ages.append(time.monotonic_ns() - s.get_buffer().pts)
-    n += 1
-ages.sort()
-print("primeiro em", first, "quadros", n, "caps", caps)
-print("idade ao chegar, ms: mediana", ages[len(ages)//2]/1e6 if ages else None, "maior", ages[-1]/1e6 if ages else None)
-m = pipe.get_bus().pop_filtered(Gst.MessageType.ERROR)
-print("erro", m.parse_error() if m else None)
-gone = []
-bus.signal_subscribe(P, "org.freedesktop.portal.Session", "Closed", session, None, 0, lambda *x: gone.append(time.monotonic()))
-print("desligando a saida", flush=True)
-t = time.monotonic()
-os.system("swaymsg output HEADLESS-1 unplug || swaymsg output HEADLESS-1 disable")
-while time.monotonic() - t < 5 and not gone:
-    GLib.MainContext.default().iteration(False); time.sleep(0.01)
-print("sessao fechada", round(gone[0]-t, 3) if gone else "nunca")
-m = pipe.get_bus().pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
-print("depois, no barramento do gst:", m.type if m else None, m.parse_error() if m and m.type == Gst.MessageType.ERROR else "")
-print("aparelhos", [d.get_property("id") for d in prov.get_devices()])
+cat > "$RUNNER_TEMP/mutar.py" <<'PY'
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path, encoding='utf-8').read()
+assert text.count(old) == 1, (path, text.count(old), old)
+open(path, 'w', encoding='utf-8').write(text.replace(old, new))
 PY
-export HOME="$R/home" XDG_RUNTIME_DIR="$R/run" XDG_CONFIG_HOME="$R/config" XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland \
-  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 LIBSEAT_BACKEND=noop
-cat >"$R/tudo.sh" <<'SH'
-set -x
-pipewire >"$HOME/pipewire.log" 2>&1 &
-sleep 0.5; wireplumber >"$HOME/wireplumber.log" 2>&1 &
-sway -c "$XDG_CONFIG_HOME/sway/config" -d >"$HOME/sway.log" 2>&1 &
-for i in $(seq 50); do ls "$XDG_RUNTIME_DIR"/wayland-1 >/dev/null 2>&1 && break; sleep 0.1; done
-ls "$XDG_RUNTIME_DIR"
-export WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.* | head -1)
-swaymsg -t get_outputs | head -30
-/usr/libexec/xdg-desktop-portal-wlr -l DEBUG >"$HOME/wlr.log" 2>&1 &
-sleep 1; /usr/libexec/xdg-desktop-portal -v >"$HOME/portal.log" 2>&1 &
-sleep 1
-gst-launch-1.0 -q videotestsrc pattern=ball ! video/x-raw,width=1280,height=720,framerate=60/1 ! waylandsink >"$HOME/janela.log" 2>&1 &
-sleep 2
-timeout 90 python3 "$1/portal.py"
-echo "saida $?"
-wpctl status | head -60
-kill $(jobs -p)
-SH
-timeout 200 dbus-run-session -- bash "$R/tudo.sh" "$R" 2>&1
-for l in portal wlr sway wireplumber pipewire janela; do echo "--- $l"; tail -n 45 "$R/home/$l.log"; done
-say fim
-exit 0
+C=crates/platform-linux/src
+sem() { # nome, arquivo, trecho, troca, alvo (--test x11), testes...
+  local nome=$1 arquivo=$2 velho=$3 novo=$4 alvo=$5; shift 5
+  cp "$arquivo" "$RUNNER_TEMP/original"
+  if python3 "$RUNNER_TEMP/mutar.py" "$arquivo" "$velho" "$novo"; then
+    for teste in "$@"; do
+      timeout 300 cargo test -p kkvm-platform-linux --locked $alvo -- --exact "$teste" > "$RUNNER_TEMP/saida.txt" 2>&1
+      local fim=$?
+      echo "MUTANTE $nome | $teste | fim $fim | $(grep -E '^error|panicked|test result|não chegou|assert' -A1 "$RUNNER_TEMP/saida.txt" | head -6 | tr '\n' ' ' | cut -c1-420)"
+    done
+  fi
+  cp "$RUNNER_TEMP/original" "$arquivo"; touch "$arquivo"
+}
+sem "1 sem perguntar ao GNOME" $C/wayland/gnome.rs 'ask(environment, bus).await.unwrap_or(false)' '{ let _ = ask(environment, bus).await; true }' "--test wayland" gnome_que_nao_devolve_sozinho_so_recebe
+sem "2 atalho como F8" $C/wayland/watch.rs 'sink.stop();' 'sink.key(kkvm_platform::KeyUsage::keyboard(0x41), kkvm_platform::Phase::Down);' "--test wayland" quem_recebe_para_pelo_atalho_global atalho_global_para_o_controle
+sem "4 sem ouvir a raiz" $C/x11/capture.rs 'if holding && changed.window == self.hold.link.root' 'if holding && changed.window == NONE' "--test x11" tela_que_muda_de_tamanho_encerra
+sem "5 sem reservar" $C/x11/capture.rs '        for modifiers in EACH_MODIFIERS {
+            grab_key(&self.link, code, modifiers.into())?;
+        }
+        Ok(())' '        let _ = code;
+        Ok(())' "--test x11" tecla_mantida_no_fim_nao_repete_aqui tecla_apertada_no_instante_do_fim_nao_repete_aqui tecla_mantida_quando_a_captura_cai_para_de_repetir
+sem "5 só com ANY" $C/x11/capture.rs '        for modifiers in EACH_MODIFIERS {
+            grab_key(&self.link, code, modifiers.into())?;
+        }
+        Ok(())' '        grab_key(&self.link, code, ModMask::ANY)?;
+        Ok(())' "--test x11" tecla_mantida_no_fim_nao_repete_aqui
+sem "5 sem a reserva tardia" $C/x11/capture.rs 'self.hold.keep(key.detail)?;' '' "--test x11" tecla_apertada_no_instante_do_fim_nao_repete_aqui
+sem "5 sem a cauda depois da queda" $C/x11/capture.rs '            // Falta a cauda das teclas mantidas. Sem conexão ou sem sessão, volta na hora.
+            let _ = self.follow(wake);' '' "--test x11" tecla_mantida_quando_a_captura_cai_para_de_repetir
+sem "5 bloqueio com reservas" $C/x11/capture.rs '    fn surrender(&self) {
+' '    fn surrender(&self) {
+        if true {
+            self.release();
+            return;
+        }
+' "--test x11" bloqueio_troca_e_suspensao_devolvem_o_teclado_e_encerram bloqueio_logo_depois_da_saida_tambem_devolve_o_teclado
+sem "6 pergunta antes" $C/pressed.rs '        if let Some(index) = self' '        if !is_physical()? {
+            return Ok(false);
+        }
+        let is_physical = || Ok::<_, E>(true);
+        if let Some(index) = self' "--test x11" soltura_de_um_teclado_desligado_ainda_chega
+sem "7 pedidos até acabar" $C/x11/inject.rs '        let limit = i64::from(i16::MAX);
+        let pixels = |left: &mut Steps, amount| {
+            let whole = left.take(amount, SUBPIXEL);
+            whole.clamp(-limit, limit) as i16
+        };
+        let [x, y] = &mut self.motion;
+        let (dx, dy) = (pixels(x, dx), pixels(y, dy));
+        if (dx, dy) != (0, 0) {
+            self.fake(MOTION_NOTIFY_EVENT, 1, dx, dy)?;
+        }' '        let mut left = [
+            self.motion[0].take(dx, SUBPIXEL),
+            self.motion[1].take(dy, SUBPIXEL),
+        ];
+        while left != [0, 0] {
+            let step = left.map(|v| v.clamp(-i64::from(i16::MAX), i64::from(i16::MAX)) as i16);
+            self.fake(MOTION_NOTIFY_EVENT, 1, step[0], step[1])?;
+            left = [left[0] - i64::from(step[0]), left[1] - i64::from(step[1])];
+        }' "--test x11" move_o_ponteiro_com_fracao_e_por_monitor
+sem "8 queda do barramento ignorada" $C/session.rs '    while let Some(Ok(message)) = signals.next().await {
+        if leaves(&message, &path) {
+            break;
+        }
+    }
+    Some(())' '    loop {
+        if leaves(&signals.next().await?.ok()?, &path) {
+            return Some(());
+        }
+    }' "--test x11" queda_do_barramento_do_sistema_encerra
+
+# O que o servidor faz com cada grab quando a tela encolhe e ninguém ouve.
+python3 "$RUNNER_TEMP/mutar.py" $C/x11/capture.rs 'if holding && changed.window == self.hold.link.root' 'if holding && changed.window == NONE'
+cat >> crates/platform-linux/tests/x11.rs <<'RS'
+
+#[test]
+fn diagnostico() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    hands.motion(WIDTH, HEIGHT);
+    until("canto", || other.pointer() == (WIDTH - 1, HEIGHT - 1));
+    let (tap, log) = recorder();
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    log.engaged();
+    server.resize(WIDTH / 2, HEIGHT / 2);
+    std::thread::sleep(Duration::from_millis(500));
+    eprintln!(
+        "DIAGNOSTICO teclado {:?}, ponteiro {:?}, avisos {:?}",
+        other.try_keyboard(),
+        other.try_pointer(),
+        log.rest()
+    );
+}
+RS
+cargo test -p kkvm-platform-linux --locked --test x11 -- --exact diagnostico --nocapture 2>&1 | grep -a "DIAGNOSTICO\|error\|test result"

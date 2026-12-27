@@ -1,8 +1,12 @@
 //! Parada física de quem recebe, pelo portal GlobalShortcuts.
 //!
 //! O Wayland não deixa observar o teclado. O que existe é um atalho global que a pessoa aceita, e
-//! pode trocar, em um diálogo do sistema. Por isso só a parada chega aqui, sempre como a mesma
-//! tecla, seja qual for o atalho escolhido. O que a pessoa digita não é percebido.
+//! pode trocar, em um diálogo do sistema. Por isso só a parada chega aqui, sem dizer por qual tecla.
+//! O que a pessoa digita não é percebido.
+//!
+//! É uma ajuda, sem garantia. O compositor soma os modificadores de todos os teclados: enquanto quem
+//! controla segura um deles, o atalho não dispara. E ele também dispara com a mesma tecla vinda de
+//! quem controla. A saída certa é o botão da janela.
 
 use std::convert::Infallible;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -11,15 +15,14 @@ use std::time::Duration;
 
 use ashpd::desktop::Session;
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut, Shortcut, ShortcutsChanged};
-use kkvm_platform::{DeviceError, KeyUsage, LocalSink, LocalWatch, Phase};
+use kkvm_platform::{DeviceError, LocalSink, LocalWatch};
 
 use super::portal::{GLOBAL_SHORTCUTS, Portal, refused};
 use crate::detect::Environment;
 use crate::session;
 use crate::worker::{Quit, Worker};
 
-/// Tecla de parada padrão, sugerida ao sistema e informada a quem observa: F8.
-const STOP: KeyUsage = KeyUsage::keyboard(0x41);
+/// Tecla sugerida ao sistema, a mesma que o programa sugere para sair.
 const TRIGGER: &str = "F8";
 
 /// Quanto a pessoa tem para responder. Quem chama não tem como desistir antes.
@@ -144,9 +147,12 @@ impl Bound {
     async fn follow(&mut self, listener: &Mutex<Listener>) -> Result<Infallible, DeviceError> {
         loop {
             let signal = self.portal.signal().await?;
-            let phase = match signal.header().member().map(|member| member.as_str()) {
-                Some("Activated") => Phase::Down,
-                Some("Deactivated") => Phase::Up,
+            match signal.header().member().map(|member| member.as_str()) {
+                Some("Activated") => {
+                    if let Listener::Sink(sink) = &*lock(listener) {
+                        sink.stop();
+                    }
+                }
                 Some("Closed") => return Err(DeviceError::Lost),
                 Some("ShortcutsChanged") => {
                     let body = signal.body();
@@ -154,12 +160,8 @@ impl Bound {
                     if !changed.is_ok_and(|changed| triggers(changed.shortcuts())) {
                         return Err(DeviceError::Lost);
                     }
-                    continue;
                 }
-                _ => continue,
-            };
-            if let Listener::Sink(sink) = &*lock(listener) {
-                sink.key(STOP, phase);
+                _ => {}
             }
         }
     }

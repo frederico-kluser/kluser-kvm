@@ -19,7 +19,8 @@ const MANAGER: &str = "/org/freedesktop/login1";
 const USER: &str = "/org/freedesktop/login1/user/self";
 
 /// Termina quando a sessão deixa de ser da pessoa: bloqueada, trocada ou prestes a suspender. Se já
-/// começa assim, termina na hora. Sem logind, nunca termina.
+/// começa assim, termina na hora. Termina também se o barramento cai depois disso, porque ninguém mais
+/// avisaria. Sem logind, nunca termina.
 pub(crate) async fn away(system_bus: Option<&str>) {
     if let Some(address) = system_bus
         && watch(address).await.is_some()
@@ -67,12 +68,12 @@ async fn watch(address: &str) -> Option<()> {
     if !active || locked {
         return Some(());
     }
-    loop {
-        let message = signals.next().await?.ok()?;
+    while let Some(Ok(message)) = signals.next().await {
         if leaves(&message, &path) {
-            return Some(());
+            break;
         }
     }
+    Some(())
 }
 
 /// Se o sinal tira a sessão `session` da pessoa.

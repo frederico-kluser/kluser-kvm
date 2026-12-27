@@ -112,6 +112,21 @@ impl Devices {
         }
         Ok(held)
     }
+
+    fn find(&self, id: DeviceId) -> Option<usize> {
+        self.physical.iter().position(|device| device.id == id)
+    }
+
+    /// Um dispositivo recém-ligado pode falar antes do aviso de mudança: na dúvida, pergunta.
+    fn is_physical(&mut self, link: &Link, id: DeviceId) -> Result<bool, Fault> {
+        if self.synthetic.contains(&id) {
+            return Ok(false);
+        }
+        if self.find(id).is_none() {
+            *self = Self::read(link)?;
+        }
+        Ok(self.find(id).is_some())
+    }
 }
 
 /// O que está pressionado, um bit por código.
@@ -299,8 +314,9 @@ impl Observer {
                 }
             }
             Event::XinputRawKeyRelease(e) => {
-                if let (true, Ok(code)) = (self.is_physical(e.sourceid)?, u8::try_from(e.detail))
-                    && self.keys.up(e.sourceid, e.detail)
+                let is_physical = || self.devices.is_physical(&self.link, e.sourceid);
+                if let Ok(code) = u8::try_from(e.detail)
+                    && self.keys.up(e.sourceid, e.detail, is_physical)?
                 {
                     sink(Physical::Key {
                         code,
@@ -334,10 +350,10 @@ impl Observer {
                 }
             }
             Event::XinputRawButtonRelease(e) => {
+                let is_physical = || self.devices.is_physical(&self.link, e.sourceid);
                 if !matches!(e.detail, 4..=7)
-                    && self.is_physical(e.sourceid)?
                     && let Ok(code) = u8::try_from(e.detail)
-                    && self.buttons.up(e.sourceid, e.detail)
+                    && self.buttons.up(e.sourceid, e.detail, is_physical)?
                 {
                     sink(Physical::Button {
                         code,
@@ -349,7 +365,7 @@ impl Observer {
                 if !self.is_physical(e.sourceid)? {
                     return Ok(());
                 }
-                let Some(device) = self.find(e.sourceid) else {
+                let Some(device) = self.devices.find(e.sourceid) else {
                     return Ok(());
                 };
                 // `axisvalues` já traz a aceleração configurada pela pessoa.
@@ -377,18 +393,7 @@ impl Observer {
         Ok(())
     }
 
-    fn find(&self, id: DeviceId) -> Option<usize> {
-        self.devices.physical.iter().position(|d| d.id == id)
-    }
-
-    /// Um dispositivo recém-ligado pode falar antes do aviso de mudança: na dúvida, pergunta.
     fn is_physical(&mut self, id: DeviceId) -> Result<bool, Fault> {
-        if self.devices.synthetic.contains(&id) {
-            return Ok(false);
-        }
-        if self.find(id).is_none() {
-            self.devices = Devices::read(&self.link)?;
-        }
-        Ok(self.find(id).is_some())
+        self.devices.is_physical(&self.link, id)
     }
 }
