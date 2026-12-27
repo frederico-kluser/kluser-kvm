@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use kkvm_lab::Samples;
 
 use crate::lab::Side;
-use crate::network::{A, Block, HOMES, Nat, SERVER, SPARE, call, count, home, ip};
+use crate::network::{A, Block, HOMES, Nat, SERVER, SPARE, call, count, home, ip, ipv6};
 use crate::relay::{Authority, NAME, Server, log_tail};
 use crate::talk::{Command, End, Event, Order, Relay, Traffic};
 
@@ -327,7 +327,12 @@ impl Lab {
             let mut session = Session::start(APART, both(order(Some(lab.all()))))?;
             session.through(BY_UDP).map(|_| "relay UDP".into())
         });
-        Ok(())
+        ipv6(true)?;
+        self.scene("dois NAT simétricos, e IPv6", "direta", |lab| {
+            let mut session = Session::start(APART, both(order(Some(lab.all()))))?;
+            session.through(DIRECT).map(|_| "direta, por IPv6".into())
+        });
+        ipv6(false)
     }
 
     /// O que passa por um firewall, e o que se diz quando nada passa.
@@ -497,6 +502,7 @@ impl Lab {
             "direta, e o motivo guardado",
             |lab| {
                 direct(lab.all(), [None, Some("Quota")])?;
+                server.vacant()?;
                 Ok("direta, motivo no segundo lado: cota".into())
             },
         );
@@ -508,6 +514,7 @@ impl Lab {
                 let mut session = Session::start(APART, both(order(Some(lab.all()))))?;
                 let [_, b] = session.through(BY_UDP)?;
                 expect("relay", b.relay.as_deref(), Some("Quota"))?;
+                server.vacant()?;
                 Ok("relay UDP, pela reserva do outro lado".into())
             },
         );
@@ -645,7 +652,7 @@ impl Lab {
 
     /// Várias sessões por rota. A cota é a de uma sessão: se uma reserva ficasse para trás, a seguinte falharia.
     fn timing(&mut self) -> Outcome {
-        let _server = self.server(2)?;
+        let server = self.server(2)?;
         homes(Nat::Keeps, Block::Nothing)?;
         for (name, spaces, relay, kind) in [
             ("direta, na mesma rede local", TOGETHER, None, DIRECT),
@@ -680,8 +687,7 @@ impl Lab {
                         }
                         route.trips.push(traffic.trip);
                         session.close()?;
-                        // O servidor solta uma reserva um instante depois de confirmar.
-                        std::thread::sleep(SECOND);
+                        server.vacant()?;
                     }
                     Ok("todas abriram".into())
                 },

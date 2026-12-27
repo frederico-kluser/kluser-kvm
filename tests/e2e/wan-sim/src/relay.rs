@@ -116,6 +116,22 @@ impl Server {
         ))
     }
 
+    /// Espera o servidor ficar sem nenhuma reserva. Ele solta cada uma um segundo depois de confirmar que ela foi
+    /// devolvida. As que ninguém devolve ficam dez minutos.
+    pub fn vacant(&self) -> Result<(), String> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            // As portas que ele reserva começam na 49152.
+            let words = "netns exec servidor ss -Huan sport >= :49152";
+            let open = call("ip", &words.split(' ').collect::<Vec<_>>(), "")?;
+            if open.trim().is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("uma reserva ficou para trás".into())
+    }
+
     /// Mata o processo, sem despedida.
     pub fn kill(&mut self) {
         let _ = self.0.kill();

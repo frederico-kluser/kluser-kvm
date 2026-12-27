@@ -84,24 +84,24 @@ pub fn count(space: &str, counter: &str) -> Result<u64, String> {
     packets.ok_or_else(|| format!("contador ilegível: {text}"))
 }
 
+/// Muda uma opção da rede de um espaço.
+fn tune(space: &str, option: &str) -> Result<(), String> {
+    let words = ["netns", "exec", space, "sysctl", "-qw", option];
+    call("ip", &words, "").map(drop)
+}
+
 /// Liga tudo. O espaço de fora precisa estar vazio.
 pub fn build() -> Result<(), String> {
     for space in [
         "internet", "servidor", "casa-a", "casa-b", "chave", "a", "b", "c",
     ] {
         ip(&format!("netns add {space}"))?;
-        // Só IPv4: com IPv6 não haveria NAT a atravessar.
-        let only = "net.ipv6.conf.all.disable_ipv6=1";
-        call("ip", &["netns", "exec", space, "sysctl", "-qw", only], "")?;
+        // Só IPv4: com IPv6 não haveria NAT a atravessar. Uma cena o liga.
+        tune(space, "net.ipv6.conf.all.disable_ipv6=1")?;
         ip(&format!("-n {space} link set dev lo up"))?;
     }
     for router in ["internet", "casa-a", "casa-b"] {
-        let forward = "net.ipv4.ip_forward=1";
-        call(
-            "ip",
-            &["netns", "exec", router, "sysctl", "-qw", forward],
-            "",
-        )?;
+        tune(router, "net.ipv4.ip_forward=1")?;
     }
     let [home_a, home_b] = HOMES;
     // Os endereços físicos são fixos, para o firewall da chave saber quem é quem.
@@ -178,6 +178,35 @@ pub fn build() -> Result<(), String> {
     )
 }
 
+/// Dá a cada computador das duas casas um endereço IPv6 da internet, ou volta a ter só IPv4.
+pub fn ipv6(on: bool) -> Result<(), String> {
+    for space in ["internet", "casa-a", "casa-b", "a", "b"] {
+        let off = u8::from(!on);
+        tune(space, &format!("net.ipv6.conf.all.disable_ipv6={off}"))?;
+    }
+    if !on {
+        // Os endereços e as rotas saem junto.
+        return Ok(());
+    }
+    for router in ["internet", "casa-a", "casa-b"] {
+        tune(router, "net.ipv6.conf.all.forwarding=1")?;
+    }
+    ip("-n internet addr add 2001:db8:a::1/64 dev casa-a nodad
+        -n internet addr add 2001:db8:b::1/64 dev casa-b nodad
+        -n casa-a addr add 2001:db8:a::2/64 dev fora nodad
+        -n casa-b addr add 2001:db8:b::2/64 dev fora nodad
+        -n casa-a addr add 2001:db8:a1::1/64 dev dentro nodad
+        -n casa-b addr add 2001:db8:b1::1/64 dev dentro nodad
+        -n a addr add 2001:db8:a1::2/64 dev placa nodad
+        -n b addr add 2001:db8:b1::2/64 dev placa nodad
+        -n internet route add 2001:db8:a1::/64 via 2001:db8:a::2
+        -n internet route add 2001:db8:b1::/64 via 2001:db8:b::2
+        -n casa-a route add default via 2001:db8:a::1
+        -n casa-b route add default via 2001:db8:b::1
+        -n a route add default via 2001:db8:a1::1
+        -n b route add default via 2001:db8:b1::1")
+}
+
 const MAC_A: &str = "02:00:00:00:01:02";
 const MAC_C: &str = "02:00:00:00:01:03";
 
@@ -193,6 +222,7 @@ pub fn home(space: &str, nat: Nat, block: Block) -> Result<(), String> {
         Block::AllButWeb => "meta l4proto udp drop\n ct direction original tcp dport != 443 drop",
         Block::Everything => "meta l4proto { tcp, udp } drop",
     };
+    // O NAT é só do IPv4. O firewall é dos dois.
     rules(
         space,
         &format!(
@@ -201,10 +231,13 @@ pub fn home(space: &str, nat: Nat, block: Block) -> Result<(), String> {
                     type nat hook postrouting priority srcnat;
                     oifname \"fora\" masquerade {nat}
                 }}
+            }}
+            table inet firewall {{
                 chain roteador {{
                     type filter hook input priority filter; policy drop;
                     iifname {{ \"lo\", \"dentro\" }} accept
                     ct state established,related accept
+                    icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert }} accept
                 }}
                 chain passagem {{
                     type filter hook forward priority filter; policy drop;
