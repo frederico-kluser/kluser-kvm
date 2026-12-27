@@ -1,13 +1,15 @@
 //! O seletor do sistema, onde a pessoa escolhe o que mostrar.
 //!
-//! Ele tem três exigências que o Windows não documenta:
+//! Ele tem quatro hábitos que o Windows não documenta:
 //!
 //! - a janela-dona precisa estar à vista e na frente das outras. Se não está, ele termina sozinho em poucos
 //!   milissegundos, sem aparecer, como se a pessoa o tivesse fechado. Por isso a dona é uma janela sem tamanho, e
 //!   o seletor só é pedido quando ela chega à frente;
 //! - cancelar a operação ou destruir a dona não o fecha. Só a moldura dele, que é uma janela do Explorer, atende
 //!   a um pedido de fechar;
-//! - ele aparece no meio da dona. Ela fica no meio da janela deste programa, onde a pessoa está olhando.
+//! - ele aparece no meio da dona. Ela fica no meio da janela deste programa, onde a pessoa está olhando;
+//! - pedido um segundo depois de outro fechar, ele às vezes vem vazio, e fica assim ou some sozinho. Nada é reaberto
+//!   aqui: acaba como uma desistência, e a pessoa pede de novo.
 
 use std::sync::Once;
 use std::sync::mpsc::{Sender, channel};
@@ -65,9 +67,9 @@ struct Owner {
 
 /// Um seletor pedido ao sistema.
 struct Open {
-    /// O pedido. Sem ninguém com ele, o seletor às vezes some sozinho.
+    /// O pedido vive até a resposta.
     _asked: IAsyncOperation<GraphicsCaptureItem>,
-    /// Janela deste programa que estava na frente.
+    /// Janela deste programa que estava na frente, e que volta a ficar.
     front: HWND,
     /// Molduras que já existiam, de outra cópia deste programa.
     others: Vec<HWND>,
@@ -125,9 +127,9 @@ impl Owner {
                 && let Some(front) = self.come_forward()
             {
                 let others = frames();
-                let asked = self.open_picker(tell.clone());
+                let asked = self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
                 open = Some(Open {
-                    _asked: asked.map_err(|e| end_of(&e))?,
+                    _asked: asked,
                     front,
                     others,
                 });
@@ -154,10 +156,9 @@ impl Owner {
         match answer {
             // Uma escolha feita enquanto alguém mandava parar não vale.
             _ if line.is_stopped() => Err(End::Cancelled),
-            Ok(item) => Ok(item),
             // Sem escolha, o sistema devolve nada, sem erro.
             Err(e) if e.code() == HRESULT(0) => Err(End::Cancelled),
-            Err(e) => Err(end_of(&e)),
+            answer => answer.map_err(|e| end_of(&e)),
         }
     }
 

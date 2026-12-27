@@ -1,6 +1,7 @@
 //! O seletor de verdade, aberto pelo contrato e respondido pela acessibilidade, como um leitor de tela faria.
 
 use kkvm_media::{Area, End, Format, Shared, Studio};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement,
@@ -8,6 +9,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationSelectionItemPattern, TreeScope_Descendants, UIA_ExpandCollapsePatternId,
     UIA_InvokePatternId, UIA_ListItemControlTypeId, UIA_SelectionItemPatternId,
 };
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 use windows::core::Interface;
 
 use super::canvas::{Canvas, monitor};
@@ -36,24 +38,25 @@ pub enum Kind {
 }
 
 impl Picker {
-    /// Espera ele aparecer.
-    pub fn appears() -> Self {
+    /// Espera ele aparecer, mesmo que ainda vazio.
+    fn appears() -> Self {
         let opening = eventually("seletor aberto", || !frames().is_empty());
         report(format_args!("seletor: aparece em {opening:?}"));
-        let picker = Self {
+        Self {
             automation: automation().expect("acessibilidade"),
-        };
+        }
+    }
+
+    /// Espera ele ter o que responder. `false` se isso não acontece.
+    fn fills(&self) -> bool {
         let since = Instant::now();
-        while picker.button("CancelButton").is_none() {
-            if since.elapsed() > Duration::from_secs(5) {
-                for (kind, texts, _) in picker.parts() {
-                    report(format_args!("seletor: {kind} {texts:?}"));
-                }
-                panic!("sem botões; {} molduras", frames().len());
+        while self.button("CancelButton").is_none() {
+            if since.elapsed() > Duration::from_secs(4) {
+                return false;
             }
             sleep(Duration::from_millis(5));
         }
-        picker
+        true
     }
 
     fn is_open(&self) -> bool {
@@ -157,6 +160,12 @@ fn automation() -> windows::core::Result<IUIAutomation> {
     }
 }
 
+/// Fecha uma moldura, como a pessoa faria pelo X.
+fn close(frame: HWND) {
+    // SAFETY: só põe uma mensagem na fila dela.
+    let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
 fn select(item: &IUIAutomationElement) -> bool {
     // SAFETY: chamadas a um objeto vivo.
     unsafe {
@@ -166,8 +175,36 @@ fn select(item: &IUIAutomationElement) -> bool {
     }
 }
 
-pub fn share() -> Show {
+fn share() -> Show {
     Show::with(|outlet| System.share(Format::H264, outlet))
+}
+
+/// Pede para mostrar a tela, e espera o seletor. Se ele vem vazio, acaba como uma desistência, e a pessoa pede de novo.
+fn ask(canvas: &Canvas) -> (Show, Picker) {
+    for _ in 0..5 {
+        canvas.come_forward();
+        let show = share();
+        let picker = Picker::appears();
+        if picker.fills() {
+            return (show, picker);
+        }
+        report(format_args!("seletor: veio vazio"));
+        frames().into_iter().for_each(close);
+        assert_eq!(show.next(), Shared::Ended(End::Cancelled));
+        eventually("seletor fechado", || !picker.is_open());
+    }
+    panic!("nenhum seletor se encheu");
+}
+
+/// Nenhum seletor aparece por conta própria.
+#[track_caller]
+fn nothing_opens() {
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_millis(700) {
+        let later = since.elapsed();
+        assert!(frames().is_empty(), "um seletor {later:?} depois");
+        sleep(Duration::from_millis(10));
+    }
 }
 
 /// A pessoa escolhe o monitor: o lugar dele chega ao motor, e a imagem é a dele.
@@ -178,9 +215,7 @@ fn escolher_o_monitor() {
     let name = item.DisplayName().expect("nome").to_string_lossy();
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.show(1);
-    canvas.come_forward();
-    let mut show = share();
-    let picker = Picker::appears();
+    let (mut show, picker) = ask(&canvas);
     picker.choose(Kind::Monitor, &name);
     assert_eq!(show.next(), Shared::Chosen(Some(area)));
     eventually("seletor fechado", || !picker.is_open());
@@ -201,26 +236,28 @@ fn escolher_uma_janela() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.show(9);
-    canvas.come_forward();
-    let mut show = share();
-    Picker::appears().choose(Kind::Window, "Ensaio do seletor");
+    let (mut show, picker) = ask(&canvas);
+    picker.choose(Kind::Window, "Ensaio do seletor");
     assert_eq!(show.next(), Shared::Chosen(None));
     show.sharing.begin();
     show.wait_for(9);
 }
 
-/// Desistir não é uma falha, e o teclado volta para a janela que o tinha.
+/// Desistir, no botão ou no X, não é uma falha. O teclado volta para a janela que o tinha, e nada se abre de novo.
 #[test]
 fn desistir() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
-    canvas.come_forward();
-    let show = share();
-    let picker = Picker::appears();
-    picker.press("CancelButton");
-    assert_eq!(show.next(), Shared::Ended(End::Cancelled));
-    eventually("seletor fechado", || !picker.is_open());
-    eventually("teclado de volta", || canvas.is_in_front());
+    let button = |picker: &Picker| picker.press("CancelButton");
+    let corner = |_: &Picker| frames().into_iter().for_each(close);
+    for give_up in [button as fn(&Picker), corner] {
+        let (show, picker) = ask(&canvas);
+        give_up(&picker);
+        assert_eq!(show.next(), Shared::Ended(End::Cancelled));
+        eventually("seletor fechado", || !picker.is_open());
+        eventually("teclado de volta", || canvas.is_in_front());
+        nothing_opens();
+    }
 }
 
 /// Encerrar fecha o seletor de verdade, em qualquer momento da abertura dele.
@@ -229,12 +266,15 @@ fn encerrar_fecha_o_seletor() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     for delay in [None, Some(0), Some(20), Some(60), Some(150), Some(400)] {
-        canvas.come_forward();
-        let mut show = share();
-        match delay {
-            None => drop(Picker::appears()),
-            Some(delay) => sleep(Duration::from_millis(delay)),
-        }
+        let mut show = match delay {
+            None => ask(&canvas).0,
+            Some(delay) => {
+                canvas.come_forward();
+                let show = share();
+                sleep(Duration::from_millis(delay));
+                show
+            }
+        };
         let closing = Instant::now();
         show.closer = None;
         let took = closing.elapsed();
@@ -243,16 +283,7 @@ fn encerrar_fecha_o_seletor() {
             "seletor: encerrar depois de {delay:?} ms levou {took:?}"
         ));
         assert!(took < Duration::from_secs(3));
-        // Nem fica aberto, nem aparece depois.
-        let since = Instant::now();
-        while since.elapsed() < Duration::from_millis(700) {
-            assert!(
-                frames().is_empty(),
-                "um seletor {:?} depois",
-                since.elapsed()
-            );
-            sleep(Duration::from_millis(10));
-        }
+        nothing_opens();
     }
 }
 
@@ -264,11 +295,7 @@ fn o_seletor_espera_a_janela_do_programa() {
     canvas.come_forward();
     canvas.leave_front();
     let mut show = share();
-    let until = Instant::now() + Duration::from_millis(700);
-    while Instant::now() < until {
-        assert!(frames().is_empty());
-        sleep(Duration::from_millis(10));
-    }
+    nothing_opens();
     canvas.come_forward();
     let picker = Picker::appears();
     show.closer = None;

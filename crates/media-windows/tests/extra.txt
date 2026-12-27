@@ -1,2 +1,8 @@
 lint: clippy --locked -p kkvm-media-windows --all-targets -- -D warnings
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
+medida: test --locked --release -p kkvm-media-windows --lib -- --nocapture --test-threads=1 picker::
 medida: test --locked --release -p kkvm-media-windows --lib -- --ignored --nocapture --test-threads=1 medir

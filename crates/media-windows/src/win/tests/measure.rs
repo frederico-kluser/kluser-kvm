@@ -191,41 +191,68 @@ fn abrir_e_fechar_o_seletor_nao_deixa_nada() {
     assert!(after.user <= before.user && after.gdi <= before.gdi + 2);
 }
 
-/// Codificador e decodificador, sem captura: cada parte, com a cena mudando a cada quadro.
+/// Uma tela em que tudo se move e nada é liso: metade é um degradê, e metade, blocos sem relação entre si.
+fn busy(gpu: &Gpu, (width, height): Size, number: u32) -> ID3D11Texture2D {
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let bytes: Vec<u8> = pixels
+        .flat_map(|(x, y)| {
+            let block =
+                ((x + number * 4) / 8).wrapping_mul(73_856_093) ^ (y / 8).wrapping_mul(19_349_663);
+            let light = match y < height / 2 {
+                true => x + number * 3,
+                false => block >> 7,
+            };
+            [
+                light as u8,
+                (x / 2 + number) as u8,
+                (y / 2 + number) as u8,
+                255,
+            ]
+        })
+        .collect();
+    let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    let data = Some((&bytes[..], width * 4));
+    gpu.texture((width, height), format, D3D11_BIND_SHADER_RESOURCE, data)
+        .expect("textura")
+}
+
+const SMALL: Quality = Quality {
+    bitrate: 4_000_000,
+    rate: 30,
+    pixels: 1_280 * 720,
+};
+
+/// Codificador e decodificador, sem captura: cada parte, com a imagem mudando a cada quadro.
 #[test]
 #[ignore = "medida"]
 fn medir_o_video() {
-    for (what, size, quality) in [
-        ("1080p60", (1_920, 1_080), Quality::FULL),
+    type Draw = fn(&Gpu, Size, u32) -> ID3D11Texture2D;
+    for (what, size, quality, picture) in [
         (
-            "720p30",
-            (1_280, 720),
-            Quality {
-                bitrate: 4_000_000,
-                rate: 30,
-                pixels: 1_280 * 720,
-            },
+            "1080p60, cena",
+            (1_920, 1_080),
+            Quality::FULL,
+            screenshot as Draw,
         ),
+        ("1080p60, tudo se move", (1_920, 1_080), Quality::FULL, busy),
+        ("720p30, cena", (1_280, 720), SMALL, screenshot),
+        ("720p30, tudo se move", (1_280, 720), SMALL, busy),
     ] {
-        let gpu = Gpu::open().expect("placa");
-        let opening = Instant::now();
-        drop(Converter::new(&gpu, plain(size)).expect("conversor"));
-        let converter = opening.elapsed();
         let mut press = Press::new(size, quality);
         let mut decoders = decoders();
         let pace = quality.interval();
-        // Cenas prontas: o tempo de desenhá-las não é do produto.
-        let screens: Vec<_> = (1..=16).map(|n| screenshot(&press.gpu, size, n)).collect();
-        let (mut draw, mut code, mut bytes) = (vec![], vec![], 0);
-        let mut opens = vec![vec![]; decoders.len()];
+        // Prontas antes: o tempo de desenhá-las não é do produto.
+        let screens: Vec<_> = (1..=16).map(|n| picture(&press.gpu, size, n)).collect();
         // O primeiro quadro abre também o codificador.
         let opening = Instant::now();
         press.timed(&screens[0], true);
         let opened = opening.elapsed();
+        let (mut draw, mut code, mut bytes) = (vec![], vec![], 0);
+        let mut opens = vec![vec![]; decoders.len()];
+        let start = Instant::now();
         for n in 0..300_u32 {
             let started = Instant::now();
-            let screen = &screens[n as usize % screens.len()];
-            let (drawn, coded, frame) = press.timed(screen, n == 0);
+            let (drawn, coded, frame) = press.timed(&screens[n as usize % screens.len()], n == 0);
             draw.push(drawn);
             code.push(coded);
             bytes += frame.len();
@@ -237,16 +264,18 @@ fn medir_o_video() {
             }
             sleep(pace.saturating_sub(started.elapsed()));
         }
-        let rate = bytes as f64 * 8.0 / (300.0 * pace.as_secs_f64()) / 1e6;
+        let time = start.elapsed().as_secs_f64();
         report(format_args!(
-            "{what}: {}; montar o conversor {converter:.0?}, primeiro quadro {opened:.0?}; converter {}; comprimir {}; {rate:.1} Mb/s",
+            "{what}: {}; primeiro quadro em {opened:.0?}; converter {}; comprimir {}; {:.1} quadros/s, {:.1} Mb/s",
             press.name(),
             Times::new(draw),
             Times::new(code),
+            300.0 / time,
+            bytes as f64 * 8.0 / time / 1e6,
         ));
         for (decoder, times) in decoders.iter().zip(opens) {
             report(format_args!(
-                "{what}: abrir na placa ({}) {}",
+                "{what}: abrir, na placa {}: {}",
                 decoder.is_hardware(),
                 Times::new(times)
             ));
@@ -261,14 +290,9 @@ fn medir_o_compartilhamento() {
     let Some(_turn) = screen() else { return };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let full = (1_920, 1_080);
-    let small = Quality {
-        bitrate: 4_000_000,
-        rate: 30,
-        pixels: 1_280 * 720,
-    };
     for (what, (width, height), quality) in [
         ("1080p60", full, Quality::FULL),
-        ("720p30", full, small),
+        ("720p30", full, SMALL),
         ("360p60", (640, 360), Quality::FULL),
     ] {
         let place = Area {
