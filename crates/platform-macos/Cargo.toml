@@ -63,10 +63,5 @@ kkvm-guard.workspace = true
 kkvm-receiver.workspace = true
 kkvm-wire.workspace = true
 
-# Precisa da thread principal e da ordem dos ensaios.
-[[test]]
-name = "sistema"
-harness = false
-
 [lints]
 workspace = true
