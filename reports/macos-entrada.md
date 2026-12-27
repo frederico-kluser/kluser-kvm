@@ -118,6 +118,23 @@ Comprovado com `SIGKILL` no runner (ensaios `morte` e `presa`). As teclas presas
   `Injector::key(tecla, Phase::Up, false)`, mesmo sem tê-las pressionado;
 - em quem controla, a trava de Caps Lock fica como estiver.
 
+## Decisões
+
+- O cursor é segurado engolindo o movimento e devolvido com dois movimentos nossos. A chamada do sistema
+  feita para isso não funciona em um processo sem primeiro plano.
+- Se só o atalho global viu a tecla de saída, ela vale, e a captura termina: com `Busy` se há um campo de
+  senha em foco, com `Partial` se não há. No ensaio, isso não comprova a tecla.
+- Tecla de saída de mídia ou modificadora só tem o caminho do tap. O sistema não a aceita como atalho
+  global.
+- Em quem recebe, um campo de senha em foco não encerra, porque digitar senhas faz parte do uso. Qualquer
+  outra perda da observação encerra.
+- O que é aplicado entra na sessão, e não no nível físico, para `held_locally` responder só pelo teclado
+  daqui.
+- Um entalhe de roda vale três linhas.
+- As teclas dos teclados ISO europeus seguem o código do macOS, sem troca. Entre dois Macs, e em ABNT2 e
+  US, fica certo.
+- A partir do macOS 27.3 o diagnóstico responde `Unverified`, nunca `Granted`.
+
 ## Como o macOS se comporta
 
 Fatos medidos que explicam o código:
