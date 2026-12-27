@@ -83,9 +83,6 @@ impl SendInputInjector {
     }
 
     fn apply(&mut self, inputs: &[INPUT]) -> Result<(), InjectError> {
-        if self.is_blocked() {
-            return Err(InjectError::Rejected);
-        }
         self.force(inputs)
     }
 
