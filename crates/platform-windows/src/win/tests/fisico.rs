@@ -84,9 +84,10 @@ fn fisico_controle() {
         moves: Mutex::new(Vec::with_capacity(100_000)),
         state: Mutex::default(),
     });
-    eventually("nada pressionado", || capture.is_neutral());
-    assert!(gate.engage());
+    gate.expect_capture();
     let mut capture = start(Purpose::Control, F8, Arc::clone(&tap) as _).expect("captura");
+    eventually("nada pressionado", || capture.is_neutral());
+    assert!(gate.engage(), "{:?}", gate.capture_ended());
     let before = sys::cursor();
     let started = Instant::now();
     while gate.exit_cause().is_none() {

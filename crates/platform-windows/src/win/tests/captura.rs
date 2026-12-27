@@ -48,6 +48,17 @@ fn proven_gate() -> (Arc<Gate>, kkvm_guard::GateReader) {
     (gate, reader)
 }
 
+/// Captura com a guarda no comando, na ordem do processo de entrada: o sistema primeiro, ela depois.
+fn engaged(gate: &Arc<Gate>) -> HookCapture {
+    gate.reset();
+    // Cada ensaio vale por uma sessão.
+    gate.accept_proof();
+    gate.expect_capture();
+    let mut capture = start(Purpose::Control, F8, Arc::clone(gate) as _).expect("captura");
+    assert!(capture.is_neutral() && gate.engage());
+    capture
+}
+
 fn lost(reason: DeviceError) -> Got {
     Got::State(TapState::Lost(reason))
 }
@@ -216,11 +227,7 @@ fn tecla_de_saida_devolve_o_uso_local_no_mesmo_evento() {
     let (gate, _reader) = proven_gate();
     let mut delays = Vec::new();
     for _ in 0..20 {
-        gate.reset();
-        assert!(gate.rehearse());
-        gate.accept_proof();
-        assert!(gate.finish_rehearsal() && gate.engage());
-        let mut capture = start(Purpose::Control, F8, Arc::clone(&gate) as _).expect("captura");
+        let mut capture = engaged(&gate);
         // Uma tecla mantida por quem controla, e a saída no meio.
         down(SCAN_A);
         let pressed_at = Instant::now();
@@ -481,11 +488,7 @@ fn tecla_de_saida_funciona_sem_o_gancho() {
     let (gate, _reader) = proven_gate();
     let mut by_key = 0;
     for _ in 0..5 {
-        gate.reset();
-        assert!(gate.rehearse());
-        gate.accept_proof();
-        assert!(gate.finish_rehearsal() && gate.engage());
-        let mut capture = start(Purpose::Control, F8, Arc::clone(&gate) as _).expect("captura");
+        let mut capture = engaged(&gate);
         capture.pump().sabotage(KEYBOARD);
         down(SCAN_F8);
         eventually("saída sem o gancho", || gate.exit_cause().is_some());
@@ -569,7 +572,8 @@ fn parar_espera_a_soltura_com_limite() {
         let took = stopped
             .recv_timeout(Duration::from_secs(5))
             .expect("limite");
-        assert_eq!(took < Duration::from_secs(2), released, "{took:?}");
+        // O relógio do sistema anda de 16 em 16 ms.
+        assert_eq!(took < Duration::from_millis(1_900), released, "{took:?}");
         stopping.join().unwrap();
         tap.take();
         stage.witness.expect(&[]);
@@ -641,7 +645,10 @@ fn outra_area_de_trabalho_encerra() {
     assert!(!capture.is_neutral(), "não dá para saber daqui");
     let started = Instant::now();
     capture.stop();
-    assert!(started.elapsed() < Duration::from_secs(2), "sem cauda");
+    assert!(
+        started.elapsed() < Duration::from_millis(1_900),
+        "sem cauda"
+    );
     let refused = start(Purpose::Control, F8, Recorder::new(true)).err();
     assert_eq!(refused, Some(DeviceError::SessionChanged));
     drop(elsewhere);

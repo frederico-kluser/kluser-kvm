@@ -140,6 +140,20 @@ fn say(result: Result<(), impl Debug>) -> String {
     }
 }
 
+/// Aplica com o que já estiver aberto, ou abre como a plataforma abre.
+fn apply(
+    applier: &mut Option<Box<dyn Injector>>,
+    act: impl FnOnce(&mut dyn Injector) -> Result<(), InjectError>,
+) -> String {
+    if applier.is_none() {
+        match Windows.injector(&Cancel::default()) {
+            Ok(opened) => *applier = Some(opened),
+            Err(error) => return format!("não abriu: {error:?}"),
+        }
+    }
+    say(applier.as_deref_mut().map_or(Ok(()), |it| act(it)))
+}
+
 /// O agente: captura e aplica conforme as ordens, uma por linha.
 fn serve() {
     let _limit = Limit::start();
@@ -148,15 +162,6 @@ fn serve() {
     let mut capture = None;
     let mut applier: Option<Box<dyn Injector>> = None;
     let mut window = None;
-    let mut apply = |act: &dyn Fn(&mut dyn Injector) -> Result<(), InjectError>| {
-        if applier.is_none() {
-            match Windows.injector(&Cancel::default()) {
-                Ok(opened) => applier = Some(opened),
-                Err(error) => return format!("não abriu: {error:?}"),
-            }
-        }
-        say(applier.as_deref_mut().map_or(Ok(()), |it| act(it)))
-    };
     for order in std::io::stdin().lines().map_while(Result::ok) {
         let answer = match order.as_str() {
             "janela" => {
@@ -183,15 +188,29 @@ fn serve() {
                 let partial = TapState::Lost(DeviceError::Partial);
                 tap.has(Got::State(partial)).to_string()
             }
-            "digitar" => apply(&|it| {
+            "digitar" => apply(&mut applier, |it| {
                 it.key(A, Phase::Down, false)?;
                 it.key(A, Phase::Up, false)
             }),
-            "segurar" => apply(&|it| {
+            "segurar" => apply(&mut applier, |it| {
                 it.key(SHIFT, Phase::Down, false)?;
                 it.button(5, Phase::Down)
             }),
-            "clicar" => apply(&|it| it.button(4, Phase::Down)),
+            // Como quem recebe faz ao terminar: tenta tudo, mesmo que algo falhe.
+            "soltar" => apply(&mut applier, |it| {
+                let key = it.key(SHIFT, Phase::Up, false);
+                let button = it.button(5, Phase::Up);
+                key.and(button)
+            }),
+            "clicar" => apply(&mut applier, |it| it.button(4, Phase::Down)),
+            "ignorar privilégio" => {
+                applier = Some(Box::new(injector().with_ranks(|_| None)));
+                "ok".into()
+            }
+            "consultar privilégio" => {
+                applier = Some(Box::new(injector()));
+                "ok".into()
+            }
             "limites" => {
                 let known = |list: Vec<Limitation>| list.contains(&Limitation::HigherPrivilege);
                 let capture = Windows.capture().unwrap().limitations();
@@ -269,12 +288,27 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     assert_eq!(other.ask("digitar"), "ok");
     eventually("tecla recebida", || other.ask("recebidas") == "2");
     // O clique vai para quem está sob o ponteiro, e ali a janela tem mais privilégio.
-    put_cursor(500, 375);
+    let (high, common) = ((500, 375), (915, 375));
+    put_cursor(high.0, high.1);
     assert_eq!(other.ask("clicar"), "Rejected");
+    // A resposta é a mesma quando o sistema não deixa consultar.
+    assert_eq!(other.ask("ignorar privilégio"), "ok");
+    assert_eq!(other.ask("digitar"), "ok");
+    assert_eq!(other.ask("clicar"), "Rejected");
+    assert_eq!(pressed(), [0u32; 0]);
+    assert_eq!(other.ask("consultar privilégio"), "ok");
 
-    // Ela vem para a frente no meio do uso.
+    // Ela vem para a frente no meio do uso, com uma tecla e um botão mantidos.
+    put_cursor(common.0, common.1);
+    assert_eq!(other.ask("segurar"), "ok");
     bring_to_front(stage.witness.window as HWND);
     eventually("perda percebida", || other.ask("caiu") == "true");
     assert_eq!(other.ask("digitar"), "Rejected");
+    assert_eq!(other.ask("soltar"), "Rejected");
+    assert!(sys::is_down(VK_LSHIFT), "ninguém comum solta com ela ali");
     stage.witness.expect(&[]);
+    // Quando ela sai da frente, uma nova tentativa solta.
+    bring_to_front(window as HWND);
+    assert_eq!(other.ask("soltar"), "ok");
+    assert_eq!(pressed(), [0u32; 0]);
 }

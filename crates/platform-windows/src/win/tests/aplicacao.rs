@@ -462,6 +462,21 @@ fn aceite_parcial_ou_nenhum_nao_vira_sucesso() {
     stage.witness.expect(&[(WM_MOUSEWHEEL, 120)]);
 }
 
+#[test]
+fn sem_saber_o_privilegio_a_pratica_responde() {
+    let Some(stage) = stage() else { return };
+    let mut injector = injector().with_ranks(|_| None);
+    tap(&mut injector, &[A]);
+    injector.button(button::BACK, Phase::Down).unwrap();
+    injector.button(button::BACK, Phase::Up).unwrap();
+    stage.witness.expect(&[
+        (WM_KEYDOWN, VK_A),
+        (WM_KEYUP, VK_A),
+        (WM_XBUTTONDOWN, 1),
+        (WM_XBUTTONUP, 1),
+    ]);
+}
+
 /// Quem recebe, com o adaptador de verdade.
 struct Session {
     receiver: Receiver<SendInputInjector>,
