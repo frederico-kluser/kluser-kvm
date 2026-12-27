@@ -35,6 +35,9 @@ mod recon {
     use windows_sys::Win32::UI::Input::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+    static TICK: Mutex<Option<Instant>> = Mutex::new(None);
+    static TICK_MAX: AtomicU64 = AtomicU64::new(0);
+    static TICKS: AtomicU64 = AtomicU64::new(0);
     static LOG: Mutex<Vec<(Instant, String)>> = Mutex::new(Vec::new());
     static KEY_SWALLOW: AtomicBool = AtomicBool::new(false);
     static MOUSE_SWALLOW: AtomicBool = AtomicBool::new(false);
@@ -242,6 +245,19 @@ mod recon {
             WM_WTSSESSION_CHANGE => log(format!("WTS {w} sessao={l}")),
             WM_POWERBROADCAST => log(format!("energia {w:#x}")),
             WM_HOTKEY => log(format!("WM_HOTKEY id={w:#x} l={l:#x}")),
+            WM_MOUSEMOVE | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_MOUSEWHEEL => {
+                log(format!("janela rato msg={m:#x} w={w:#x}"))
+            }
+            WM_TIMER => {
+                let now = Instant::now();
+                let gap = TICK
+                    .lock()
+                    .unwrap()
+                    .replace(now)
+                    .map_or(0, |t| (now - t).as_millis() as u64);
+                TICK_MAX.fetch_max(gap, SeqCst);
+                TICKS.fetch_add(1, SeqCst);
+            }
             WM_DISPLAYCHANGE => log("WM_DISPLAYCHANGE".into()),
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => {
                 log(format!("janela msg={m:#x} vk={w:#x} l={l:#x}"))
@@ -1048,6 +1064,10 @@ mod recon {
     }
 
     fn window_in_front(topmost: bool) -> isize {
+        window_at(topmost, 100)
+    }
+
+    fn window_at(topmost: bool, left: i32) -> isize {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || unsafe {
             let name = wide("kkvm-recon");
@@ -1056,7 +1076,7 @@ mod recon {
                 name.as_ptr(),
                 name.as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                100,
+                left,
                 100,
                 400,
                 300,
@@ -1311,6 +1331,10 @@ mod recon {
                         under_cursor()
                     );
                 }
+                "janela-direita" => {
+                    window_at(true, 560);
+                }
+                "ultima" => println!("última entrada={}", last_input()),
                 "janela" => {
                     window_in_front(true);
                 }
@@ -1885,28 +1909,81 @@ mod recon {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || hook_thread(tx, false));
         let tid = rx.recv().unwrap();
-        let h = window_in_front(true);
+        println!("  {}", foreground());
         click_order();
-        same_as_local();
-        touch();
-        on_hook_thread(tid, unhook_all);
+        println!("== relógio de 250 ms sob 1000 Hz");
+        on_hook_thread(tid, || unsafe {
+            SetTimer(HWND_MSG.load(SeqCst) as HWND, 1, 250, None);
+        });
+        MOUSE_SWALLOW.store(true, SeqCst);
+        paced(3000, 1000, |_| {
+            send(&[mouse(1, 0, 0, MOUSEEVENTF_MOVE, 0x99)]);
+        });
+        println!(
+            "  batidas={} maior intervalo={}ms",
+            TICKS.load(SeqCst),
+            TICK_MAX.load(SeqCst)
+        );
+        MOUSE_SWALLOW.store(false, SeqCst);
         LOG.lock().unwrap().clear();
-        println!("== filho médio com a própria janela na frente e o ponteiro sobre janela alta");
+        println!("== travas com Ctrl");
+        for (name, seq) in [
+            (
+                "Ctrl+NumLock com E0",
+                [(0x1Du16, 0u32), (0x45, 1), (0x45, 3), (0x1D, 2)],
+            ),
+            (
+                "Ctrl+NumLock sem E0",
+                [(0x1D, 0), (0x45, 0), (0x45, 2), (0x1D, 2)],
+            ),
+            (
+                "Ctrl+ScrollLock",
+                [(0x1D, 0), (0x46, 0), (0x46, 2), (0x1D, 2)],
+            ),
+            (
+                "Alt+PrintScreen",
+                [(0x38, 0), (0x37, 1), (0x37, 3), (0x38, 2)],
+            ),
+        ] {
+            KEY_SWALLOW.store(true, SeqCst);
+            let t0 = Instant::now();
+            for (sc, fl) in seq {
+                send(&[key(0, sc, fl | KEYEVENTF_SCANCODE, 0xC0)]);
+            }
+            dump(name, t0);
+            KEY_SWALLOW.store(false, SeqCst);
+        }
+        println!("== desinstalar de outra thread");
+        unhook_all();
+        dump("resultado", Instant::now());
+        send(&[
+            key(0x7C, 0x64, KEYEVENTF_KEYUP, 1),
+            mouse(1, 0, 0, MOUSEEVENTF_MOVE, 2),
+        ]);
+        dump("depois de desinstalar", Instant::now());
+        println!("== janela média na frente, ponteiro sobre janela alta");
+        window_in_front(true);
         let mut medium = Child::new(Some(WinMediumLabelSid));
         medium.ask("gancho");
-        medium.ask("janela");
+        medium.ask("janela-direita");
         medium.ask("eu");
         medium.ask("log");
+        LOG.lock().unwrap().clear();
         for (name, x, y) in [
-            ("sobre a janela média", 200, 250),
-            ("sobre a janela alta", 480, 390),
+            ("sobre a janela média", 700, 250),
+            ("sobre a janela alta", 200, 250),
         ] {
             println!("  -- {name}");
-            // A janela alta fica no mesmo lugar da média: desloca a média para sobrar uma faixa.
             unsafe { SetCursorPos(x, y) };
+            medium.ask("ultima");
             medium.ask("sonda-rato");
-            println!("  pai: {}", under_cursor());
+            println!("  filho aplica");
+            medium.ask("clique");
+            medium.ask("log");
+            dump("janela alta", Instant::now());
+            println!("  {}", foreground());
             for swallow in ["passar", "consumir"] {
+                unsafe { SetCursorPos(x, y) };
                 medium.ask(swallow);
                 medium.ask("log");
                 println!("  pai move, clica e rola ({swallow})");
@@ -1915,27 +1992,21 @@ mod recon {
                 send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0xB3)]);
                 send(&[mouse(0, 0, 120, MOUSEEVENTF_WHEEL, 0xB4)]);
                 send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xB5)]);
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(80));
                 medium.ask("log");
+                dump("janela alta", Instant::now());
+                println!("  {}", foreground());
             }
             medium.ask("passar");
         }
-        println!("== tecla registrada por processo médio com janela alta na frente");
-        medium.ask("tecla-registrada");
-        medium.ask("log");
-        front(h as HWND);
-        send(&[
-            key(0x77, 0x42, 0, 0xB6),
-            key(0x77, 0x42, KEYEVENTF_KEYUP, 0xB7),
-        ]);
-        std::thread::sleep(Duration::from_millis(50));
-        medium.ask("sonda-rato");
-        medium.ask("sonda");
-        medium.ask("log");
+        println!("== última entrada vista por processo médio com janela alta na frente");
+        let h = window_in_front(true);
+        let _ = h;
+        medium.ask("ultima");
+        std::thread::sleep(Duration::from_millis(100));
+        send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xB5)]);
+        medium.ask("ultima");
         medium.kill();
-        on_hook_thread(tid, hook_again);
-        LOG.lock().unwrap().clear();
-        win_l(tid);
         println!("FIM DO RECONHECIMENTO");
         std::process::exit(1);
     }
