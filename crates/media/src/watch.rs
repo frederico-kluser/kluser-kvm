@@ -251,7 +251,7 @@ impl Reel {
                 state.shown += 1;
                 state.old = state.old.filter(|old| !is_after(time, *old));
                 let new = Latest { picture, at, time };
-                std::mem::replace(&mut state.latest, Some(new))
+                state.latest.replace(new)
             })
         });
         if replaced.is_some() {
