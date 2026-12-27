@@ -1,4 +1,4 @@
-//! As três abas, enquanto não há sessão.
+//! As abas, enquanto não há sessão.
 
 use egui::{ComboBox, Panel, RichText, TextEdit, Ui};
 use kkvm_engine::{Command, Computer, Notice, Receiving, Snapshot, Standing};
@@ -11,11 +11,17 @@ use crate::{Asks, Screens, Tab};
 
 impl Screens {
     pub(crate) fn home(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        if view.online.is_some() {
+            self.tab = Tab::Internet;
+        }
         Panel::top("abas").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Control, "Controlar");
-                ui.selectable_value(&mut self.tab, Tab::Receive, "Receber");
-                ui.selectable_value(&mut self.tab, Tab::Settings, "Ajustes");
+                if view.online.is_none() {
+                    ui.selectable_value(&mut self.tab, Tab::Control, "Controlar");
+                    ui.selectable_value(&mut self.tab, Tab::Receive, "Receber");
+                    ui.selectable_value(&mut self.tab, Tab::Settings, "Ajustes");
+                }
+                ui.selectable_value(&mut self.tab, Tab::Internet, "Internet");
             });
         });
         parts::page(ui, |ui| {
@@ -26,6 +32,7 @@ impl Screens {
             match self.tab {
                 Tab::Control => self.control(ui, view, asks),
                 Tab::Receive => self.receive(ui, view, asks),
+                Tab::Internet => self.internet(ui, view, asks),
                 Tab::Settings => self.settings(ui, view, asks),
             }
         });
@@ -200,7 +207,11 @@ impl Screens {
             closed |= parts::banner(ui, tone, &outcome.to_string());
             // Nada continua sozinho às cegas: a pessoa pede, e a do outro lado permite outra vez.
             let ready = !view.locked && self.is_settled(ui.ctx());
-            if outcome.lost_sight() && button(ui, Look::Plain, ready, "Controlar sem a imagem") {
+            if !outcome.online
+                && view.online.is_none()
+                && outcome.lost_sight()
+                && button(ui, Look::Plain, ready, "Controlar sem a imagem")
+            {
                 self.want_video = false;
                 asks.push(Command::Connect {
                     peer: outcome.peer,

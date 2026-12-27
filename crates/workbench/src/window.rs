@@ -28,6 +28,14 @@ pub fn control<'h, S>(harness: &'h Harness<'_, S>, name: &'h str) -> Option<Node
 pub struct Window(Harness<'static, App>);
 
 impl Window {
+    /// Só a bancada pode começar em loopback HTTP. O formulário do produto exige HTTPS.
+    pub fn enter_loopback(&self, profile: kkvm_engine::ServerProfile) {
+        self.0
+            .state()
+            .engine()
+            .ask(kkvm_engine::Command::GoOnline(profile));
+    }
+
     /// Abre o aplicativo.
     pub fn open(config: Config) -> Self {
         let app = App::new(Engine::start(config).expect("motor"));

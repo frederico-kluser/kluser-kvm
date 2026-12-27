@@ -2935,6 +2935,7 @@ dependencies = [
 name = "kkvm-engine"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "kkvm-discovery",
  "kkvm-identity",
  "kkvm-ipc",
@@ -2942,16 +2943,26 @@ dependencies = [
  "kkvm-lan-signaling",
  "kkvm-media",
  "kkvm-net",
+ "kkvm-online",
  "kkvm-pairing",
  "kkvm-platform",
  "kkvm-session",
+ "kkvm-signal",
+ "kkvm-signal-api",
  "kkvm-signaling-protocol",
  "kkvm-transport",
  "kkvm-wire",
  "kkvm-workbench",
+ "rcgen",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-rustls",
+ "turn-server-proto",
+ "zeroize",
 ]
 
 [[package]]
@@ -3317,10 +3328,15 @@ dependencies = [
  "kkvm-lan-signaling",
  "kkvm-media",
  "kkvm-net",
+ "kkvm-online",
  "kkvm-platform",
  "kkvm-session",
+ "kkvm-signal",
  "kkvm-wire",
  "kkvm-workbench",
+ "tempfile",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
