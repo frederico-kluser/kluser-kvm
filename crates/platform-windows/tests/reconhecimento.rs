@@ -1283,6 +1283,34 @@ mod recon {
                 ),
                 "centro" => println!("{:?} {}", unsafe { SetCursorPos(300, 250) }, under_cursor()),
                 "canto" => println!("{:?} {}", unsafe { SetCursorPos(900, 700) }, under_cursor()),
+                "tecla-registrada" => unsafe {
+                    let tid = GetWindowThreadProcessId(HWND_MSG.load(SeqCst) as HWND, null_mut());
+                    on_hook_thread(tid, hotkeys_on);
+                    println!("registrada");
+                },
+                "sonda-rato" => {
+                    let (x, y) = cursor();
+                    let (w, h) = unsafe {
+                        (
+                            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                        )
+                    };
+                    let fl = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                    let calls = CALLS.load(SeqCst);
+                    let r = send(&[mouse(
+                        (2 * x + 1) * 32768 / w,
+                        (2 * y + 1) * 32768 / h,
+                        0,
+                        fl,
+                        0xFA,
+                    )]);
+                    println!(
+                        "{r:?} chamadas={} {}",
+                        CALLS.load(SeqCst) - calls,
+                        under_cursor()
+                    );
+                }
                 "janela" => {
                     window_in_front(true);
                 }
@@ -1663,6 +1691,179 @@ mod recon {
         MOUSE_SWALLOW.store(false, SeqCst);
     }
 
+    /// Totais do gancho (posição menos cursor) e do Raw Input a partir do registro.
+    fn totals(lines: &[String]) -> ((i64, i64), (i64, i64), usize, usize) {
+        let num = |s: &str, tag: &str| -> i64 {
+            s.split(tag)
+                .nth(1)
+                .unwrap()
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let pair = |s: &str, tag: &str| -> (i64, i64) {
+            let t = s.split(tag).nth(1).unwrap().split(')').next().unwrap();
+            let mut n = t.split(',').map(|v| v.trim().parse::<i64>().unwrap());
+            (n.next().unwrap(), n.next().unwrap())
+        };
+        let (mut hook, mut raw, mut nh, mut nr) = ((0, 0), (0, 0), 0, 0);
+        for l in lines {
+            if l.starts_with("gancho rato msg=0x200") {
+                let (p, c) = (pair(l, "pt=("), pair(l, "cursor=("));
+                hook.0 += p.0 - c.0;
+                hook.1 += p.1 - c.1;
+                nh += 1;
+            } else if l.contains("rato fl=0x0") {
+                raw.0 += num(l, "dx=");
+                raw.1 += num(l, "dy=");
+                nr += 1;
+            }
+        }
+        (hook, raw, nh, nr)
+    }
+
+    fn paced(n: u32, hz: u32, mut f: impl FnMut(u32)) {
+        let t0 = Instant::now();
+        for i in 0..n {
+            f(i);
+            let next = t0 + Duration::from_micros(u64::from(i + 1) * 1_000_000 / u64::from(hz));
+            while Instant::now() < next {
+                std::hint::spin_loop();
+            }
+        }
+    }
+
+    fn click_order() {
+        println!("== movimento pendente no Raw Input na hora do clique");
+        MOUSE_SWALLOW.store(true, SeqCst);
+        for buffered in [false, true] {
+            BUFFER_IN_HOOK.store(buffered, SeqCst);
+            for round in 0..4 {
+                LOG.lock().unwrap().clear();
+                paced(103 + round, 1000, |_| {
+                    send(&[mouse(3, -2, 0, MOUSEEVENTF_MOVE, 0x99)]);
+                });
+                send(&[mouse(0, 0, 2, MOUSEEVENTF_XDOWN, 0x9A)]);
+                let at_click: Vec<String> =
+                    LOG.lock().unwrap().iter().map(|l| l.1.clone()).collect();
+                send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0x9B)]);
+                std::thread::sleep(Duration::from_millis(60));
+                let after: Vec<String> = LOG.lock().unwrap().drain(..).map(|l| l.1).collect();
+                let (h, r, nh, nr) = totals(&at_click);
+                let (_, r2, _, nr2) = totals(&after);
+                println!(
+                    "  fila_no_gancho={buffered}: enviado x={} | no clique: gancho {nh} eventos {h:?}, cru {nr} avisos {r:?} | depois: cru {nr2} avisos {r2:?}",
+                    3 * (103 + round)
+                );
+            }
+        }
+        BUFFER_IN_HOOK.store(false, SeqCst);
+        MOUSE_SWALLOW.store(false, SeqCst);
+    }
+
+    fn same_as_local() {
+        println!("== soma do gancho comparada com o deslocamento que o ponteiro teria aqui");
+        let steps = |i: u32| -> (i32, i32) {
+            let k = (i / 25) % 4;
+            let v = 1 + (i % 9) as i32;
+            match k {
+                0 => (v, 1),
+                1 => (-v, 2),
+                2 => (v, -1),
+                _ => (-v, -2),
+            }
+        };
+        for hz in [125u32, 1000] {
+            let mut seen = Vec::new();
+            for swallow in [false, true] {
+                MOUSE_SWALLOW.store(swallow, SeqCst);
+                unsafe { SetCursorPos(512, 384) };
+                std::thread::sleep(Duration::from_millis(300));
+                LOG.lock().unwrap().clear();
+                let mut path = (0i64, 0i64);
+                let mut last = cursor();
+                paced(400, hz, |i| {
+                    let (dx, dy) = steps(i);
+                    send(&[mouse(dx, dy, 0, MOUSEEVENTF_MOVE, 0x99)]);
+                    let c = cursor();
+                    path.0 += i64::from((c.0 - last.0).abs());
+                    path.1 += i64::from((c.1 - last.1).abs());
+                    last = c;
+                });
+                std::thread::sleep(Duration::from_millis(60));
+                let lines: Vec<String> = LOG.lock().unwrap().drain(..).map(|l| l.1).collect();
+                let (h, r, nh, nr) = totals(&lines);
+                let end = cursor();
+                println!(
+                    "  {hz}Hz consumir={swallow}: gancho {nh} eventos soma {h:?}; cru {nr} avisos soma {r:?}; ponteiro andou ({},{}) caminho {path:?}",
+                    end.0 - 512,
+                    end.1 - 384
+                );
+                seen.push(h);
+            }
+        }
+        MOUSE_SWALLOW.store(false, SeqCst);
+    }
+
+    fn touch() {
+        use windows_sys::Win32::UI::Input::Pointer::*;
+        println!("== toque injetado");
+        let t0 = Instant::now();
+        unsafe {
+            println!(
+                "  iniciar={} err={}",
+                InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE),
+                GetLastError()
+            );
+            let mut c = POINTER_TOUCH_INFO::default();
+            c.pointerInfo.pointerType = PT_TOUCH;
+            c.pointerInfo.ptPixelLocation = POINT { x: 700, y: 500 };
+            c.pressure = 512;
+            c.touchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_PRESSURE;
+            c.rcContact = RECT {
+                left: 698,
+                top: 498,
+                right: 702,
+                bottom: 502,
+            };
+            for fl in [
+                POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
+                POINTER_FLAG_UP,
+            ] {
+                c.pointerInfo.pointerFlags = fl;
+                let r = InjectTouchInput(1, &c);
+                println!("  toque fl={fl:#x} -> {r} err={}", GetLastError());
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        dump("toque", t0);
+    }
+
+    fn win_l(tid: u32) {
+        println!("== Win+L");
+        on_hook_thread(tid, desktop_events);
+        for swallow in [true, false] {
+            LOG.lock().unwrap().clear();
+            KEY_SWALLOW.store(swallow, SeqCst);
+            let t0 = Instant::now();
+            for (sc, fl) in [(0x5Bu16, 1u32), (0x26, 0), (0x26, 2), (0x5B, 3)] {
+                send(&[key(0, sc, fl | KEYEVENTF_SCANCODE, 0xD1)]);
+            }
+            std::thread::sleep(Duration::from_millis(2000));
+            log(format!(
+                "depois: {:?} {}",
+                send(&[key(0xE8, 0, KEYEVENTF_KEYUP, 0)]),
+                foreground()
+            ));
+            dump(&format!("consumir={swallow}"), t0);
+            KEY_SWALLOW.store(false, SeqCst);
+        }
+    }
+
     pub fn main() {
         let args: Vec<String> = std::env::args().collect();
         if args.iter().any(|a| a == "--list") {
@@ -1672,7 +1873,7 @@ mod recon {
             return child();
         }
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(200));
+            std::thread::sleep(Duration::from_secs(120));
             println!("PRAZO");
             for (_, s) in LOG.lock().unwrap().iter() {
                 println!("    {s}");
@@ -1680,133 +1881,62 @@ mod recon {
             std::process::exit(3);
         });
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        environment();
         register_class();
-        vk_to_scan();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || hook_thread(tx, false));
         let tid = rx.recv().unwrap();
-        probes();
-        rates();
-        lab_window(tid);
-        println!("== janela própria, layout ABNT2, gancho sem Raw Input de teclado");
-        let h = window_in_front(false);
-        let window_tid = unsafe { GetWindowThreadProcessId(h as HWND, null_mut()) };
-        unsafe { PostThreadMessageW(window_tid, WM_RUN, abnt2 as fn() as usize, 0) };
-        std::thread::sleep(Duration::from_millis(300));
-        strokes(false);
-        strokes(true);
-        shortcuts();
+        let h = window_in_front(true);
+        click_order();
+        same_as_local();
+        touch();
         on_hook_thread(tid, unhook_all);
         LOG.lock().unwrap().clear();
-        println!("== integridade média contra janela alta");
-        front(h as HWND);
+        println!("== filho médio com a própria janela na frente e o ponteiro sobre janela alta");
         let mut medium = Child::new(Some(WinMediumLabelSid));
-        medium.ask("eu");
         medium.ask("gancho");
-        for swallow in ["passar", "consumir"] {
-            medium.ask(swallow);
-            let t0 = Instant::now();
-            println!("  pai envia tecla e movimento com a janela alta na frente");
-            send(&[key(0x7C, 0x64, 0, 0xAA)]);
-            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xAB)]);
-            unsafe { SetCursorPos(300, 250) };
-            send(&[mouse(4, 0, 0, MOUSEEVENTF_MOVE, 0xAC)]);
-            send(&[mouse(0, 0, 2, MOUSEEVENTF_XDOWN, 0xAD)]);
-            send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0xAE)]);
-            medium.ask("log");
-            dump("janela do pai", t0);
-        }
-        medium.ask("passar");
-        for command in [
-            "tecla", "centro", "mover", "centro", "clique", "sonda", "canto", "mover", "canto",
-            "clique",
-        ] {
-            let t0 = Instant::now();
-            medium.ask(command);
-            dump("janela do pai", t0);
-        }
-        medium.ask("log");
         medium.ask("janela");
+        medium.ask("eu");
         medium.ask("log");
-        for command in ["tecla", "centro", "clique", "canto", "clique"] {
-            medium.ask(command);
+        for (name, x, y) in [
+            ("sobre a janela média", 200, 250),
+            ("sobre a janela alta", 480, 390),
+        ] {
+            println!("  -- {name}");
+            // A janela alta fica no mesmo lugar da média: desloca a média para sobrar uma faixa.
+            unsafe { SetCursorPos(x, y) };
+            medium.ask("sonda-rato");
+            println!("  pai: {}", under_cursor());
+            for swallow in ["passar", "consumir"] {
+                medium.ask(swallow);
+                medium.ask("log");
+                println!("  pai move, clica e rola ({swallow})");
+                send(&[mouse(1, 0, 0, MOUSEEVENTF_MOVE, 0xB1)]);
+                send(&[mouse(0, 0, 2, MOUSEEVENTF_XDOWN, 0xB2)]);
+                send(&[mouse(0, 0, 2, MOUSEEVENTF_XUP, 0xB3)]);
+                send(&[mouse(0, 0, 120, MOUSEEVENTF_WHEEL, 0xB4)]);
+                send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xB5)]);
+                std::thread::sleep(Duration::from_millis(50));
+                medium.ask("log");
+            }
+            medium.ask("passar");
         }
+        println!("== tecla registrada por processo médio com janela alta na frente");
+        medium.ask("tecla-registrada");
         medium.ask("log");
-        medium.ask("consumir");
-        println!(
-            "  pai envia com a janela média na frente: {:?}",
-            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0xAF)])
-        );
+        front(h as HWND);
+        send(&[
+            key(0x77, 0x42, 0, 0xB6),
+            key(0x77, 0x42, KEYEVENTF_KEYUP, 0xB7),
+        ]);
+        std::thread::sleep(Duration::from_millis(50));
+        medium.ask("sonda-rato");
+        medium.ask("sonda");
         medium.ask("log");
-        println!("== morte do processo com ganchos e tecla presa");
-        let before = unsafe { GetAsyncKeyState(0xA0) } as u16;
-        println!("  antes: shift async={before:#x}");
         medium.kill();
-        println!("  {}", foreground());
-        let mut holder = Child::new(None);
-        holder.ask("segura");
-        println!("  shift async={:#x}", unsafe { GetAsyncKeyState(0xA0) }
-            as u16);
-        holder.kill();
-        println!(
-            "  depois da morte: shift async={:#x}",
-            unsafe { GetAsyncKeyState(0xA0) } as u16
-        );
-        send(&[key(0xA0, 0x2A, KEYEVENTF_KEYUP, 0)]);
-        println!(
-            "  solto por outro processo: async={:#x}",
-            unsafe { GetAsyncKeyState(0xA0) } as u16
-        );
-        let mut hooker = Child::new(None);
-        hooker.ask("gancho");
-        hooker.ask("consumir");
-        send(&[key(0x7C, 0x64, 0, 0)]);
-        println!(
-            "  consumido: F13 async={:#x}",
-            unsafe { GetAsyncKeyState(0x7C) } as u16
-        );
-        hooker.kill();
-        let t0 = Instant::now();
-        send(&[key(0x7C, 0x64, 0, 0)]);
-        println!(
-            "  depois da morte: F13 async={:#x} em {}us",
-            unsafe { GetAsyncKeyState(0x7C) } as u16,
-            t0.elapsed().as_micros()
-        );
-        send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0)]);
         on_hook_thread(tid, hook_again);
         LOG.lock().unwrap().clear();
-        removal(tid);
-        println!("== bloqueio da sessão");
-        on_hook_thread(tid, desktop_events);
-        LOG.lock().unwrap().clear();
-        let t0 = Instant::now();
-        windows_link_lock();
-        std::thread::sleep(Duration::from_millis(2500));
-        log(format!(
-            "tecla com a sessão bloqueada: {:?} {}",
-            send(&[key(0x7C, 0x64, KEYEVENTF_KEYUP, 0)]),
-            foreground()
-        ));
-        let input = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
-        log(format!(
-            "mesa de entrada nula={} err={}",
-            input.is_null(),
-            unsafe { GetLastError() }
-        ));
-        dump("bloqueio", t0);
+        win_l(tid);
         println!("FIM DO RECONHECIMENTO");
         std::process::exit(1);
-    }
-
-    fn windows_link_lock() {
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn LockWorkStation() -> i32;
-        }
-        log(format!("LockWorkStation -> {}", unsafe {
-            LockWorkStation()
-        }));
     }
 }
