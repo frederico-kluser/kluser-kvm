@@ -354,7 +354,7 @@ mod sonda {
         ] {
             say!("  {name}: {:?}", list.CheckVideoProcessorFormat(format));
         }
-        let run = list.CreateVideoProcessor(0)?;
+        let run = video.CreateVideoProcessor(&list, 0)?;
         let size = (2560, 1440);
         let picture = scene::bgra(size, 0x1234_5678);
         let source = texture(
@@ -1212,7 +1212,7 @@ mod sonda {
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let (monitor, area) = primary();
             let item: GraphicsCaptureItem = interop.CreateForMonitor(monitor)?;
-            say!("  item: '{}' {:?}", item.DisplayName()?, item.Size()?);
+            say!("  item: '{}' {:?}", item.DisplayName()?.to_string_lossy(), item.Size()?);
             let before = visible();
             let dxgi: IDXGIDevice = device.cast()?;
             let winrt: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
@@ -1542,9 +1542,9 @@ mod sonda {
                     let mut chosen = None;
                     for e in &all {
                         let (name, class, id) = (
-                            e.CurrentName().unwrap_or_default().to_string(),
-                            e.CurrentClassName().unwrap_or_default().to_string(),
-                            e.CurrentAutomationId().unwrap_or_default().to_string(),
+                            String::from_utf16_lossy(&e.CurrentName().unwrap_or_default()),
+                            String::from_utf16_lossy(&e.CurrentClassName().unwrap_or_default()),
+                            String::from_utf16_lossy(&e.CurrentAutomationId().unwrap_or_default()),
                         );
                         let kind = e.CurrentControlType().unwrap_or_default();
                         say!(
