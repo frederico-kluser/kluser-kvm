@@ -872,24 +872,24 @@ fn cota_do_dia_do_mes_e_chave_de_desligar() {
         w.keep_for(Duration::from_secs(10));
     }
     assert_eq!(w.relay(b), RelayStep::Answer(RelayStatus::OverQuota, None));
-    // Outro mês, outra conta. 1º de fevereiro de 2026.
+    // Outro dia e outro mês, outra conta. 1º de fevereiro de 2026.
     w.now.unix = 1_769_904_000;
     assert_eq!(w.hub.relay_usage(w.now), (0, 5));
     assert_eq!(
-        w.relay(b),
+        w.relay(a),
         RelayStep::Issue(Usage {
             month: 202602,
             issued: 1
         })
     );
-    w.hub.relay_issued(&b, &S, Some(credential("de B")), w.now);
+    w.hub.relay_issued(&a, &S, Some(credential("de A")), w.now);
 
     // Desligar impede as novas e não derruba a que já existe.
     let mut off = w.admission(&[(a, b)], &[a, b]);
     off.relay = false;
     w.hub.set_admission(off);
-    assert_eq!(w.relay(a), RelayStep::Answer(RelayStatus::Disabled, None));
-    assert_eq!(w.username(b), "de B");
+    assert_eq!(w.relay(b), RelayStep::Answer(RelayStatus::Disabled, None));
+    assert_eq!(w.username(a), "de A");
 }
 
 #[test]
