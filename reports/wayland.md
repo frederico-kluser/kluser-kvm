@@ -55,12 +55,14 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | A tecla de saída já vale antes de a captura ficar ativa, e vence uma ativação que chega junto | `tecla_de_saida_vale_antes_de_a_captura_ficar_ativa`, `saida_vence_uma_ativacao_que_chega_junto` |
 | `Deactivated`, `Disabled`, troca de monitores, sessão fechada, portal ou fluxo perdidos e dispositivo pausado ou removido encerram, sem retomar | `qualquer_fim_devolve_o_uso_local_e_nada_retoma`, `fim_enquanto_armada_tambem_e_avisado` |
 | Recusa, concessão de um dispositivo só e barreira recusada não armam nada | `concessao_incompleta_nao_arma`, `recepcao_exige_teclado_e_ponteiro` |
+| A barreira fica só na borda de fora, em cada monitor que chega até ela | `barreira_fica_so_na_borda_de_fora` |
+| Mexer no mouse enquanto o outro computador responde não encerra | `entrada_durante_a_espera_nao_encerra` |
 | Desistir fecha o diálogo do sistema. Desistir com as barreiras já ligadas também as desfaz pelo fluxo | `desistir_durante_o_dialogo_fecha_o_dialogo`, `desistir_no_meio_da_armacao_tambem_se_despede` |
 | Bloqueio, troca de usuário e suspensão encerram captura, aplicação e observação | `bloqueio_troca_e_suspensao_encerram_tudo`, `com_a_sessao_ja_bloqueada_nada_comeca` |
 | Nenhuma tela é pedida, e posição absoluta só é aceita dentro de uma região | `aplica_teclado_e_mouse_sem_pedir_tela`, `posicao_absoluta_so_dentro_de_uma_regiao`, `sem_posicao_absoluta_o_movimento_e_so_relativo` |
-| Dispositivo que o compositor troca é esperado por 250 ms. Se levava uma tecla nossa, tudo termina | `dispositivo_que_volta_continua_e_o_que_leva_uma_tecla_encerra`, `dispositivo_que_some_de_vez_recusa_e_encerra` |
+| Dispositivo que o compositor troca é esperado por 250 ms. Se levava uma tecla nossa, tudo termina | `dispositivo_que_volta_continua`, `dispositivo_que_leva_uma_tecla_encerra`, `dispositivo_que_some_de_vez_recusa_e_encerra` |
 | Nenhum evento sai depois do fim | `fim_do_outro_lado_interrompe_a_aplicacao`, `descartar_solta_tudo_e_se_despede` |
-| O atalho global para quem recebe. Sem ele, a parada é pelo botão, e isso é dito | `atalho_global_para_o_controle`, `perder_o_atalho_encerra_o_controle`, `quem_recebe_para_pelo_atalho_global`, `sem_atalho_a_parada_e_pelo_botao` |
+| O atalho global para quem recebe. Sem ele, a parada é pelo botão, e isso é dito | `atalho_global_para_o_controle`, `perder_o_atalho_encerra_o_controle`, `quem_recebe_para_pelo_atalho_global`, `sem_atalho_nao_ha_parada_fisica`, `sem_atalho_a_parada_e_pelo_botao` |
 
 ## Medidas
 
@@ -70,16 +72,16 @@ máximo.
 
 | De → até | Amostras | p50 | p99 | Máximo | Limite |
 | --- | --- | --- | --- | --- | --- |
-| KDE: tecla de saída → devolução pedida | 20 | 349 µs | 399 µs | 399 µs | |
-| KDE: tecla de saída → tecla seguinte recebida pelo aplicativo daqui | 20 | 681 µs | 976 µs | 976 µs | 50 ms |
-| KDE: morte de quem controla → tecla seguinte recebida pelo aplicativo daqui | 5 | 1,37 ms | 1,57 ms | 1,57 ms | |
-| KDE: morte de quem recebe → soltura vista pelo aplicativo | 5 | 891 µs | 1,02 ms | 1,02 ms | |
-| KDE sem captura, para comparar: tecla → aplicativo daqui | 100 | 152 µs | 1,15 ms | 1,15 ms | |
-| Simulador: tecla de saída → pedido de devolução recebido pelo portal | 100 | 334 µs | 393 µs | 393 µs | 50 ms |
-| Simulador: morte do processo → portal e compositor percebem | 4 | 446 µs | 473 µs | 473 µs | |
+| KDE: tecla de saída → devolução pedida | 20 | 403 µs | 758 µs | 758 µs | |
+| KDE: tecla de saída → tecla seguinte recebida pelo aplicativo daqui | 20 | 758 µs | 1,23 ms | 1,23 ms | 50 ms |
+| KDE: morte de quem controla → tecla seguinte recebida pelo aplicativo daqui | 5 | 1,48 ms | 1,49 ms | 1,49 ms | |
+| KDE: morte de quem recebe → soltura vista pelo aplicativo | 5 | 947 µs | 1,04 ms | 1,04 ms | |
+| KDE sem captura, para comparar: tecla → aplicativo daqui | 100 | 176 µs | 1,19 ms | 1,19 ms | |
+| Simulador: tecla de saída → pedido de devolução recebido pelo portal | 200 | 338 µs | 414 µs | 421 µs | 50 ms |
+| Simulador: morte do processo → portal e compositor percebem | 4 | 464 µs | 526 µs | 526 µs | |
 
 As medidas começam na entrada sintética, sem teclado USB, e as do KDE incluem o tempo da janela de
-ensaio. Em três execuções, o p99 da saída no KDE ficou entre 1,0 e 1,6 ms.
+ensaio. Em nove execuções, o p99 da saída no KDE ficou entre 1,0 e 2,0 ms.
 
 Elas rodam sem outros desktops ao lado. Em uma versão anterior, que ainda devolvia a entrada pelo
 portal, três desktops desenhando ao mesmo tempo na mesma máquina deram valores isolados de 51 a 111 ms.
