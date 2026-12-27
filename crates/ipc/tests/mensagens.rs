@@ -61,6 +61,7 @@ fn events() -> Vec<Event> {
                     Some(Backend::Portal { version: 2 }),
                 ),
                 capability(Availability::Granted, None),
+                capability(Availability::Unverified, Some(Backend::CoreGraphics)),
             ],
         ),
         Event::Prepared(vec![]),

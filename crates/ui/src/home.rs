@@ -292,9 +292,11 @@ fn permission(ui: &mut Ui, view: &Snapshot, function: Function, asks: &mut Asks)
         .abilities
         .as_ref()
         .and_then(|a| a.list.iter().find(|c| c.function == function));
-    if let Some(status) = status
-        && status.availability != Availability::Granted
-    {
-        card(ui, |ui| crate::settings::ability(ui, status, asks));
+    let Some(status) = status else { return };
+    match status.availability {
+        Availability::Granted => {}
+        // Pode estar tudo certo: explica o que fazer se não estiver, sem parecer um problema.
+        Availability::Unverified => status.help.iter().for_each(|help| weak(ui, help)),
+        _ => card(ui, |ui| crate::settings::ability(ui, status, asks)),
     }
 }

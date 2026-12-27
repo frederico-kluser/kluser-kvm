@@ -288,6 +288,7 @@ message!(Availability {
     3 => Denied,
     4 => Revoked,
     5 => Granted,
+    6 => Unverified,
 });
 
 codes!(Waiting {
