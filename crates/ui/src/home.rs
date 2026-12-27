@@ -20,6 +20,9 @@ impl Screens {
         });
         parts::page(ui, |ui| {
             news(ui, view, asks);
+            if view.locked {
+                ui.disable();
+            }
             match self.tab {
                 Tab::Control => self.control(ui, view, asks),
                 Tab::Receive => self.receive(ui, view, asks),
@@ -97,6 +100,7 @@ impl Screens {
 
     fn computer(&mut self, ui: &mut Ui, computer: &Computer, asks: &mut Asks) {
         let settled = self.is_settled(ui.ctx());
+        let silent;
         let (status, action) = match (&computer.standing, computer.peer, computer.address) {
             (Standing::Available, Some(peer), _) => ("Pronto para receber", Some((peer, true))),
             (Standing::Known, Some(peer), Some(_)) => ("Fora de vista", Some((peer, false))),
@@ -111,7 +115,10 @@ impl Screens {
                 "Usa outra versão do Kluser KVM. Atualize os dois computadores.",
                 None,
             ),
-            (Standing::Silent(error), ..) => (&*error.to_string(), None),
+            (Standing::Silent(error), ..) => {
+                silent = error.to_string();
+                (silent.as_str(), None)
+            }
         };
         let text = |ui: &mut Ui| {
             ui.horizontal_wrapped(|ui| {

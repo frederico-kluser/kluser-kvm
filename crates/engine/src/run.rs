@@ -220,6 +220,7 @@ impl Core {
             outcome: self.outcome.clone(),
             abilities: self.abilities.clone(),
             notice: self.notice.clone(),
+            locked: self.has_remote_hands(),
             video: self.video,
         }
     }
@@ -343,6 +344,10 @@ impl Core {
         let now = Instant::now();
         if self.reception.as_ref().is_some_and(|r| now >= r.until) {
             self.reception = None;
+            self.dirty = true;
+        }
+        if self.quarantine.is_some_and(|until| now >= until) {
+            self.quarantine = None;
             self.dirty = true;
         }
         if now >= self.relist && self.listing.is_none() {

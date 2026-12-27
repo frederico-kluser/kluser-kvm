@@ -221,6 +221,10 @@ fn quem_controla_nao_opera_o_programa_do_outro() {
     b.ask(Command::Dismiss);
     b.wait("aviso fechado", |v| v.outcome.is_none());
     assert!(b.view().receiving.is_none());
+    // Quando a tela volta a oferecer, vale.
+    b.wait("fim da espera", |v| !v.locked);
+    b.ask(Command::Receive { pairing: true });
+    b.wait("recepção", |v| v.receiving.is_some());
 }
 
 #[test]

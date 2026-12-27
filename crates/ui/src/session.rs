@@ -200,7 +200,7 @@ fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut A
         let everywhere = ui.max_rect();
         let surface = ui.interact(
             everywhere,
-            ui.id().with("superfície"),
+            ui.scope_id().with("superfície"),
             Sense::focusable_noninteractive(),
         );
         surface.request_focus();

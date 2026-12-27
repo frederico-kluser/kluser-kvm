@@ -32,16 +32,23 @@ impl Screens {
                 }
             }
         }
-        if button(ui, Look::Plain, true, "Conferir de novo") {
-            asks.push(Command::Diagnose);
-        }
+        ui.horizontal_wrapped(|ui| {
+            if button(ui, Look::Plain, true, "Conferir de novo") {
+                asks.push(Command::Diagnose);
+            }
+            let ready = view.abilities.is_some();
+            if button(ui, Look::Plain, ready, "Copiar diagnóstico") {
+                ui.ctx().copy_text(crate::report(view));
+            }
+        });
+        weak(ui, "O diagnóstico não inclui nomes, endereços nem chaves.");
 
         section(ui, "Sobre");
         weak(
             ui,
             format!(
                 "Kluser KVM {}. Código aberto, licenças MIT e Apache 2.0.",
-                env!("CARGO_PKG_VERSION")
+                crate::version()
             ),
         );
         weak(ui, format!("Chave deste computador: {}", view.me.short_id));
@@ -63,7 +70,10 @@ impl Screens {
                 self.nickname = None;
             }
         });
-        weak(ui, "Só aparece para quem você parear.");
+        weak(
+            ui,
+            "Quem está na mesma rede vê este nome só enquanto este computador está visível.",
+        );
     }
 
     fn peers(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {

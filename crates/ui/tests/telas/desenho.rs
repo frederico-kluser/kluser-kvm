@@ -99,6 +99,7 @@ fn idle() -> Snapshot {
         outcome: None,
         abilities: abilities(Availability::Granted),
         notice: None,
+        locked: false,
         video: true,
     }
 }

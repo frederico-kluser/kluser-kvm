@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use egui::Key;
+use kkvm_platform::SessionKind;
 use kkvm_session::Limits;
 use kkvm_workbench::{A as KEY_A, EXIT, press, release, until};
 
@@ -79,9 +80,10 @@ fn controlar_voltar_e_trocar_os_papeis() {
 #[test]
 fn parear_comparando_o_numero() {
     let mut room = Room::strangers();
-    room.meet(A, B);
+    let address = room.meet(A, B);
+    // O nome só aparece depois de conferida a chave.
     room.sees(A, "Ainda não pareado");
-    room.click(A, "Parear: Sala");
+    room.click(A, &format!("Parear: {address}"));
     room.sees(A, "Parear com Sala");
     room.sees(B, "Parear com Mesa");
     let number = room[A].number();
@@ -101,8 +103,8 @@ fn parear_comparando_o_numero() {
 #[test]
 fn numero_diferente_nao_pareia() {
     let mut room = Room::strangers();
-    room.meet(A, B);
-    room.click(A, "Parear: Sala");
+    let address = room.meet(A, B);
+    room.click(A, &format!("Parear: {address}"));
     room.sees(B, "Parear com Mesa");
     room.click(A, "É igual");
     room.click(B, "É diferente");
@@ -222,12 +224,23 @@ fn testar_a_tecla_na_janela() {
 
 #[test]
 fn perder_o_foco_devolve_o_controle() {
-    let mut room = Room::paired();
+    let mut room = Room::on(SessionKind::WindowsDesktop);
     connect(&mut room, A, B);
     begin(&mut room, A, B);
     room.focus(A, false);
     room.sees(A, "A janela saiu da frente");
     room.sees(B, "Mesa encerrou o controle.");
+}
+
+/// No Wayland, a própria captura tira o foco da janela.
+#[test]
+fn a_captura_que_tira_o_foco_nao_encerra() {
+    let mut room = Room::on(SessionKind::Wayland);
+    connect(&mut room, A, B);
+    begin(&mut room, A, B);
+    room.focus(A, false);
+    types(&mut room, A, B);
+    assert!(room[A].shows("Controlando Sala"));
 }
 
 /// O que quem controla digita também chega à janela de quem recebe, se ela estiver na frente. Isso não pode

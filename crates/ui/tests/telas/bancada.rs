@@ -4,9 +4,11 @@ use std::ops::Index;
 use std::time::{Duration, Instant};
 
 use egui::accesskit::Role;
+use egui::{Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use kkvm_engine::{Config, Engine};
+use kkvm_platform::SessionKind;
 use kkvm_session::Limits;
 use kkvm_ui::{App, apply_theme};
 use kkvm_workbench::{Computer, PATIENCE};
@@ -106,6 +108,13 @@ impl Room {
         Self(kkvm_workbench::group(["Mesa", "Sala"], limits).map(Window::from))
     }
 
+    /// Dois computadores já pareados, com o primeiro em outro sistema.
+    pub fn on(session: SessionKind) -> Self {
+        let computers = kkvm_workbench::group(["Mesa", "Sala"], Limits::default());
+        computers[A].0.desk.pretend(session);
+        Self(computers.map(Window::from))
+    }
+
     /// Dois computadores que nunca se viram.
     pub fn strangers() -> Self {
         Self(["Mesa", "Sala"].map(|name| Computer::new(name).into()))
@@ -150,18 +159,17 @@ impl Room {
         self.turn();
     }
 
-    /// Escreve em um campo.
+    /// Troca o que está escrito em um campo.
     pub fn write(&mut self, who: usize, name: &str, text: &str) {
-        self.until(name, |room| room[who].is_on(name) == Some(true));
+        self.click(who, name);
         let harness = &self.0[who].harness;
-        let field = control(harness, name).expect("campo");
-        field.click();
-        field.type_text(text);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        control(harness, name).expect("campo").type_text(text);
         self.turn();
     }
 
     /// Aperta e solta uma tecla com a janela na frente.
-    pub fn key(&mut self, who: usize, key: egui::Key) {
+    pub fn key(&mut self, who: usize, key: Key) {
         self.0[who].harness.key_press(key);
         self.turn();
     }
@@ -172,10 +180,13 @@ impl Room {
         self.turn();
     }
 
-    /// `b` fica visível, e `a` o encontra pelo endereço que aparece lá.
-    pub fn meet(&mut self, a: usize, b: usize) {
+    /// `b` fica visível, e `a` o encontra pelo endereço que aparece lá. Devolve o endereço.
+    pub fn meet(&mut self, a: usize, b: usize) -> String {
         self.click(b, "Receber");
-        self.click(b, "Ficar visível por 2 minutos");
+        // Depois de uma recusa, continua visível até o prazo.
+        if !self[b].shows("Visível como") {
+            self.click(b, "Ficar visível por 2 minutos");
+        }
         self.sees(b, "Visível como");
         let address = self[b].address();
         self.click(a, "Controlar");
@@ -185,5 +196,6 @@ impl Room {
             &address,
         );
         self.click(a, "Procurar endereço");
+        address
     }
 }

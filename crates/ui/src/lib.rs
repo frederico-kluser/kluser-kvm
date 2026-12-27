@@ -8,6 +8,7 @@
 mod home;
 mod pairing;
 mod parts;
+mod report;
 mod session;
 mod settings;
 mod text;
@@ -20,6 +21,7 @@ use egui::{Context, Ui};
 use kkvm_engine::{Command, Engine, Snapshot, Stage};
 use kkvm_session::{PeerId, Role};
 
+pub use report::{report, version};
 pub use text::parse_address;
 pub use theme::apply as apply_theme;
 
@@ -30,8 +32,6 @@ pub const MIN_SIZE: [f32; 2] = [420.0, 320.0];
 
 /// Depois de a tela mudar, um clique ainda pode ter sido para a anterior.
 const SETTLE: Duration = Duration::from_millis(600);
-/// Depois de uma sessão recebida, o motor também ignora cliques por um segundo: podem ser de quem controlava.
-const HANDED_BACK: Duration = Duration::from_millis(1_100);
 
 /// Aba da tela inicial.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,12 +97,7 @@ impl Screens {
         if scene == self.scene {
             return;
         }
-        let was_controlled = matches!(self.scene, Scene::Session(Role::Receiver, _));
-        let wait = match was_controlled && scene == Scene::Home {
-            true => HANDED_BACK,
-            false => SETTLE,
-        };
-        self.calm = Some(Instant::now() + wait);
+        self.calm = Some(Instant::now() + SETTLE);
         self.scene = scene;
         self.forgetting = None;
         self.key_is_down = false;

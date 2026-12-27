@@ -50,6 +50,7 @@ struct State {
     injection: Option<InjectError>,
     stall: Duration,
     window_only: bool,
+    session: Option<SessionKind>,
 }
 
 impl State {
@@ -211,6 +212,11 @@ impl Desk {
         self.state().window_only = true;
     }
 
+    /// Finge outro sistema. Sem isto, é um computador com X11.
+    pub fn pretend(&self, session: SessionKind) {
+        self.state().session = Some(session);
+    }
+
     /// A captura cai ou é devolvida.
     pub fn end_capture(&self, state: TapState) {
         if let Some(tap) = &self.state().tap {
@@ -278,7 +284,7 @@ impl Platform for Desk {
 
 impl Diagnosis for Desk {
     fn session(&self) -> SessionKind {
-        SessionKind::X11
+        self.state().session.unwrap_or(SessionKind::X11)
     }
 
     fn check(&self, function: Function) -> Capability {
