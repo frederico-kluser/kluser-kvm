@@ -128,6 +128,11 @@ impl Room {
         assert!(self.0[who].window.click(name));
     }
 
+    /// Clica, se o controle ainda estiver ligado.
+    pub fn click_now(&mut self, who: usize, name: &str) -> bool {
+        self.0[who].window.click(name)
+    }
+
     /// Troca o que está escrito em um campo.
     pub fn write(&mut self, who: usize, name: &str, text: &str) {
         self.until(name, |room| room[who].is_on(name) == Some(true));

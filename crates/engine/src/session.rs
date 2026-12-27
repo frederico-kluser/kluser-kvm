@@ -5,6 +5,7 @@
 
 use std::future::pending;
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use kkvm_signaling_protocol::{
 };
 use kkvm_transport::{Down, LinkEvent};
 use kkvm_wire::{Body, PointerMode, StopReason};
+use tokio::time::timeout;
 
 use crate::Failure;
 use crate::image::Image;
@@ -28,7 +30,7 @@ use crate::lan::addresses_of;
 use crate::process::Worker;
 use crate::run::{Core, Inside};
 use crate::tasks::{Clock, Task};
-use crate::view::{Outcome, SessionView, Stage};
+use crate::view::{Notice, Outcome, SessionView, Stage};
 
 /// Tempo para a conexão direta abrir depois do acordo.
 const CONNECT: Duration = Duration::from_secs(12);
@@ -40,8 +42,8 @@ const CLOSING: Duration = Duration::from_millis(50);
 const TAIL: Duration = Duration::from_secs(12);
 /// Silêncio que mostra um processo travado. O vigia dele mesmo age antes disto.
 const SILENCE: Duration = Duration::from_millis(1_500);
-/// Tempo para outro processo soltar o que o anterior deixou pressionado.
-const RELEASE: Duration = Duration::from_secs(3);
+/// Tempo para outro processo soltar o que ficou pressionado, até a pessoa ser avisada. Ele continua tentando.
+const RELEASE: Duration = Duration::from_secs(1);
 /// Depois de uma sessão recebida, um clique na fila ainda pode ter vindo de quem controlava.
 const QUARANTINE: Duration = Duration::from_secs(1);
 
@@ -493,6 +495,10 @@ impl Core {
     }
 
     fn start_agent(&mut self) -> bool {
+        // Quem ainda insiste em soltar uma tecla da sessão anterior soltaria também a desta.
+        if let Some(releasing) = self.releasing.take() {
+            releasing.abort();
+        }
         match Worker::start(&*self.launcher) {
             Ok(agent) => {
                 if let Some(session) = &mut self.session {
@@ -722,8 +728,11 @@ impl Core {
             Event::Ended(ending) => {
                 session.ended = true;
                 session.ending = Some(ending);
-                session.held.clear();
+                let held = std::mem::take(&mut session.held);
                 self.stop(cause_of(&ending), None);
+                if ending.failed > 0 {
+                    self.release(held);
+                }
             }
         }
         self.dirty = true;
@@ -933,7 +942,7 @@ impl Core {
                         let mut client = Client::connect(&interface, address, &me, expect).await?;
                         client.ask(Topic::Cancel, cancel(&me, peer, id)).await
                     };
-                    let _ = tokio::time::timeout(Duration::from_secs(2), telling).await;
+                    let _ = timeout(Duration::from_secs(2), telling).await;
                 });
             }
             _ => {}
@@ -955,27 +964,34 @@ impl Core {
         }
     }
 
+    /// Pede a um processo novo que solte o que ficou pressionado. Ele insiste até conseguir, até começar outra
+    /// sessão ou até o programa fechar.
     fn release(&mut self, held: Vec<Held>) {
-        let count = held.len() as u32;
-        let inside = self.inside.clone();
         let Ok(mut agent) = Worker::start(&*self.launcher) else {
-            let _ = inside.send(Inside::Released(count));
+            self.notice = Some(Notice::StuckKeys);
             return;
         };
         agent.send(Order::Release(held));
-        self.farewells.spawn_local(async move {
-            let releasing = async {
+        let inside = self.inside.clone();
+        self.releasing = Some(self.farewells.spawn_local(async move {
+            let mut releasing = pin!(async {
                 loop {
                     match agent.next().await {
-                        Some(Event::Ended(ending)) => return ending.failed,
+                        Some(Event::Ended(ending)) => return ending.failed == 0,
                         Some(_) => {}
-                        None => return count,
+                        None => return false,
                     }
                 }
+            });
+            let released = match timeout(RELEASE, &mut releasing).await {
+                Ok(released) => released,
+                Err(_) => {
+                    let _ = inside.send(Inside::Released(false));
+                    releasing.await
+                }
             };
-            let stuck = tokio::time::timeout(RELEASE, releasing).await;
-            let _ = inside.send(Inside::Released(stuck.unwrap_or(count)));
-        });
+            let _ = inside.send(Inside::Released(released));
+        }));
     }
 
     fn finish(&mut self, cause: Cause) {
@@ -1070,17 +1086,17 @@ impl Session {
 /// Mantém a conexão o bastante para a última mensagem chegar, e fecha.
 async fn say_last(mut wire: Wire) {
     let talking = async { while !matches!(wire.next().await, LinkEvent::Down(_)) {} };
-    if tokio::time::timeout(LAST_WORDS, talking).await.is_ok() {
+    if timeout(LAST_WORDS, talking).await.is_ok() {
         return;
     }
     wire.close();
-    let _ = tokio::time::timeout(CLOSING, wire.next()).await;
+    let _ = timeout(CLOSING, wire.next()).await;
 }
 
 /// Espera o processo terminar sozinho.
 async fn see_off(mut agent: Worker) {
     let ending = async { while agent.next().await.is_some() {} };
-    if tokio::time::timeout(TAIL, ending).await.is_err() {
+    if timeout(TAIL, ending).await.is_err() {
         agent.kill();
     }
 }

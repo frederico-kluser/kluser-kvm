@@ -1,0 +1,493 @@
+//! O codificador de H.264 do Windows. Entra uma imagem, sai o quadro dela.
+//!
+//! O da placa vem primeiro. Antes de valer ele comprime dois quadros de ensaio, que o decodificador do sistema
+//! abre e confere: um que segura imagens, erra as cores ou não obedece ao pedido de quadro-chave dá lugar ao
+//! próximo, e o último da fila é o da Microsoft, que só usa o processador.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use kkvm_media::Quality;
+use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_NOTIMPL};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11Texture2D};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Variant::VARIANT;
+use windows::core::{GUID, Interface, Ref, Result, implement};
+
+use super::decoder::Decoder;
+use super::gpu::{Gpu, Size};
+use super::media::{Agile, Media, brings_samples, pair, read, take, write};
+use crate::annexb::Packer;
+use crate::proof;
+
+/// Quanto esperar por um codificador da placa. Passado isto, ele travou.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Quadros entre dois que se decodificam sozinhos sem ninguém pedir: na prática, nunca.
+const FOREVER: [u32; 3] = [0x7FFF_FFFF, 65_535, 3_000];
+/// Menor que isto, os codificadores das placas não aceitam.
+const SMALLEST: u32 = 160;
+
+/// Um codificador aberto, para um tamanho.
+pub struct Encoder {
+    transform: IMFTransform,
+    knobs: ICodecAPI,
+    /// Avisos de um codificador da placa. O da Microsoft responde na hora e não os tem.
+    events: Option<Events>,
+    input: Input,
+    /// Onde a saída é escrita, se o codificador não traz o lugar.
+    output: Option<IMFSample>,
+    packer: Packer,
+    /// Já se procurou o cabeçalho que ele diz só ao lado do vídeo.
+    has_header: bool,
+    pub size: Size,
+    rate: u32,
+    bitrate: u32,
+    began: Instant,
+    last: i64,
+    /// Nome que o sistema dá a ele.
+    pub name: String,
+    pub is_hardware: bool,
+    activate: Option<IMFActivate>,
+    // Some por último: desliga a Media Foundation.
+    media: Media,
+}
+
+/// Como as imagens chegam ao codificador.
+enum Input {
+    /// A própria textura.
+    Texture,
+    /// Uma cópia na memória comum, por uma textura que o processador lê.
+    Memory {
+        staging: ID3D11Texture2D,
+        buffers: [IMFMediaBuffer; 2],
+        next: usize,
+    },
+}
+
+impl Encoder {
+    /// O melhor codificador que passa no ensaio. O primeiro quadro de verdade dele precisa ser pedido como
+    /// quadro-chave.
+    pub fn open(gpu: &Gpu, size: Size, quality: Quality) -> Result<Self> {
+        let media = Media::open().ok_or(E_NOTIMPL)?;
+        if !gpu.is_software && size.0.min(size.1) >= SMALLEST {
+            for activate in media.hardware_encoders(gpu.adapter) {
+                let candidate = Self::hardware(gpu, activate, size, quality);
+                if let Ok(mut encoder) = candidate
+                    && encoder.prove(gpu).is_ok()
+                {
+                    return Ok(encoder);
+                }
+            }
+        }
+        Self::software(gpu, size, quality)
+    }
+
+    /// O da Microsoft.
+    pub fn software(gpu: &Gpu, size: Size, quality: Quality) -> Result<Self> {
+        let media = Media::open().ok_or(E_NOTIMPL)?;
+        let transform = system_encoder()?;
+        Self::with(gpu, media, transform, None, size, quality)
+    }
+
+    /// O de uma placa.
+    pub fn hardware(
+        gpu: &Gpu,
+        activate: IMFActivate,
+        size: Size,
+        quality: Quality,
+    ) -> Result<Self> {
+        let media = Media::open().ok_or(E_NOTIMPL)?;
+        // SAFETY: só cria o objeto.
+        let transform = unsafe { activate.ActivateObject() }?;
+        Self::with(gpu, media, transform, Some(activate), size, quality)
+    }
+
+    fn with(
+        gpu: &Gpu,
+        media: Media,
+        transform: IMFTransform,
+        activate: Option<IMFActivate>,
+        size: Size,
+        quality: Quality,
+    ) -> Result<Self> {
+        let is_hardware = activate.is_some();
+        let knobs: ICodecAPI = transform.cast()?;
+        // SAFETY: chamadas em objetos vivos. O gerente da placa fica com o codificador enquanto ele quiser.
+        let (events, takes_textures) = unsafe {
+            let about = transform.GetAttributes();
+            let says = |what| about.as_ref().is_ok_and(|a| a.GetUINT32(what) == Ok(1));
+            if let (true, Ok(about)) = (says(&MF_TRANSFORM_ASYNC), &about) {
+                about.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+            }
+            let takes_textures = is_hardware && says(&MF_SA_D3D11_AWARE) && {
+                let manager = media.manager(&gpu.device)?;
+                let raw = manager.as_raw() as usize;
+                transform
+                    .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, raw)
+                    .is_ok()
+            };
+            let events = says(&MF_TRANSFORM_ASYNC).then(|| Events::of(&transform));
+            (events.transpose()?, takes_textures)
+        };
+        let input = if takes_textures {
+            Input::Texture
+        } else {
+            let length = size.0 * size.1 * 3 / 2;
+            Input::Memory {
+                staging: gpu.readable(size, DXGI_FORMAT_NV12)?,
+                buffers: [media.memory(length)?, media.memory(length)?],
+                next: 0,
+            }
+        };
+        let name = activate.as_ref().map_or_else(
+            || "H.264 da Microsoft, no processador".into(),
+            |activate| text(activate, &MFT_FRIENDLY_NAME_Attribute),
+        );
+        let encoder = Self {
+            transform,
+            knobs,
+            events,
+            input,
+            output: None,
+            packer: Packer::default(),
+            has_header: false,
+            size,
+            rate: quality.rate.max(1),
+            bitrate: quality.bitrate,
+            began: Instant::now(),
+            last: 0,
+            name,
+            is_hardware,
+            activate,
+            media,
+        };
+        encoder.configure()?;
+        Ok(encoder)
+    }
+
+    /// Pede o formato combinado. O que um codificador não conhece fica como ele quiser: se fizer diferença, o
+    /// ensaio acusa.
+    fn configure(&self) -> Result<()> {
+        let set = |what, value: VARIANT| {
+            // SAFETY: a chamada só lê a chave e o valor.
+            unsafe { self.knobs.SetValue(what, &value) }
+        };
+        let steady = eAVEncCommonRateControlMode_CBR.0 as u32;
+        let _ = set(&CODECAPI_AVLowLatencyMode, true.into());
+        let _ = set(&CODECAPI_AVEncCommonRateControlMode, steady.into());
+        let _ = set(&CODECAPI_AVEncCommonMeanBitRate, self.bitrate.into());
+        let _ = set(&CODECAPI_AVEncMPVDefaultBPictureCount, 0_u32.into());
+        let _ = set(&CODECAPI_AVEncH264CABACEnable, true.into());
+        let _ = FOREVER
+            .iter()
+            .any(|gop| set(&CODECAPI_AVEncMPVGOPSize, (*gop).into()).is_ok());
+        let common = |subtype| -> Result<IMFMediaType> {
+            let kind = self.media.media_type()?;
+            // SAFETY: as chamadas só leem as chaves e os valores.
+            unsafe {
+                kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                kind.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                kind.SetUINT64(&MF_MT_FRAME_SIZE, pair(self.size))?;
+                kind.SetUINT64(&MF_MT_FRAME_RATE, pair((self.rate, 1)))?;
+                kind.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair((1, 1)))?;
+                let progressive = MFVideoInterlace_Progressive.0 as u32;
+                kind.SetUINT32(&MF_MT_INTERLACE_MODE, progressive)?;
+                kind.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+                kind.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+                kind.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+                kind.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+            }
+            Ok(kind)
+        };
+        let output = common(&MFVideoFormat_H264)?;
+        let input = common(&MFVideoFormat_NV12)?;
+        // SAFETY: os tipos vivem até o fim das chamadas.
+        unsafe {
+            output.SetUINT32(&MF_MT_AVG_BITRATE, self.bitrate)?;
+            output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            output.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel4_2.0 as u32)?;
+            self.transform.SetOutputType(0, &output, 0).or_else(|_| {
+                // Há quem só aceite escolher o nível sozinho.
+                output.DeleteItem(&MF_MT_MPEG2_LEVEL)?;
+                self.transform.SetOutputType(0, &output, 0)
+            })?;
+            self.transform.SetInputType(0, &input, 0)?;
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            self.transform
+                .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
+        }
+    }
+
+    /// Muda a taxa a partir do próximo quadro, sem recomeçar. Um codificador que não aceita continua na
+    /// anterior: quem limita o que sai é a vez que a conexão dá.
+    pub fn tune(&mut self, bitrate: u32) {
+        if bitrate != self.bitrate {
+            self.bitrate = bitrate;
+            // SAFETY: a chamada só lê a chave e o valor.
+            let _ = unsafe {
+                let value = bitrate.into();
+                self.knobs
+                    .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &value)
+            };
+        }
+    }
+
+    /// Comprime uma imagem e devolve o quadro dela, com `true` se ele se decodifica sozinho.
+    pub fn press(
+        &mut self,
+        gpu: &Gpu,
+        image: &ID3D11Texture2D,
+        key: bool,
+    ) -> Result<(bool, Vec<u8>)> {
+        let sample = self.load(gpu, image)?;
+        if key {
+            // SAFETY: a chamada só lê a chave e o valor.
+            unsafe {
+                self.knobs
+                    .SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &1_u32.into())
+            }?;
+        }
+        if let Some(events) = &mut self.events {
+            events.wait(METransformNeedInput)?;
+        }
+        // SAFETY: a imagem vive até o codificador soltá-la.
+        unsafe { self.transform.ProcessInput(0, &sample, 0) }?;
+        // Ele pode avisar uma vez que o formato de saída mudou antes de entregar o quadro.
+        for _ in 0..2 {
+            if let Some(events) = &mut self.events {
+                events.wait(METransformHaveOutput)?;
+            }
+            if let Some(bytes) = self.collect()? {
+                return self.packer.pack(&bytes).map_err(|_| E_FAIL.into());
+            }
+        }
+        Err(E_FAIL.into())
+    }
+
+    /// A imagem, na forma que o codificador recebe.
+    fn load(&mut self, gpu: &Gpu, image: &ID3D11Texture2D) -> Result<IMFSample> {
+        let (width, height) = (self.size.0 as usize, self.size.1 as usize);
+        let buffer = match &mut self.input {
+            Input::Texture => self.media.surface(image)?,
+            Input::Memory {
+                staging,
+                buffers,
+                next,
+            } => {
+                *next = (*next + 1) % buffers.len();
+                let buffer = &buffers[*next];
+                // SAFETY: as duas texturas têm o tamanho e o formato deste codificador.
+                unsafe { gpu.context.CopyResource(&*staging, image) };
+                let mapped = gpu.map(staging)?;
+                // SAFETY: NV12 tem as linhas de luz e mais metade delas de cor.
+                let rows = unsafe { mapped.rows(height * 3 / 2) };
+                write(buffer, |to| {
+                    for (to, from) in to
+                        .chunks_exact_mut(width)
+                        .zip(rows.chunks_exact(mapped.stride))
+                    {
+                        to.copy_from_slice(&from[..width]);
+                    }
+                })?;
+                buffer.clone()
+            }
+        };
+        let sample = self.media.sample()?;
+        let now = (self.began.elapsed().as_nanos() / 100) as i64;
+        self.last = now.max(self.last + 1);
+        // SAFETY: a amostra guarda uma referência ao lugar.
+        unsafe {
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(self.last)?;
+            sample.SetSampleDuration(i64::from(10_000_000 / self.rate))?;
+        }
+        Ok(sample)
+    }
+
+    /// Recebe um quadro. `None` se antes dele o formato de saída mudou.
+    fn collect(&mut self) -> Result<Option<Vec<u8>>> {
+        // SAFETY: só chamadas ao codificador, com objetos vivos.
+        unsafe {
+            let info = self.transform.GetOutputStreamInfo(0)?;
+            let place = match brings_samples(&info) {
+                true => None,
+                false => Some(self.place(info.cbSize)?),
+            };
+            match take(&self.transform, place) {
+                Ok(sample) => {
+                    if !std::mem::replace(&mut self.has_header, true) {
+                        self.learn();
+                    }
+                    let buffer = sample.ConvertToContiguousBuffer()?;
+                    read(&buffer, <[u8]>::to_vec).map(Some)
+                }
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    let kind = self.transform.GetOutputAvailableType(0, 0)?;
+                    self.transform.SetOutputType(0, &kind, 0)?;
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            }
+        }
+    }
+
+    /// Onde o codificador escreve, quando ele não traz o lugar. É sempre o mesmo: cada quadro é copiado antes
+    /// do próximo.
+    fn place(&mut self, length: u32) -> Result<IMFSample> {
+        if let Some(sample) = &self.output {
+            // SAFETY: só pergunta. A amostra tem o lugar posto abaixo.
+            let fits = unsafe { sample.GetBufferByIndex(0)?.GetMaxLength()? } >= length;
+            if fits {
+                return Ok(sample.clone());
+            }
+        }
+        let sample = self.media.sample()?;
+        // SAFETY: a amostra guarda uma referência ao lugar.
+        unsafe { sample.AddBuffer(&self.media.memory(length)?) }?;
+        self.output = Some(sample.clone());
+        Ok(sample)
+    }
+
+    /// Guarda SPS e PPS que o codificador diz ao lado do vídeo. Se ele também os põe nos quadros, valem os de
+    /// lá.
+    fn learn(&mut self) {
+        // SAFETY: a chamada só escreve no lugar dado, que tem o tamanho dito.
+        let header = unsafe {
+            self.transform.GetOutputCurrentType(0).and_then(|kind| {
+                let length = kind.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER)?;
+                let mut header = vec![0; length as usize];
+                kind.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut header, None)?;
+                Ok(header)
+            })
+        };
+        if let Ok(header) = header {
+            self.packer.learn(&header);
+        }
+    }
+
+    /// Comprime dois quadros de ensaio e confere o que sai deles.
+    pub fn prove(&mut self, gpu: &Gpu) -> Result<()> {
+        let mut decoder = Decoder::software()?;
+        for (number, key) in [(1, true), (2, false)] {
+            let bytes = proof::card(self.size, number);
+            let data = Some((&bytes[..], self.size.0));
+            let bind = D3D11_BIND_RENDER_TARGET;
+            let image = gpu.texture(self.size, DXGI_FORMAT_NV12, bind, data)?;
+            let (alone, frame) = self.press(gpu, &image, key)?;
+            let picture = decoder.open(&frame)?;
+            let good = picture.is_some_and(|picture| {
+                (picture.width, picture.height) == self.size && proof::shows(&picture, number)
+            });
+            if alone != key || !good {
+                return Err(E_FAIL.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // SAFETY: últimas chamadas ao codificador. O da placa só solta as threads e a memória dela assim.
+        unsafe {
+            let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            if let Ok(shutdown) = self.transform.cast::<IMFShutdown>() {
+                let _ = shutdown.Shutdown();
+            }
+            if let Some(activate) = &self.activate {
+                let _ = activate.ShutdownObject();
+            }
+        }
+    }
+}
+
+/// O codificador da Microsoft, que todo Windows com Media Foundation tem.
+pub fn system_encoder() -> Result<IMFTransform> {
+    // SAFETY: só cria o objeto.
+    unsafe { CoCreateInstance(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER) }
+}
+
+/// Um texto guardado em um objeto da Media Foundation, ou nada.
+fn text(from: &IMFAttributes, key: &GUID) -> String {
+    let mut wide = [0; 128];
+    let mut length = 0;
+    // SAFETY: a chamada só escreve no lugar dado, que tem o tamanho dito.
+    let found = unsafe { from.GetString(key, &mut wide, Some(&mut length)) };
+    match found {
+        Ok(()) => String::from_utf16_lossy(&wide[..(length as usize).min(wide.len())]),
+        Err(_) => String::new(),
+    }
+}
+
+/// Avisos de um codificador da placa: quando ele quer uma imagem e quando tem um quadro.
+struct Events {
+    heard: Receiver<MF_EVENT_TYPE>,
+    /// Avisos que ainda não serviram: de imagem pedida e de quadro pronto.
+    waiting: [usize; 2],
+}
+
+impl Events {
+    fn of(transform: &IMFTransform) -> Result<Self> {
+        let generator: IMFMediaEventGenerator = transform.cast()?;
+        let (tell, heard) = channel();
+        let ear: IMFAsyncCallback = Ear {
+            generator: Agile(generator.clone()),
+            tell,
+        }
+        .into();
+        // SAFETY: o codificador guarda uma referência a quem escuta até o próximo aviso, ou até se encerrar.
+        unsafe { generator.BeginGetEvent(&ear, None) }?;
+        Ok(Self {
+            heard,
+            waiting: [0; 2],
+        })
+    }
+
+    /// Espera um aviso, e o gasta.
+    fn wait(&mut self, wanted: MF_EVENT_TYPE) -> Result<()> {
+        let until = Instant::now() + PATIENCE;
+        let place = usize::from(wanted == METransformHaveOutput);
+        while self.waiting[place] == 0 {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.heard.recv_timeout(left).map_err(|_| E_ABORT)? {
+                METransformNeedInput => self.waiting[0] += 1,
+                METransformHaveOutput => self.waiting[1] += 1,
+                MEError => return Err(E_FAIL.into()),
+                _ => {}
+            }
+        }
+        self.waiting[place] -= 1;
+        Ok(())
+    }
+}
+
+/// Recebe os avisos em uma thread do sistema.
+#[implement(IMFAsyncCallback)]
+struct Ear {
+    generator: Agile<IMFMediaEventGenerator>,
+    tell: Sender<MF_EVENT_TYPE>,
+}
+
+impl IMFAsyncCallback_Impl for Ear_Impl {
+    fn GetParameters(&self, _: *mut u32, _: *mut u32) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn Invoke(&self, result: Ref<IMFAsyncResult>) -> Result<()> {
+        // SAFETY: o resultado é o do pedido feito a este mesmo codificador.
+        unsafe {
+            let generator = &self.generator.0;
+            let event = generator.EndGetEvent(result.as_ref())?;
+            let kind = MF_EVENT_TYPE(event.GetType()? as i32);
+            if self.tell.send(kind).is_err() {
+                // Ninguém mais escuta.
+                return Ok(());
+            }
+            let again: IMFAsyncCallback = self.to_interface();
+            generator.BeginGetEvent(&again, None)
+        }
+    }
+}

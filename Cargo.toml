@@ -20,6 +20,8 @@ kkvm-input-flow = { path = "crates/input-flow" }
 kkvm-guard = { path = "crates/guard" }
 kkvm-receiver = { path = "crates/receiver" }
 kkvm-platform = { path = "crates/platform" }
+kkvm-platform-macos = { path = "crates/platform-macos" }
+kkvm-platform-windows = { path = "crates/platform-windows" }
 kkvm-identity = { path = "crates/identity" }
 kkvm-pairing = { path = "crates/pairing" }
 kkvm-signaling-protocol = { path = "crates/signaling-protocol" }
