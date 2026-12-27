@@ -43,6 +43,18 @@ const AGAIN_MS: u32 = 50;
 /// Depois disto o seletor não vai mais fechar.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// A janela em primeiro plano tem de pertencer ao painel. Confere de novo
+/// depois do lançamento do auxiliar e antes de cada tentativa de ativação.
+pub(super) fn in_front(parent: u32) -> Option<HWND> {
+    // SAFETY: só lê a janela ativa e pergunta o identificador do processo.
+    unsafe {
+        let mut id = 0;
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, Some(&mut id));
+        (id != 0 && id == parent).then_some(front)
+    }
+}
+
 /// Abre o seletor e espera a pessoa.
 pub fn pick(line: &Line, parent: u32) -> std::result::Result<GraphicsCaptureItem, End> {
     // A janela sem tamanho é um popup do painel. O vínculo permite que o
@@ -52,14 +64,7 @@ pub fn pick(line: &Line, parent: u32) -> std::result::Result<GraphicsCaptureItem
         if line.is_stopped() {
             return Err(End::Cancelled);
         }
-        // SAFETY: só consulta o dono da janela ativa, sem ler seu conteúdo.
-        let (front, id) = unsafe {
-            let mut id = 0;
-            let front = GetForegroundWindow();
-            GetWindowThreadProcessId(front, Some(&mut id));
-            (front, id)
-        };
-        if id == parent {
+        if let Some(front) = in_front(parent) {
             break front;
         }
         sleep(Duration::from_millis(AGAIN_MS.into()));
@@ -169,18 +174,12 @@ impl Owner {
             // a operação. Um pedido ainda pendente nunca passa por aqui.
             let _ = open.asked.Close();
             // Quem encerrou só volta quando não há mais nada à vista.
-            while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
-                sleep(Duration::from_millis(5));
+            if let Some(since) = stopping {
+                wait_for_close(since, || open.is_shown());
             }
             self.give_back(&open, parent);
         }
-        match answer {
-            // Uma escolha feita enquanto alguém mandava parar não vale.
-            _ if line.is_stopped() => Err(End::Cancelled),
-            // Sem escolha, o sistema devolve nada, sem erro.
-            Err(e) if e.code() == HRESULT(0) => Err(End::Cancelled),
-            answer => answer.map_err(|e| end_of(&e)),
-        }
+        resolve(answer, line)
     }
 
     /// A moldura do sistema pode ainda estar devolvendo o foco à dona. A mudança
@@ -238,12 +237,8 @@ impl Owner {
     fn come_forward(&self, parent: u32) -> Option<HWND> {
         // SAFETY: chamadas sobre a nossa janela, e perguntas sobre a que está na frente.
         unsafe {
-            let front = GetForegroundWindow();
-            let (mut process, mut place) = (0, RECT::default());
-            GetWindowThreadProcessId(front, Some(&mut process));
-            if process != parent {
-                return None;
-            }
+            let front = in_front(parent)?;
+            let mut place = RECT::default();
             GetWindowRect(front, &mut place).ok()?;
             let x = i32::midpoint(place.left, place.right);
             let y = i32::midpoint(place.top, place.bottom);
@@ -256,6 +251,22 @@ impl Owner {
             let _ = ShowWindow(self.window, SW_HIDE);
             None
         }
+    }
+}
+
+fn wait_for_close(since: Instant, mut shown: impl FnMut() -> bool) {
+    while since.elapsed() < PATIENCE && shown() {
+        sleep(Duration::from_millis(5));
+    }
+}
+
+fn resolve<T>(answer: Result<T>, line: &Line) -> std::result::Result<T, End> {
+    match answer {
+        // Uma escolha feita enquanto alguém mandava parar não vale.
+        _ if line.is_stopped() => Err(End::Cancelled),
+        // Sem escolha, o sistema devolve nada, sem erro.
+        Err(e) if e.code() == HRESULT(0) => Err(End::Cancelled),
+        answer => answer.map_err(|e| end_of(&e)),
     }
 }
 
@@ -325,4 +336,23 @@ unsafe extern "system" fn procedure(
         // SAFETY: repassa ao sistema o que ele mandou.
         _ => unsafe { DefWindowProcW(window, message, first, second) },
     }
+}
+
+#[test]
+fn encerrar_vence_a_escolha_tardia() {
+    let line = Line::default();
+    assert_eq!(resolve(Ok(1), &line), Ok(1));
+    line.finish();
+    line.stop();
+    assert_eq!(resolve(Ok(2), &line), Err(End::Cancelled));
+}
+
+#[test]
+fn espera_a_moldura_sumir_e_respeita_o_prazo() {
+    let mut frames = [true, true, false].into_iter();
+    wait_for_close(Instant::now(), || {
+        frames.next().expect("a moldura já sumiu")
+    });
+    assert_eq!(frames.len(), 0);
+    wait_for_close(Instant::now() - PATIENCE, || panic!("o prazo já venceu"));
 }

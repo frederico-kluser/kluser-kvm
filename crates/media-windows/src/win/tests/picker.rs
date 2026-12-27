@@ -295,7 +295,10 @@ fn o_seletor_espera_a_janela_do_programa() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.come_forward();
+    let process = std::process::id();
+    assert_eq!(crate::win::picker::in_front(process), Some(canvas.window()));
     canvas.leave_front();
+    assert!(crate::win::picker::in_front(process).is_none());
     let mut show = share();
     nothing_opens();
     canvas.come_forward();
@@ -333,6 +336,10 @@ fn o_seletor_fecha_se_o_painel_some() {
     drop(pipe);
     let finished = eventually("fim do auxiliar", || helper.try_wait().unwrap().is_some());
     assert!(finished < Duration::from_secs(3));
+    assert!(
+        helper.wait().expect("auxiliar encerrado").success(),
+        "o vigia precisou intervir"
+    );
     eventually("seletor fechado", || !picker.is_open());
     report(format_args!(
         "canal interrompido, fechamento em {:?}",

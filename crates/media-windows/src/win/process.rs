@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 
 use kkvm_media::{Area, Closer, Coded, End, Outlet, Turn};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId,
-};
+use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use super::share::{self, Feed, Line};
 use super::{capture, know_dpi, library};
@@ -40,12 +38,7 @@ pub(super) fn program() -> Option<PathBuf> {
 /// O processo filho só pode trazer a própria janela à frente quando a janela
 /// na frente é deste programa. Quem está usando outro programa não é interrompido.
 fn foreground() -> bool {
-    let mut id = 0;
-    // SAFETY: pede só o número do processo à frente e escreve em uma variável local.
-    unsafe {
-        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut id));
-    }
-    id == process::id()
+    super::picker::in_front(process::id()).is_some()
 }
 
 pub(super) fn start(outlet: Outlet) -> Closer {

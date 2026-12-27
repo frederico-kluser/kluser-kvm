@@ -356,3 +356,12 @@ fn conteudo_protegido_nao_aparece() {
         assert!(started.elapsed() < Duration::from_secs(5), "{middle:?}");
     }
 }
+
+/// Também no pipe do auxiliar, o tempo em trânsito conta para a idade.
+#[test]
+fn o_instante_do_quadro_desconta_a_espera() {
+    let at = crate::win::capture::now();
+    sleep(Duration::from_millis(50));
+    let captured = crate::win::capture::instant(at);
+    assert!(captured.elapsed() >= Duration::from_millis(40));
+}

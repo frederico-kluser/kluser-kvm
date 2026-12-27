@@ -476,6 +476,29 @@ fn a_prova_recusa_cada_defeito() {
     assert!(none.is_none(), "sem nenhum bom, fica o do processador");
 }
 
+/// A prova da placa deixa quadros de referência no codificador. Ao entrar
+/// em uso, ele deve abrir uma sequência nova mesmo sem um pedido do visor.
+#[test]
+fn o_primeiro_quadro_depois_da_prova_e_independente() {
+    let gpu = Gpu::open().expect("placa");
+    let mut compressor = Compressor::default();
+    let mut decoder = Decoder::software().expect("decodificador");
+    for n in 1..=2 {
+        let image = frame(&gpu, SIZE, n);
+        let (alone, bytes) = compressor
+            .press_with(&gpu, &image, Quality::FULL, false, |_, gpu, _, _| {
+                assert_eq!(n, 1, "o codificador continua entre os dois quadros");
+                let mut encoder = open(gpu, Kind::Good)?;
+                encoder.prove(gpu)?;
+                Ok(encoder)
+            })
+            .expect("quadro");
+        assert_eq!(alone, n == 1);
+        let picture = decoder.open(&bytes).expect("vivo").expect("abre na hora");
+        assert_eq!(number(&picture), Ok(n));
+    }
+}
+
 /// O da placa para no meio: o do processador continua, sem perder nem a imagem em que ele parou.
 #[test]
 fn a_placa_que_para_da_lugar_ao_processador() {
