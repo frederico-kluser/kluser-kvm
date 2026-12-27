@@ -9,6 +9,7 @@
 | Cofre do sistema | a semente da identidade | sessões e pares |
 | Rede local | que há um Kluser KVM visível durante 120 s, endereços, volume e ritmo do tráfego | apelido, identidade, teclas, imagem |
 | Sinalizador, no modo online | quais identidades se falam, quando e de que endereço | mensagens de controle, imagem, chaves privadas. Não consegue alterar o que entrega |
+| Servidor STUN, no modo online | o endereço público deste computador, ao abrir a sessão | com quem ele vai falar |
 | Relay, no modo online | endereços, volume e ritmo | conteúdo, que segue cifrado entre as pontas |
 | Par autorizado | o que a pessoa em B permitiu, enquanto durar | qualquer coisa depois do fim da sessão |
 

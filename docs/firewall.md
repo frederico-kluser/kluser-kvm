@@ -142,6 +142,7 @@ ele se conecta.
 Essas falhas são provocadas de propósito em `crates/net/tests/pela_internet.rs` e em um laboratório no Linux,
 descrito em [`reports/wan-sim.md`](../reports/wan-sim.md), sempre em um só computador.
 
-**Não verificado**: redes de operadoras, empresas e hotéis, e um relay contratado. No Windows, conferir um
-certificado pode levar o sistema a consultar a autoridade pela porta 80. Se ela for barrada, a conferência pode
-passar do prazo de 3 s, e isso também não foi verificado.
+**Não verificado**: redes de operadoras, empresas e hotéis, e um relay contratado. A placa que cai ou troca de
+endereço só foi ensaiada no Linux. No Windows, conferir um certificado pode levar o sistema a consultar a
+autoridade pela porta 80. Se ela for barrada, a conferência pode passar do prazo de 3 s, e isso também não foi
+verificado.
