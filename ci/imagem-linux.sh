@@ -35,7 +35,7 @@ for i in {1..100}; do
   sleep .05
 done
 if [[ -n ${KKVM_PERFIL_VIDEO:-} ]]; then
-  KKVM_FONTE=numerada cargo test --locked --release -p kkvm-imagem-linux --test portal -- --ignored --nocapture
+  KKVM_FONTE=numerada cargo test --locked --release -p kkvm-imagem-linux --test portal -- --ignored --nocapture --exact seletor_e_captura
   exit
 fi
 gst-launch-1.0 -q videotestsrc is-live=true pattern=smpte ! \
@@ -55,5 +55,5 @@ for _ in range(100):
 raise SystemExit("O PipeWire não publicou a imagem de teste.")
 PY
 )
-cargo test --locked -p kkvm-imagem-linux --test portal -- --ignored --nocapture
+cargo test --locked -p kkvm-imagem-linux --test portal -- --ignored --nocapture --exact seletor_e_captura
 LAB

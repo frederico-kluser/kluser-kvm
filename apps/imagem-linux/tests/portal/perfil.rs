@@ -1,6 +1,7 @@
 //! B5. O mesmo relógio marca os pixels da fonte sintética e a leitura de Screen.
 //! Não altera o protocolo da sessão e não tem acesso a uma tela da máquina.
-use std::process::Command;
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use gst::prelude::*;
 use kkvm_lab::{Report, Samples, scene};
 use kkvm_media::Studio;
+use kkvm_media_linux::clock;
 use kkvm_workbench::{A, press, release};
 
 use super::continua::Pair;
@@ -86,49 +88,91 @@ fn a_fonte_escreve_a_hora_e_o_complemento_dela_nos_pixels() {
     assert_eq!(read, Ok(mark));
 }
 
+/// O sink do PipeWire pode bloquear ao voltar a Null depois da saída do leitor.
+/// Um processo por fonte deixa o ensaio encerrá-la pelo canal, inclusive se o
+/// processo da bancada desaparecer. Só publica imagens sintéticas.
+#[test]
+#[ignore = "auxiliar do perfil B5, iniciado por Source"]
+fn gerar_fonte() {
+    assert_eq!(std::env::var("KKVM_FONTE").as_deref(), Ok("numerada"));
+    let trial: u32 = std::env::var("KKVM_REPETICAO").unwrap().parse().unwrap();
+    let epoch: u64 = std::env::var("KKVM_ORIGEM").unwrap().parse().unwrap();
+    let moving = std::env::var("KKVM_MOVIMENTO").unwrap() == "true";
+    gst::init().unwrap();
+    let name = format!("kkvm-numbered-{trial}");
+    let index = AtomicU32::new(0);
+    let pipeline = gst::parse::launch(&format!(
+            r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name={name},media.class=Video/Source,media.role=Screen""#
+        )).unwrap().downcast::<gst::Pipeline>().unwrap();
+    let pad = pipeline
+        .by_name("clock")
+        .unwrap()
+        .static_pad("src")
+        .unwrap();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        let Some(buffer) = info.buffer_mut() else {
+            return gst::PadProbeReturn::Drop;
+        };
+        let Ok(mut frame) = buffer.make_mut().map_writable() else {
+            return gst::PadProbeReturn::Drop;
+        };
+        if frame.len() != (SIZE.0 * SIZE.1 * 4) as usize {
+            return gst::PadProbeReturn::Drop;
+        }
+        // A origem é comum aos processos, renovada a cada repetição.
+        let mark = (clock::now().saturating_sub(epoch) / 1_000) as u32;
+        let motion = moving.then(|| index.fetch_add(1, Ordering::Relaxed));
+        paint(frame.as_mut_slice(), mark, motion);
+        gst::PadProbeReturn::Ok
+    })
+    .unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let mut byte = [0];
+    assert_eq!(std::io::stdin().read(&mut byte).unwrap(), 0);
+    // Não espere o destrutor do pipeline se o leitor já saiu.
+    std::process::exit(0)
+}
+
 struct Source {
-    pipeline: gst::Pipeline,
+    child: Child,
     origin: Instant,
     name: String,
 }
 
 impl Source {
     fn start(trial: u32, moving: bool) -> Self {
-        gst::init().unwrap();
-        let name = format!("kkvm-numbered-{trial}");
-        let index = AtomicU32::new(0);
         let origin = Instant::now();
-        let pipeline = gst::parse::launch(&format!(
-            r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name={name},media.class=Video/Source,media.role=Screen""#
-        )).unwrap().downcast::<gst::Pipeline>().unwrap();
-        let pad = pipeline
-            .by_name("clock")
-            .unwrap()
-            .static_pad("src")
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "perfil::gerar_fonte"])
+            .env("KKVM_REPETICAO", trial.to_string())
+            .env("KKVM_ORIGEM", clock::from_instant(origin).to_string())
+            .env("KKVM_MOVIMENTO", moving.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
             .unwrap();
-        pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-            let Some(buffer) = info.buffer_mut() else {
-                return gst::PadProbeReturn::Drop;
-            };
-            let Ok(mut frame) = buffer.make_mut().map_writable() else {
-                return gst::PadProbeReturn::Drop;
-            };
-            if frame.len() != (SIZE.0 * SIZE.1 * 4) as usize {
-                return gst::PadProbeReturn::Drop;
-            }
-            // 32 bits de microssegundos cobrem os 25 minutos do ensaio.
-            let mark = origin.elapsed().as_micros() as u32;
-            let motion = moving.then(|| index.fetch_add(1, Ordering::Relaxed));
-            paint(frame.as_mut_slice(), mark, motion);
-            gst::PadProbeReturn::Ok
-        })
-        .unwrap();
-        pipeline.set_state(gst::State::Playing).unwrap();
         Self {
-            pipeline,
+            child,
             origin,
-            name,
+            name: format!("kkvm-numbered-{trial}"),
         }
+    }
+
+    fn finish(mut self) {
+        assert!(
+            self.child.try_wait().unwrap().is_none(),
+            "a fonte parou antes da sessão"
+        );
+        drop(self.child.stdin.take());
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success(), "a fonte não terminou normalmente");
+                return;
+            }
+            sleep(10 * MS);
+        }
+        panic!("a fonte não terminou em dois segundos");
     }
 
     fn node(&self) -> super::Stream {
@@ -156,7 +200,9 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        let _ = self.pipeline.set_state(gst::State::Null);
+        // Também recolher a fonte se alguma verificação da sessão falhar.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -286,6 +332,9 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
             samples.measure(&pair, source.as_ref(), seconds);
             pair.stop();
             stream.lock().unwrap().take();
+            if let Some(source) = source {
+                source.finish();
+            }
             assert_eq!(samples.keys.len() - before, (seconds * 10) as usize);
             let received = samples.pictures.len() - frames;
             assert_eq!(received > 0, video);
