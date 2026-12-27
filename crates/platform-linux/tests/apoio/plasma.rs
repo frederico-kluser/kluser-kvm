@@ -46,7 +46,8 @@ fn service(name: &str) -> Option<String> {
     Some(line?.to_owned())
 }
 
-/// Nada vem de quem roda o teste, fora o caminho dos programas.
+/// Nada vem de quem roda o teste, fora o caminho dos programas. Dizer que o desktop é o KDE derruba
+/// os programas em Qt quando falta o tema dele, e o portal já sabe qual usar pela configuração.
 fn vars(home: &Path, bus: &Bus) -> Vec<(&'static str, String)> {
     let mut vars = vec![
         ("PATH", std::env::var("PATH").unwrap_or_default()),
@@ -68,9 +69,6 @@ fn vars(home: &Path, bus: &Bus) -> Vec<(&'static str, String)> {
     let fixed = [
         ("WAYLAND_DISPLAY", SOCKET),
         ("XDG_SESSION_TYPE", "wayland"),
-        ("XDG_CURRENT_DESKTOP", "KDE"),
-        ("KDE_FULL_SESSION", "true"),
-        ("KDE_SESSION_VERSION", "6"),
         ("LANG", "C.UTF-8"),
         // Sem um terminal, o Qt escreveria no registro do sistema.
         ("QT_FORCE_STDERR_LOGGING", "1"),
@@ -257,95 +255,6 @@ impl Plasma {
         let number: u32 = number.trim().parse().expect("o Xwayland não subiu");
         format!(":{number}")
     }
-}
-
-/// TEMPORÁRIO: descobre com que ambiente o KWin sobe.
-pub fn variants() -> String {
-    let mut report = String::new();
-    let bus = Bus::start().unwrap();
-    let home = std::env::temp_dir().join(format!("kkvm-variantes-{}", std::process::id()));
-    let full = vars(&home, &bus);
-    let kde = [
-        "XDG_CURRENT_DESKTOP",
-        "KDE_FULL_SESSION",
-        "KDE_SESSION_VERSION",
-    ];
-    let without = |names: &[&str]| -> Vec<(&'static str, String)> {
-        full.iter()
-            .filter(|(name, _)| !names.contains(name))
-            .cloned()
-            .collect()
-    };
-    let with = |mut vars: Vec<(&'static str, String)>, name, value: &str| {
-        vars.push((name, value.to_owned()));
-        vars
-    };
-    let no_kde = without(&kde);
-    let mut gl = kde.to_vec();
-    gl.push("KWIN_COMPOSE");
-    let cases = [
-        ("completo", full.clone()),
-        ("sem kde", no_kde.clone()),
-        ("sem kde, opengl", without(&gl)),
-        (
-            "sem kde, sem socket",
-            without(&["WAYLAND_DISPLAY", kde[0], kde[1], kde[2]]),
-        ),
-        (
-            "sem kde, adwaita",
-            with(no_kde.clone(), "XCURSOR_THEME", "Adwaita"),
-        ),
-        ("sem kde, usuario", with(no_kde.clone(), "USER", "runner")),
-        ("sem barramento", without(&["DBUS_SESSION_BUS_ADDRESS"])),
-    ];
-    let args = ["--virtual", "--no-lockscreen", "--socket", "wayland-9"];
-    for (name, vars) in cases {
-        let log = home.join("variante.log");
-        let out = File::create(&log).unwrap();
-        let mut child = Command::new("kwin_wayland")
-            .env_clear()
-            .envs(vars.iter().map(|(name, value)| (name, value)))
-            .args(args)
-            .stdout(out.try_clone().unwrap())
-            .stderr(out)
-            .spawn()
-            .unwrap();
-        let mut status = None;
-        for _ in 0..40 {
-            std::thread::sleep(Duration::from_millis(100));
-            status = child.try_wait().unwrap();
-            if status.is_some() {
-                break;
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        let text = read_to_string(&log).unwrap_or_default();
-        report += &format!("=== {name}: {status:?}\n{text}\n");
-    }
-    for (name, vars) in [("completo", full.clone()), ("sem kde", no_kde)] {
-        let traced = Command::new("timeout")
-            .env_clear()
-            .envs(vars.iter().map(|(name, value)| (name, value)))
-            .args([
-                "40",
-                "gdb",
-                "-batch",
-                "-ex",
-                "run",
-                "-ex",
-                "bt 30",
-                "--args",
-                "kwin_wayland",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&traced.stdout).into_owned();
-        let errors = String::from_utf8_lossy(&traced.stderr).into_owned();
-        report += &format!("=== gdb {name}\n{text}\n{errors}\n");
-    }
-    report
 }
 
 impl Drop for Plasma {
