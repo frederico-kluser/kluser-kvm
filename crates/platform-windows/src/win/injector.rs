@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
 use super::observer::Observer;
 use super::sys;
 use crate::keys::{PAUSE, Stroke, is_control, stroke};
-use crate::pointer::{Fraction, Wheel, wheel_steps};
+use crate::pointer::{Fraction, Wheel};
 
 /// Aplica entrada com `SendInput`.
 pub struct SendInputInjector {
@@ -220,16 +220,14 @@ impl Injector for SendInputInjector {
 
     fn scroll(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> Result<(), InjectError> {
         let (x, y) = self.wheel.take(dx, dy, unit);
-        let along = |value, flags| {
-            wheel_steps(value).map(move |step| sys::mouse_input(0, 0, step, flags, sys::OWN))
-        };
-        let inputs: Vec<INPUT> = along(y, MOUSEEVENTF_WHEEL)
-            .chain(along(x, MOUSEEVENTF_HWHEEL))
-            .collect();
-        if inputs.is_empty() {
-            return Ok(());
+        let along = |value, flags| sys::mouse_input(0, 0, value, flags, sys::OWN);
+        let both = [along(y, MOUSEEVENTF_WHEEL), along(x, MOUSEEVENTF_HWHEEL)];
+        match (x, y) {
+            (0, 0) => Ok(()),
+            (0, _) => self.apply(&both[..1]),
+            (_, 0) => self.apply(&both[1..]),
+            _ => self.apply(&both),
         }
-        self.apply(&inputs)
     }
 
     fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {

@@ -155,8 +155,10 @@ impl Handler for Physical {
         }
     }
 
-    fn late(&self) {
-        self.0.held.delivered();
+    fn late(&self, press: bool) {
+        if press {
+            self.0.held.delivered();
+        }
     }
 
     fn lost(&self, _: DeviceError) {

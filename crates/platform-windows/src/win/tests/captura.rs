@@ -137,7 +137,7 @@ fn altgr_trafega_sozinho_e_nao_deixa_ctrl_preso() {
         return;
     }
     let Some(stage) = stage() else { return };
-    use_abnt2(stage.witness.window as HWND);
+    let _layout = Abnt2::on(stage.witness.window as HWND);
     let alt_gr = KeyUsage::keyboard(0xE6);
     let tap = Recorder::new(true);
     let mut capture = control(&tap);

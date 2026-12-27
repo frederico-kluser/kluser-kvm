@@ -43,8 +43,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LLKHF_INJECTED, LLKHF_UP, MSG, MSLLHOOKSTRUCT, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
     PBT_APMSUSPEND, PostMessageW, PostQuitMessage, RegisterClassExW, SetTimer, SetWindowsHookExW,
     UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_HOTKEY,
-    WM_INPUT, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-    WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
+    WM_INPUT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WNDCLASSEXW, WTS_CONSOLE_DISCONNECT,
+    WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
 
 use super::sys;
@@ -116,8 +117,9 @@ pub trait Handler {
     }
     /// Tudo instalado e conferido.
     fn ready(&self) {}
-    /// A última resposta demorou tanto que o sistema pode ter entregado o evento.
-    fn late(&self);
+    /// A última resposta demorou tanto que o sistema pode ter entregado o evento. `press` diz se ele
+    /// era uma descida.
+    fn late(&self, press: bool);
     /// Cobertura perdida. Acontece no máximo uma vez, e nada é reinstalado.
     fn lost(&self, reason: DeviceError);
     /// Se ainda falta consumir a soltura de algo que os aplicativos não viram descer.
@@ -168,8 +170,12 @@ impl Shared {
     }
 
     fn post(&self, message: u32, value: usize) {
-        // SAFETY: postar para uma janela que não existe mais só devolve erro.
-        unsafe { PostMessageW(self.window.load(Ordering::Acquire), message, value, 0) };
+        let window = self.window.load(Ordering::Acquire);
+        // Com janela nula, a mensagem iria para a thread de quem chamou.
+        if !window.is_null() {
+            // SAFETY: a janela é deste processo. Se ela acabou de fechar, a chamada só devolve erro.
+            unsafe { PostMessageW(window, message, value, 0) };
+        }
     }
 
     /// Aplica um evento inofensivo. Devolve se o sistema aceitou e se um gancho o viu.
@@ -482,6 +488,7 @@ impl Core {
         &self,
         which: usize,
         mark: usize,
+        press: bool,
         handle: impl FnOnce(&dyn Handler) -> Verdict,
     ) -> Verdict {
         self.calls[which].set(self.calls[which].get().wrapping_add(1));
@@ -495,7 +502,7 @@ impl Core {
         let started = Instant::now();
         let verdict = handle(&*self.handler);
         if started.elapsed() > SLOW {
-            self.handler.late();
+            self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
         self.try_leave();
@@ -521,6 +528,7 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        self.shared.window.store(null_mut(), Ordering::Release);
         self.shared.unhook(KEYBOARD);
         self.shared.unhook(MOUSE);
         if self.mouse.get() {
@@ -624,7 +632,8 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
             time: raw.time,
             mark: raw.dwExtraInfo,
         };
-        if core.deliver(KEYBOARD, event.mark, |h| h.keyboard(&event)) == Verdict::Swallow {
+        let verdict = core.deliver(KEYBOARD, event.mark, event.down, |h| h.keyboard(&event));
+        if verdict == Verdict::Swallow {
             return 1;
         }
     }
@@ -645,7 +654,11 @@ unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> 
             time: raw.time,
             mark: raw.dwExtraInfo,
         };
-        if core.deliver(MOUSE, event.mark, |h| h.mouse(&event)) == Verdict::Swallow {
+        let press = matches!(
+            event.message,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        );
+        if core.deliver(MOUSE, event.mark, press, |h| h.mouse(&event)) == Verdict::Swallow {
             return 1;
         }
     }

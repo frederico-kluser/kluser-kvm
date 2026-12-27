@@ -318,8 +318,10 @@ impl Handler for Catcher {
         self.tap.state(TapState::Engaged);
     }
 
-    fn late(&self) {
-        self.shared.held.delivered();
+    fn late(&self, press: bool) {
+        if press {
+            self.shared.held.delivered();
+        }
     }
 
     fn lost(&self, reason: DeviceError) {

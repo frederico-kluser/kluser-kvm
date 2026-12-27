@@ -61,6 +61,7 @@ impl Other {
         }
     }
 
+    #[track_caller]
     fn ask(&mut self, order: &str) -> String {
         writeln!(self.orders.as_mut().unwrap(), "{order}").unwrap();
         loop {
@@ -162,7 +163,10 @@ fn serve() {
                 let opened = Witness::open(820, 190);
                 window.insert(opened).window.to_string()
             }
-            "recebidas" => window.as_ref().map_or(0, |it| it.take().len()).to_string(),
+            "recebidas" => {
+                let count = |it: &Witness| it.seen.lock().unwrap().len();
+                window.as_ref().map_or(0, count).to_string()
+            }
             "capturar" => {
                 let result = start(Purpose::Control, F8, Arc::clone(&tap) as _);
                 say(result.map(|running| drop(capture.replace(running))))
@@ -263,7 +267,7 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     bring_to_front(window as HWND);
     assert_eq!(other.ask("capturar"), "ok");
     assert_eq!(other.ask("digitar"), "ok");
-    assert_eq!(other.ask("recebidas"), "2");
+    eventually("tecla recebida", || other.ask("recebidas") == "2");
     // O clique vai para quem está sob o ponteiro, e ali a janela tem mais privilégio.
     put_cursor(500, 375);
     assert_eq!(other.ask("clicar"), "Rejected");

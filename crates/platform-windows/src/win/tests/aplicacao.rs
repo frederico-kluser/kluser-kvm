@@ -80,16 +80,24 @@ impl Lab {
             lines,
             window,
         };
-        while lab.next() != "foco 1" {}
+        lab.until("foco 1");
         let (left, top) = lab.corner();
         put_cursor(left + 320, top + 200);
         lab.lines();
         lab
     }
 
-    fn next(&self) -> String {
-        let line = self.lines.recv_timeout(Duration::from_secs(10));
-        line.expect("relato da janela de ensaio")
+    /// O que ela relatou até uma linha que comece assim.
+    #[track_caller]
+    fn until(&self, end: &str) -> Vec<String> {
+        let mut seen = Vec::new();
+        loop {
+            match self.lines.recv_timeout(Duration::from_secs(10)) {
+                Ok(line) if line.starts_with(end) => return seen,
+                Ok(line) => seen.push(line),
+                Err(_) => panic!("faltou “{end}” depois de {seen:?}"),
+            }
+        }
     }
 
     /// Canto superior esquerdo da área útil.
@@ -101,19 +109,16 @@ impl Lab {
     }
 
     /// O que ela relatou desde a última consulta. Uma tecla digitada agora marca o fim.
+    #[track_caller]
     fn lines(&self) -> Vec<String> {
         strike(SCAN_F13, false);
-        let mut seen = Vec::new();
-        loop {
-            match self.next() {
-                line if line.starts_with("tecla F13 sobe") => return seen,
-                line if line.starts_with("tecla F13") => {}
-                line => seen.push(line),
-            }
-        }
+        let mut seen = self.until("tecla F13 sobe");
+        seen.retain(|line| !line.starts_with("tecla F13"));
+        seen
     }
 
     /// O texto que as teclas produziram.
+    #[track_caller]
     fn text(&self) -> String {
         let quoted = |line: &String| {
             let text = line.strip_prefix("tecla ")?.split_once('"')?.1;
@@ -240,7 +245,7 @@ fn abnt2_produz_os_caracteres_do_teclado() {
     }
     let Some(_stage) = stage() else { return };
     let lab = Lab::open();
-    use_abnt2(lab.window);
+    let _layout = Abnt2::on(lab.window);
     let mut injector = injector();
     let kb = KeyUsage::keyboard;
     // ç, barra e interrogação, ponto do numérico, til e acento agudo sobre letras.
@@ -265,7 +270,7 @@ impl Handler for Echo {
         let _ = self.0.send((event.seen(), event.down));
         Verdict::Swallow
     }
-    fn late(&self) {}
+    fn late(&self, _: bool) {}
     fn lost(&self, _: DeviceError) {}
     fn busy(&self) -> bool {
         false
@@ -306,7 +311,9 @@ fn cada_tecla_do_mapa_chega_como_ela_mesma() {
             0x32 if entry.key.page == KeyUsage::KEYBOARD_PAGE => KeyUsage::keyboard(0x31),
             _ => entry.key,
         };
-        let got: Vec<_> = seen.try_iter().collect();
+        // Em alguns layouts o AltGr traz um Ctrl inventado.
+        let is_real = |(seen, _): &(Seen, bool)| !matches!(seen, Seen::Invented(_));
+        let got: Vec<_> = seen.try_iter().filter(is_real).collect();
         let key = Seen::Key(expected);
         assert_eq!(got, [(key, true), (key, false)], "{}", entry.label);
         applied += 1;
@@ -394,7 +401,7 @@ fn roda_vai_inteira_e_fina_nos_dois_eixos() {
     // Rolagem em pixels: cem deles são um entalhe, e a fração espera.
     injector.scroll(0, 256, ScrollUnit::Subpixel).unwrap();
     injector.scroll(0, 0, notch).unwrap();
-    // Mais do que cabe em uma mensagem.
+    // Mais do que cabe em uma mensagem: é cortado, e não vira para o outro lado.
     injector.scroll(0, 40_000, notch).unwrap();
     let word = |value: i32| value as u16 as usize;
     stage.witness.expect(&[
@@ -404,7 +411,6 @@ fn roda_vai_inteira_e_fina_nos_dois_eixos() {
         (WM_MOUSEHWHEEL, 120),
         (WM_MOUSEWHEEL, 1),
         (WM_MOUSEWHEEL, 32_760),
-        (WM_MOUSEWHEEL, 40_000 - 32_760),
     ]);
 }
 

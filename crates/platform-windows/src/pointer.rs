@@ -13,11 +13,9 @@ const NOTCH: i64 = 120;
 /// Pixels de rolagem fina que equivalem a um entalhe, como fazem os navegadores no Windows.
 const PIXELS_PER_NOTCH: i64 = 100;
 
-/// Maior rolagem aceita de uma vez, a mesma do protocolo.
-const MAX_SCROLL: i64 = 1_000 * NOTCH;
-
-/// A mensagem da roda leva 16 bits com sinal. Este é o maior múltiplo de um entalhe que cabe.
-const MAX_WHEEL: i32 = 32_760;
+/// A mensagem da roda leva 16 bits com sinal. Este é o maior múltiplo de um entalhe que cabe, e o que
+/// passar dele em um só evento é cortado.
+const MAX_WHEEL: i64 = 273 * NOTCH;
 
 /// Posição de `SendInput` que o sistema converte exatamente no pixel `point`, em um desktop virtual
 /// que começa em `origin` e mede `size`.
@@ -69,19 +67,10 @@ impl Wheel {
                     total / (SUBPIXEL * PIXELS_PER_NOTCH)
                 }
             };
-            turned.clamp(-MAX_SCROLL, MAX_SCROLL) as i32
+            turned.clamp(-MAX_WHEEL, MAX_WHEEL) as i32
         }
         (along(&mut self.x, dx, unit), along(&mut self.y, dy, unit))
     }
-}
-
-/// Divide uma rolagem no que cabe em cada mensagem.
-pub(crate) fn wheel_steps(mut value: i32) -> impl Iterator<Item = i32> {
-    std::iter::from_fn(move || {
-        let step = value.clamp(-MAX_WHEEL, MAX_WHEEL);
-        value -= step;
-        (step != 0).then_some(step)
-    })
 }
 
 /// Converte a posição informada pelo gancho em deslocamento.
@@ -200,18 +189,9 @@ mod tests {
         assert_eq!(wheel, Wheel::default());
         assert_eq!(
             wheel.take(i32::MAX, i32::MIN, ScrollUnit::Notch120),
-            (120_000, -120_000)
+            (32_760, -32_760),
+            "nunca vira rolagem para o lado contrário"
         );
-    }
-
-    #[test]
-    fn rolagem_grande_cabe_em_varias_mensagens() {
-        for value in [0, 1, -120, 32_760, 32_761, 120_000, -120_000] {
-            let steps: Vec<i32> = wheel_steps(value).collect();
-            assert_eq!(steps.iter().sum::<i32>(), value);
-            assert!(steps.iter().all(|s| i16::try_from(*s).is_ok() && *s != 0));
-            assert!(steps.len() <= 4);
-        }
     }
 
     #[test]

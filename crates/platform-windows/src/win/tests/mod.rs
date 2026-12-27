@@ -27,9 +27,9 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+    GetKeyboardLayout, HKL, INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
     LoadKeyboardLayoutW, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XUP,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XUP, UnloadKeyboardLayout,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowRect,
@@ -187,6 +187,7 @@ fn lift_everything() {
 }
 
 /// Espera uma condição, com prazo folgado: o ensaio não depende de quando a máquina atende.
+#[track_caller]
 fn eventually(what: &str, mut condition: impl FnMut() -> bool) -> Duration {
     let started = Instant::now();
     while !condition() {
@@ -251,15 +252,51 @@ fn bring_to_front(window: HWND) {
     });
 }
 
-/// Troca para ABNT2 o layout de uma janela. Os outros programas continuam com o deles.
-fn use_abnt2(window: HWND) {
-    // SAFETY: carrega um layout do próprio sistema e pede a troca com uma mensagem comum.
-    unsafe {
-        let layout = LoadKeyboardLayoutW(windows_sys::w!("00010416"), 0);
-        let thread = GetWindowThreadProcessId(window, null_mut());
-        PostMessageW(window, WM_INPUTLANGCHANGEREQUEST, 0, layout as LPARAM);
-        eventually("layout ABNT2", || GetKeyboardLayout(thread) == layout);
+/// Layout ABNT2 em uma janela, enquanto este valor existir.
+struct Abnt2 {
+    window: HWND,
+    before: HKL,
+    layout: HKL,
+}
+
+impl Abnt2 {
+    fn on(window: HWND) -> Self {
+        // SAFETY: carrega um layout do próprio sistema, por um nome estático.
+        let layout = unsafe { LoadKeyboardLayoutW(windows_sys::w!("00010416"), 0) };
+        assert!(!layout.is_null(), "layout ABNT2 instalado");
+        let this = Self {
+            window,
+            before: layout_of(window),
+            layout,
+        };
+        this.set(layout);
+        this
     }
+
+    fn set(&self, layout: HKL) {
+        eventually("troca de layout", || {
+            // SAFETY: pede a troca com uma mensagem comum.
+            unsafe {
+                PostMessageW(self.window, WM_INPUTLANGCHANGEREQUEST, 0, layout as LPARAM);
+            }
+            sleep(Duration::from_millis(20));
+            layout_of(self.window) == layout
+        });
+    }
+}
+
+impl Drop for Abnt2 {
+    fn drop(&mut self) {
+        // As janelas seguintes herdam o layout em uso.
+        self.set(self.before);
+        // SAFETY: foi carregado em `on`.
+        unsafe { UnloadKeyboardLayout(self.layout) };
+    }
+}
+
+fn layout_of(window: HWND) -> HKL {
+    // SAFETY: só consulta.
+    unsafe { GetKeyboardLayout(GetWindowThreadProcessId(window, null_mut())) }
 }
 
 type Messages = Arc<Mutex<Vec<(u32, usize)>>>;
@@ -346,6 +383,7 @@ impl Witness {
 
     /// O que chegou desde a última consulta tem de ser exatamente isto. Uma tecla a mais, digitada
     /// agora, prova que a janela estava ouvindo e que nada ficou para trás dela.
+    #[track_caller]
     fn expect(&self, messages: &[(u32, usize)]) {
         strike(SCAN_F13, false);
         let mut expected = messages.to_vec();
@@ -357,6 +395,7 @@ impl Witness {
     }
 
     /// Espera uma mensagem chegar, sem consumir nada.
+    #[track_caller]
     fn wait_for(&self, message: (u32, usize)) -> Duration {
         eventually("mensagem na janela", || {
             self.seen.lock().unwrap().contains(&message)
