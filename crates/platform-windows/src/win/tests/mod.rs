@@ -1,8 +1,9 @@
 //! Ensaios com entrada de verdade, no Windows em que rodam.
 //!
-//! Eles digitam, movem o ponteiro e trocam de janela, então só rodam sozinhos no GitHub Actions. Em
-//! outra máquina é preciso pedir, com `KKVM_ENSAIO_REAL=1`, e não usar o computador enquanto isso. A
-//! entrada é sempre sintética: teclado e mouse físicos precisam de um ensaio com alguém presente.
+//! Eles digitam, movem o ponteiro e trocam de janela, então só rodam sozinhos nas máquinas
+//! descartáveis do GitHub. Em outra é preciso pedir, com `KKVM_ENSAIO_REAL=1`, e não usar o computador
+//! enquanto isso. A entrada é sempre sintética: teclado e mouse físicos precisam de um ensaio com
+//! alguém presente.
 
 mod aplicacao;
 mod captura;
@@ -91,14 +92,14 @@ fn report(line: std::fmt::Arguments<'_>) {
 }
 
 fn is_allowed() -> bool {
-    ["GITHUB_ACTIONS", "KKVM_ENSAIO_REAL"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
+    is_disposable() || std::env::var_os("KKVM_ENSAIO_REAL").is_some()
 }
 
-/// Só em máquina descartável um ensaio carrega outro layout de teclado ou troca a área de trabalho.
+/// Máquina que o GitHub cria para um job e apaga depois. Um executor próprio também define
+/// `GITHUB_ACTIONS`, mas pode ser o computador de alguém. Só na descartável um ensaio carrega outro
+/// layout de teclado ou troca a área de trabalho.
 fn is_disposable() -> bool {
-    std::env::var_os("GITHUB_ACTIONS").is_some()
+    std::env::var_os("RUNNER_ENVIRONMENT").is_some_and(|kind| kind == "github-hosted")
 }
 
 /// Prazo de um ensaio. Vencido, o processo inteiro termina, e os ganchos vão junto.

@@ -208,10 +208,7 @@ impl Pump {
         started
             .recv_timeout(PATIENCE)
             .unwrap_or(Err(DeviceError::Lost))
-            .map_err(|error| {
-                pump.stop(Duration::ZERO);
-                error
-            })?;
+            .inspect_err(|_| pump.stop(Duration::ZERO))?;
         Ok(pump)
     }
 

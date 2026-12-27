@@ -145,13 +145,14 @@ fn apply(
     applier: &mut Option<Box<dyn Injector>>,
     act: impl FnOnce(&mut dyn Injector) -> Result<(), InjectError>,
 ) -> String {
-    if applier.is_none() {
-        match Windows.injector(&Cancel::default()) {
-            Ok(opened) => *applier = Some(opened),
+    let opened = match applier {
+        Some(opened) => opened,
+        None => match Windows.injector(&Cancel::default()) {
+            Ok(opened) => applier.insert(opened),
             Err(error) => return format!("não abriu: {error:?}"),
-        }
-    }
-    say(applier.as_deref_mut().map_or(Ok(()), |it| act(it)))
+        },
+    };
+    say(act(opened.as_mut()))
 }
 
 /// O agente: captura e aplica conforme as ordens, uma por linha.
