@@ -12,9 +12,9 @@ sinalizador próprio. O retorno de tela é opcional e começa sempre desligado.
 > you host. Screen sharing is optional and off by default. The interface and docs are in Brazilian
 > Portuguese.*
 
-**Situação: em desenvolvimento.** O que já foi comprovado, em qual sistema e com qual evidência está
-em [`docs/estado.md`](docs/estado.md). O que não aparece lá como comprovado não deve ser considerado
-pronto.
+**Situação: desenvolvimento pausado, sem versão publicada.** O que falta e por onde retomar está em
+[`ROADMAP.md`](ROADMAP.md). O que já foi comprovado, em qual sistema e com qual evidência, está em
+[`docs/estado.md`](docs/estado.md). O que não aparece lá como comprovado não deve ser considerado pronto.
 
 ## Como funciona
 
