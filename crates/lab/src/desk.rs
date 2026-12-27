@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -27,7 +28,11 @@ pub enum Seen {
 ///
 /// Nada toca o computador onde o ensaio roda.
 #[derive(Clone, Default)]
-pub struct Desk(Arc<Mutex<State>>);
+pub struct Desk {
+    state: Arc<Mutex<State>>,
+    /// Se o processo que usa esta cópia morreu.
+    dead: Arc<AtomicBool>,
+}
 
 #[derive(Default)]
 struct State {
@@ -80,7 +85,7 @@ impl Desk {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Estado para aplicar um evento, se o sistema estiver aceitando.
@@ -89,6 +94,8 @@ impl Desk {
         std::thread::sleep(stall);
         let state = self.state();
         match state.injection {
+            // Quem morreu não faz mais nada, e nem recebe esta resposta.
+            _ if self.dead.load(Ordering::Relaxed) => Err(InjectError::Rejected),
             Some(error) => Err(error),
             None => Ok(state),
         }
@@ -226,6 +233,23 @@ impl Desk {
     pub fn platform(&self) -> Box<dyn Platform> {
         Box::new(self.clone())
     }
+
+    /// O mesmo computador, usado por um processo novo que pode morrer sem levar os outros.
+    pub fn process(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            dead: Arc::default(),
+        }
+    }
+
+    /// Mata o processo que usa esta cópia. O sistema devolve o teclado e o mouse, e o que o processo tinha
+    /// pressionado continua assim.
+    pub fn kill(&self) {
+        let mut state = self.state();
+        self.dead.store(true, Ordering::Relaxed);
+        state.tap = None;
+        state.watch = None;
+    }
 }
 
 impl Platform for Desk {
@@ -281,7 +305,9 @@ impl Diagnosis for Desk {
 impl Capture for Desk {
     fn start(&mut self, options: CaptureOptions, tap: Arc<dyn Tap>) -> Result<(), DeviceError> {
         let mut state = self.state();
-        if options.purpose == Purpose::Rehearsal && state.window_only {
+        if self.dead.load(Ordering::Relaxed)
+            || (options.purpose == Purpose::Rehearsal && state.window_only)
+        {
             return Err(DeviceError::Unsupported);
         }
         tap.state(TapState::Engaged);

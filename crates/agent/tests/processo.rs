@@ -151,16 +151,17 @@ fn listen(mut input: impl Read, panel: &Sender<Event>, peer: &Sender<Order>) {
 fn pair() -> (Agent, Agent) {
     let (a, from_a) = Agent::start(Desk::new());
     let (b, from_b) = Agent::start(Desk::new());
-    for (packets, to) in [(from_a, &b), (from_b, &a)] {
-        let orders = Arc::clone(&to.orders);
-        std::thread::spawn(move || packets.iter().for_each(|order| send(&orders, &order)));
-    }
     for (agent, role) in [(&a, Role::Controller), (&b, Role::Receiver)] {
         agent.order(Order::Open(Opening {
             role,
             generation: 1,
             key: EXIT,
         }));
+    }
+    // Como na conexão de verdade, nenhum pacote chega a um processo antes da abertura dele.
+    for (packets, to) in [(from_a, &b), (from_b, &a)] {
+        let orders = Arc::clone(&to.orders);
+        std::thread::spawn(move || packets.iter().for_each(|order| send(&orders, &order)));
     }
     b.expect("preparo", |e| matches!(e, Event::Prepared(_)).then_some(()));
     b.order(Order::Admit);

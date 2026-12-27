@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kkvm_wire::{Lane, MAX_PACKET};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -18,6 +18,9 @@ use crate::arq::{self, Arq, Broken};
 /// couber é substituído pela próxima amostra, que já inclui tudo o que esta diria. Uma transição é
 /// repetida depois.
 const IN_FLIGHT_LIMIT: usize = 4 * 1024;
+
+/// Cadência dos avisos de abertura, até ouvir o par.
+const GREET_EVERY: Duration = Duration::from_millis(50);
 
 /// Endereço local oferecido ao par.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +117,8 @@ pub enum Down {
 /// O que aconteceu na conexão.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LinkEvent {
-    /// As três vias estão abertas e o par foi autenticado pelo certificado combinado.
+    /// As três vias estão abertas nos dois lados e o par foi autenticado pelo certificado combinado. Sempre
+    /// vem antes da primeira mensagem.
     Up,
     /// Chegou uma mensagem.
     Packet(Lane, Vec<u8>),
@@ -165,7 +169,11 @@ pub struct Link {
     fence: Fence,
     lanes: [ChannelId; 3],
     open: [bool; 3],
+    /// Algo já chegou do par, o que só acontece depois que ele abriu.
+    heard: bool,
     up: bool,
+    /// Quando avisar o par de que este lado abriu.
+    greet_at: Option<Instant>,
     down: Option<Down>,
     arq: Arq,
     now: Instant,
@@ -333,7 +341,9 @@ impl Link {
             fence: settings.fence.clone(),
             lanes,
             open: [false; 3],
+            heard: false,
             up: false,
+            greet_at: None,
             down: None,
             arq: Arq::default(),
             now,
@@ -384,6 +394,11 @@ impl Link {
         if self.down.is_some() {
             return;
         }
+        if self.greet_at.is_some_and(|at| now >= at) {
+            self.write(Lane::Input, &arq::greeting(self.up));
+            self.greet_at = (!self.up).then(|| now + GREET_EVERY);
+            self.drain();
+        }
         match self.arq.due(now) {
             Ok(messages) if messages.is_empty() => {}
             Ok(messages) => {
@@ -405,8 +420,9 @@ impl Link {
 
     /// Quando [`Self::tick`] precisa ser chamado.
     pub fn deadline(&self) -> Option<Instant> {
-        let retry = self.arq.deadline().unwrap_or(self.deadline);
-        self.down.is_none().then_some(self.deadline.min(retry))
+        let own = [self.arq.deadline(), self.greet_at];
+        let first = own.into_iter().flatten().fold(self.deadline, Instant::min);
+        self.down.is_none().then_some(first)
     }
 
     /// Envia uma mensagem.
@@ -519,6 +535,48 @@ impl Link {
         }
     }
 
+    /// Declara a conexão aberta quando este lado pode receber e já ouviu o par.
+    ///
+    /// Um lado abre antes do outro, e a mensagem que abriria o segundo pode se perder. Se o primeiro já
+    /// contasse com ele, encerraria por falta de resposta antes de o SCTP repetir a abertura.
+    fn rise(&mut self) {
+        if self.up || !self.heard || self.open != [true; 3] {
+            return;
+        }
+        self.up = true;
+        self.greet_at = Some(self.now);
+        self.events.push_back(LinkEvent::Up);
+        self.deliver();
+    }
+
+    fn take(&mut self, lane: Lane, message: Vec<u8>) {
+        if lane != Lane::Input {
+            // As vias com perda não guardam o que veio antes da abertura.
+            if self.up {
+                self.events.push_back(LinkEvent::Packet(lane, message));
+            }
+            return;
+        }
+        match arq::read_greeting(&message) {
+            // Ele ainda não ouviu este lado, e só abre quando ouvir.
+            Some(false) if self.up => self.greet_at = Some(self.now),
+            Some(_) => {}
+            None => match self.arq.receive(self.now, &message) {
+                Ok(()) => self.deliver(),
+                Err(why) => self.broken(why),
+            },
+        }
+    }
+
+    /// Entrega o que está em ordem. O que chega antes da abertura espera por ela.
+    fn deliver(&mut self) {
+        while self.up
+            && let Some(ready) = self.arq.ready()
+        {
+            self.events.push_back(LinkEvent::Packet(Lane::Input, ready));
+        }
+    }
+
     fn lane_of(&self, id: ChannelId) -> Option<Lane> {
         Lane::ALL
             .into_iter()
@@ -530,9 +588,9 @@ impl Link {
             Event::ChannelOpen(id, _) => match self.lane_of(id) {
                 Some(lane) => {
                     self.open[lane as usize] = true;
-                    if self.open == [true; 3] && !self.up {
-                        self.up = true;
-                        self.events.push_back(LinkEvent::Up);
+                    if self.open == [true; 3] {
+                        self.greet_at = Some(self.now);
+                        self.rise();
                     }
                 }
                 None => self.end(Down::ExtraChannel),
@@ -541,15 +599,11 @@ impl Link {
                 Some(_) if !message.binary || message.data.len() > MAX_MESSAGE => {
                     self.end(Down::Malformed);
                 }
-                Some(Lane::Input) => match self.arq.receive(self.now, &message.data) {
-                    Ok(()) => {
-                        while let Some(ready) = self.arq.ready() {
-                            self.events.push_back(LinkEvent::Packet(Lane::Input, ready));
-                        }
-                    }
-                    Err(why) => self.broken(why),
-                },
-                Some(lane) => self.events.push_back(LinkEvent::Packet(lane, message.data)),
+                Some(lane) => {
+                    self.heard = true;
+                    self.rise();
+                    self.take(lane, message.data);
+                }
                 None => self.end(Down::ExtraChannel),
             },
             Event::ChannelClose(_) => self.end(Down::Remote),
