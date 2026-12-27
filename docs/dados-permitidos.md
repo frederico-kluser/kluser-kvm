@@ -41,6 +41,8 @@ segundo plano.
 
 ## No sinalizador
 
-Só no modo online, e só em memória: identidades presentes, a lista de quem cada um aceita ver, e as
-mensagens assinadas em trânsito, por até 120 s. Os registros do servidor contêm contagens e códigos de
-resposta. Reiniciar o servidor apaga tudo, menos a lista de identidades admitidas pelo administrador.
+Só no modo online, e só em memória: identidades presentes, a lista de quem cada um aceita ver, as mensagens
+assinadas em trânsito, por até 120 s, e as credenciais temporárias de relay da sessão. Os registros do
+servidor contêm só contagens. Reiniciar o servidor apaga tudo, menos o que quem administra decidiu: as
+identidades admitidas, com o nome que ele deu a cada uma, os pares permitidos e a chave de ligar o relay.
+Fica também a contagem de credenciais pedidas no mês, sem dizer para quem.
