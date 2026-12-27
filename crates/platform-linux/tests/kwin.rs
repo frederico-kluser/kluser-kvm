@@ -8,6 +8,7 @@ mod apoio;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use apoio::janela::LabWindow;
@@ -30,12 +31,24 @@ const ESCAPE: KeyUsage = KeyUsage::keyboard(0x29);
 const QUOTE: KeyUsage = KeyUsage::keyboard(0x34);
 const META: KeyUsage = KeyUsage::keyboard(0xE3);
 
+/// Quem mede tem a máquina só para si: outros desktops desenhando ao lado atrasam qualquer um.
+static MACHINE: RwLock<()> = RwLock::new(());
+
+fn shared() -> RwLockReadGuard<'static, ()> {
+    MACHINE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    MACHINE.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn begin(hands: &mut Hands, log: &Log) {
     hands.begin(|within| log.next(within) == Some(Seen::State(TapState::Engaged)));
 }
 
 #[test]
 fn portais_de_verdade_sao_reconhecidos() {
+    let _machine = shared();
     let Some(mut plasma) = Plasma::start() else {
         return;
     };
@@ -67,6 +80,7 @@ fn portais_de_verdade_sao_reconhecidos() {
 
 #[test]
 fn entrada_aplicada_chega_ao_aplicativo() {
+    let _machine = shared();
     let Some(plasma) = Plasma::start() else {
         return;
     };
@@ -122,6 +136,7 @@ fn entrada_aplicada_chega_ao_aplicativo() {
 
 #[test]
 fn a_captura_retem_tudo_e_a_saida_devolve() {
+    let _machine = shared();
     let Some(plasma) = Plasma::start() else {
         return;
     };
@@ -164,6 +179,7 @@ fn a_captura_retem_tudo_e_a_saida_devolve() {
 /// Com dois monitores, só a borda de fora serve para começar. A do meio continua sendo passagem.
 #[test]
 fn a_borda_entre_monitores_nao_captura() {
+    let _machine = shared();
     let Some(plasma) = Plasma::with_monitors(2) else {
         return;
     };
@@ -198,6 +214,7 @@ fn a_borda_entre_monitores_nao_captura() {
 /// O KDE reserva Meta+Shift+Esc para tomar a entrada de volta de qualquer programa.
 #[test]
 fn o_atalho_do_sistema_encerra() {
+    let _machine = shared();
     let Some(plasma) = Plasma::start() else {
         return;
     };
@@ -220,6 +237,7 @@ fn o_atalho_do_sistema_encerra() {
 
 #[test]
 fn um_computador_controla_o_outro() {
+    let _machine = shared();
     let (Some(near), Some(far)) = (Plasma::start(), Plasma::start()) else {
         return;
     };
@@ -263,6 +281,7 @@ fn um_computador_controla_o_outro() {
 /// captura nenhuma mostra quanto disso é só o KWin, que aqui desenha sem placa de vídeo.
 #[test]
 fn a_saida_e_rapida() {
+    let _machine = alone();
     let Some(plasma) = Plasma::start() else {
         return;
     };
@@ -274,9 +293,10 @@ fn a_saida_e_rapida() {
         window.until("tecla KeyB sobe");
         start.elapsed()
     });
-    let plain: Vec<_> = plain.collect();
-    let _ = writeln!(std::io::stderr(), "ORDEM sem captura {plain:?}");
-    report("KDE, tecla até o aplicativo daqui, sem captura", plain);
+    report(
+        "KDE, tecla até o aplicativo daqui, sem captura",
+        plain.collect(),
+    );
 
     let mut capture = plasma.platform().capture().unwrap();
     let (mut told, mut whole) = (Vec::new(), Vec::new());
@@ -293,8 +313,6 @@ fn a_saida_e_rapida() {
         }));
         hands.release(F8);
     }
-    let _ = writeln!(std::io::stderr(), "ORDEM devolução {told:?}");
-    let _ = writeln!(std::io::stderr(), "ORDEM aplicativo {whole:?}");
     report("KDE, tecla de saída até a devolução ser pedida", told);
     report("KDE, tecla de saída até o aplicativo daqui", whole);
 }
@@ -314,6 +332,7 @@ fn back(hands: &mut Hands, window: &LabWindow, free: impl FnOnce(&mut Hands)) ->
 
 #[test]
 fn queda_do_compositor_encerra_os_dois_lados() {
+    let _machine = shared();
     let Some(mut plasma) = Plasma::start() else {
         return;
     };
@@ -371,6 +390,7 @@ fn victim(plasma: &Plasma, role: &str) -> Child {
 
 #[test]
 fn morte_de_quem_controla_devolve_o_uso_local() {
+    let _machine = alone();
     let Some(plasma) = Plasma::start() else {
         return;
     };
@@ -398,6 +418,7 @@ fn morte_de_quem_controla_devolve_o_uso_local() {
 
 #[test]
 fn morte_de_quem_recebe_solta_as_teclas() {
+    let _machine = alone();
     let Some(plasma) = Plasma::start() else {
         return;
     };
