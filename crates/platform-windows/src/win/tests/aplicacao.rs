@@ -87,7 +87,12 @@ impl Lab {
         };
         lab.until("foco 1");
         let (left, top) = lab.corner();
-        put_cursor(left + 320, top + 200);
+        // Por um instante o mouse ainda pode valer para a janela que estava ali.
+        eventually("mouse na janela de ensaio", || {
+            nudge(1, 0);
+            put_cursor(left + 320, top + 200);
+            lab.lines().iter().any(|line| line.starts_with("ponteiro"))
+        });
         lab.lines();
         lab
     }

@@ -35,9 +35,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowRect,
     GetWindowThreadProcessId, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SetCursorPos,
     SetForegroundWindow, WM_CLOSE, WM_DESTROY, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
-    WNDCLASSEXW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, WNDCLASSEXW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use super::sys;
@@ -303,12 +303,15 @@ type Messages = Arc<Mutex<Vec<(u32, usize)>>>;
 
 thread_local! {
     static SEEN: RefCell<Option<Messages>> = const { RefCell::new(None) };
+    /// Se o ponteiro já passou pela janela desta thread.
+    static TOUCHED: RefCell<Arc<AtomicBool>> = RefCell::default();
 }
 
 /// Janela comum que anota as teclas, os cliques e a rolagem que recebe: o papel dos aplicativos.
 struct Witness {
     window: isize,
     seen: Messages,
+    touched: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -316,11 +319,13 @@ impl Witness {
     /// Cria a janela, com esta posição e largura, sem trazê-la para a frente.
     fn open(left: i32, width: i32) -> Self {
         let seen = Messages::default();
+        let touched = Arc::new(AtomicBool::new(false));
         let (ready, window) = channel();
         let thread = spawn({
-            let seen = Arc::clone(&seen);
+            let (seen, touched) = (Arc::clone(&seen), Arc::clone(&touched));
             move || {
                 SEEN.set(Some(seen));
+                TOUCHED.set(touched);
                 let name = windows_sys::w!("kkvm-testemunha");
                 // SAFETY: classe e janela usam um procedimento deste executável e um nome estático.
                 let window = unsafe {
@@ -362,6 +367,7 @@ impl Witness {
         Self {
             window,
             seen,
+            touched,
             thread: Some(thread),
         }
     }
@@ -372,7 +378,14 @@ impl Witness {
         let mut area = RECT::default();
         // SAFETY: `area` é válida para escrita.
         unsafe { GetWindowRect(self.window as HWND, &mut area) };
-        put_cursor((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+        let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+        // Por um instante o mouse ainda pode valer para a janela que acabou de sair dali.
+        self.touched.store(false, Ordering::Release);
+        eventually("mouse na janela", || {
+            nudge(1, 0);
+            put_cursor(x, y);
+            self.touched.load(Ordering::Acquire)
+        });
         self.take();
     }
 
@@ -441,6 +454,7 @@ unsafe extern "system" fn on_witness(
             note(value >> 16 & 0xFFFF);
             return 0;
         }
+        WM_MOUSEMOVE => TOUCHED.with_borrow(|touched| touched.store(true, Ordering::Release)),
         // SAFETY: a janela é desta thread.
         WM_CLOSE => unsafe {
             DestroyWindow(window);
