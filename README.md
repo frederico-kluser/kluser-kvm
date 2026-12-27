@@ -42,9 +42,13 @@ não tem áudio, área de transferência, transferência de arquivos nem termina
 | Saída física | `crates/guard` | Tecla de saída e supervisão, sem depender de rede ou interface |
 | Recepção | `crates/receiver` | Aplica o autorizado e solta tudo o que pressionou |
 | Contratos de sistema | `crates/platform` | O que cada adaptador precisa oferecer |
+| Processo de entrada | `crates/{agent,ipc}` | Processo mínimo, um por sessão, que captura e aplica. O painel só repassa pacotes prontos |
+| Identidade e negociação | `crates/{identity,pairing,signaling-protocol}` | Chave da instalação, número de segurança e envelopes assinados |
+| Conexão | `crates/{transport,net}` | ICE, DTLS e SCTP presos à rede escolhida, com repetição própria das transições |
+| Rede local | `crates/{discovery,lan-signaling}` | Anúncio por mDNS e contato direto, sem servidor |
 
-O núcleo não tem `unsafe`, não conhece interface gráfica nem rede, e é testado com dispositivos
-simulados. Um teste de arquitetura impede que isso mude por acidente.
+O núcleo (as sete primeiras linhas) não tem `unsafe`, não conhece interface gráfica nem rede, e é
+testado com dispositivos simulados. Um teste de arquitetura impede que isso mude por acidente.
 
 ## Desenvolver
 
