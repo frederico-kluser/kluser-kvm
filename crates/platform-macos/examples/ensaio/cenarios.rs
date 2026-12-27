@@ -30,25 +30,7 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 19] = [
-    ("x-eco", crate::provisorio::eco),
-    ("x-trava", crate::provisorio::trava),
-    ("x-caps", crate::provisorio::caps),
-    ("x-janelas", crate::provisorio::janelas),
-    ("x-dedos", crate::provisorio::dedos),
-    ("x-atalhos-fisicos", crate::provisorio::atalhos_fisicos),
-    ("x-telas", crate::provisorio::telas),
-    ("x-geometria", crate::provisorio::geometria),
-    ("x-custo", crate::provisorio::custo),
-    ("x-atalhos", crate::provisorio::atalhos),
-    ("x-midia", crate::provisorio::midia),
-    ("x-sem-permissao", crate::provisorio::sem_permissao),
-    ("x-tela-apagada", crate::provisorio::tela_apagada),
-    ("x-bloqueio", crate::provisorio::bloqueio),
-    (
-        "filho-sem-permissao",
-        crate::provisorio::filho_sem_permissao,
-    ),
+const OTHERS: [(&str, Scenario); 4] = [
     // Abre o TextEdit.
     ("editor", editor),
     // Precisa de alguém no teclado.
@@ -129,20 +111,24 @@ const A: (KeyUsage, u16) = (key(0x04), 0x00);
 const B: (KeyUsage, u16) = (key(0x05), 0x0B);
 const C: KeyUsage = key(0x06);
 pub const D: (KeyUsage, u16) = (key(0x07), 0x02);
-pub const F8: (KeyUsage, u16) = (key(0x41), 0x64);
+const F8: (KeyUsage, u16) = (key(0x41), 0x64);
 const F9: (KeyUsage, u16) = (key(0x42), 0x65);
 const SHIFT: (KeyUsage, u16) = (key(0xE1), 0x38);
-pub const CAPS: KeyUsage = key(0x39);
-/// A trava ligada, nas flags do sistema.
-const LOCK: u64 = 0x1_0000;
+const CAPS: KeyUsage = key(0x39);
 pub const COMMAND: (KeyUsage, u16) = (key(0xE3), 0x37);
-pub const TAB: (KeyUsage, u16) = (key(0x2B), 0x30);
-pub const SPACE: (KeyUsage, u16) = (key(0x2C), 0x31);
+const TAB: (KeyUsage, u16) = (key(0x2B), 0x30);
+const SPACE: (KeyUsage, u16) = (key(0x2C), 0x31);
 
-pub fn cursor() -> (f64, f64) {
+fn cursor() -> (f64, f64) {
     let event = CGEvent::new(None).expect("evento");
     let at = CGEvent::location(Some(&event));
     (at.x, at.y)
+}
+
+/// Se a trava de Caps Lock está ligada.
+fn locked() -> bool {
+    const LOCK: u64 = 0x1_0000;
+    CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0 & LOCK != 0
 }
 
 fn ms(since: Instant) -> f64 {
@@ -173,7 +159,7 @@ pub fn until(what: &str, done: impl FnMut() -> bool) -> f64 {
 
 /// A guarda de verdade, com o aviso do que o adaptador informou.
 pub struct Guard {
-    pub gate: Arc<Gate>,
+    gate: Arc<Gate>,
     states: Mutex<Vec<(Instant, TapState)>>,
 }
 
@@ -191,7 +177,7 @@ impl Guard {
         self.states.lock().unwrap().iter().any(|(_, s)| *s == state)
     }
 
-    pub fn lost(&self) -> Option<DeviceError> {
+    fn lost(&self) -> Option<DeviceError> {
         self.states
             .lock()
             .unwrap()
@@ -300,6 +286,7 @@ fn captura(platform: Box<dyn Platform>) {
     go(&mut *injector(&*platform), lab.spot());
     lab.settle();
     let before = cursor();
+    assert!(!locked(), "desligue o Caps Lock antes do ensaio");
     control(&mut *capture, &guard);
     let mark = lab.mark();
     lab.check_front();
@@ -319,6 +306,9 @@ fn captura(platform: Box<dyn Platform>) {
     // Reproduzir/pausar: engolida, não abre nenhum tocador.
     hardware.media(16, true);
     hardware.media(16, false);
+    // O teclado troca a trava mesmo com o evento engolido.
+    hardware.caps_lock(true);
+    until("a trava de Caps Lock", locked);
     hardware.wheel(1);
     // Bem além da borda: a tela não tem tantos pontos.
     const STEPS: i16 = 60;
@@ -370,6 +360,7 @@ fn captura(platform: Box<dyn Platform>) {
     until("cauda vazia", || guard.gate.tail_finished());
     capture.stop();
     guard.gate.reset();
+    until("a trava de volta ao que era", || !locked());
     let seen = lab.since(mark);
     assert_eq!(
         seen.iter().filter(|l| l.starts_with("tecla")).count(),
@@ -446,7 +437,7 @@ fn pessoa(platform: Box<dyn Platform>) {
     println!("3. Confira: o cursor não saiu do lugar, e o teclado e o mouse voltaram.");
 }
 
-pub fn describe(captured: &Captured) -> String {
+fn describe(captured: &Captured) -> String {
     let sign = |phase: &Phase| if *phase == Phase::Down { '+' } else { '-' };
     match captured {
         Captured::Engaged => "efetiva".into(),
@@ -461,8 +452,8 @@ pub fn describe(captured: &Captured) -> String {
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
-    pub safe fn EnableSecureEventInput() -> i32;
-    pub safe fn DisableSecureEventInput() -> i32;
+    safe fn EnableSecureEventInput() -> i32;
+    safe fn DisableSecureEventInput() -> i32;
 }
 
 /// Um campo de senha esconde o teclado do tap: a saída continua funcionando e o controle acaba.
@@ -747,7 +738,6 @@ fn aplicacao(platform: Box<dyn Platform>) {
     );
     println!("teclas: maiúscula, repetição e solturas observadas; o estado físico não mudou");
     let mark = lab.mark();
-    let locked = || CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0 & LOCK != 0;
     assert!(!locked(), "desligue o Caps Lock antes do ensaio");
     let mut tap = |key| keys(&mut *inject, &[(key, Down, false), (key, Up, false)]);
     for (key, on) in [(A.0, true), (B.0, false)] {
@@ -868,9 +858,9 @@ fn presa(platform: Box<dyn Platform>) {
 
 /// Consome só F9, a tecla de parada deste ensaio.
 #[derive(Default)]
-pub struct Stop {
-    pub keys: Mutex<Vec<(KeyUsage, Phase)>>,
-    pub changed: Mutex<u32>,
+struct Stop {
+    keys: Mutex<Vec<(KeyUsage, Phase)>>,
+    changed: Mutex<u32>,
 }
 
 impl LocalSink for Stop {
@@ -897,6 +887,10 @@ fn parada(platform: Box<dyn Platform>) {
     watch.start(Arc::clone(&sink) as _).expect("observação");
     let mark = lab.mark();
     lab.check_front();
+    // Trocar a trava gera um aviso sem a nossa marca, que não pode parecer alguém daqui.
+    for phase in [Phase::Down, Phase::Up, Phase::Down, Phase::Up] {
+        inject.key(CAPS, phase, false).expect("trava");
+    }
     hardware.key(D.1, true);
     lab.expect(mark, "tecla KeyD desce");
     assert_eq!(
@@ -923,7 +917,7 @@ fn parada(platform: Box<dyn Platform>) {
             (F9.0, Phase::Up)
         ]
     );
-    println!("parada: F9 vista e consumida; a tecla aplicada não foi contada como daqui");
+    println!("parada: F9 vista e consumida; o que foi aplicado não contou como tecla daqui");
 
     // Um campo de senha em foco não encerra: digitar senhas faz parte do uso.
     EnableSecureEventInput();

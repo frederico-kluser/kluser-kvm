@@ -21,8 +21,6 @@ mod editor;
 mod fisico;
 #[cfg(target_os = "macos")]
 mod janela;
-#[cfg(target_os = "macos")]
-mod provisorio;
 
 fn main() {
     #[cfg(target_os = "macos")]

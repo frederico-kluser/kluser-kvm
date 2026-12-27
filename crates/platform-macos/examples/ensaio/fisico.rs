@@ -1,5 +1,6 @@
 //! Teclado e mouse simulados no nível físico. Nenhum aparelho participa.
 
+use objc2_io_kit::{IOHIDSetModifierLockState, kIOHIDCapsLockState};
 use std::ffi::{CStr, c_char, c_void};
 
 #[repr(C)]
@@ -44,7 +45,7 @@ const SERVICE: &CStr = c"IOHIDSystem";
 
 /// Um teclado e um mouse que não existem.
 #[derive(Clone, Copy)]
-pub struct Hardware(pub u32);
+pub struct Hardware(u32);
 
 impl Hardware {
     pub fn open() -> Self {
@@ -80,6 +81,12 @@ impl Hardware {
     pub fn modifier(self, code: u16, flags: u32) {
         let data = Data::new().put(8, code.to_ne_bytes());
         self.post(12, (0, 0), &data, flags, 1);
+    }
+
+    /// A trava de Caps Lock, que o teclado troca por conta própria.
+    pub fn caps_lock(self, on: bool) {
+        let status = IOHIDSetModifierLockState(self.0, kIOHIDCapsLockState as i32, on);
+        assert_eq!(status, 0, "o sistema recusou a trava");
     }
 
     /// Botão esquerdo (0) ou direito (1).

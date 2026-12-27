@@ -8,48 +8,40 @@ fn main() -> ExitCode {
         println!("pulado: só roda no runner descartável do macOS");
         return ExitCode::SUCCESS;
     }
-    let built = Command::new(env!("CARGO"))
-        .args(["build", "--locked", "-p", "kkvm-lab-window"])
-        .status();
-    assert!(built.is_ok_and(|s| s.success()), "a janela não compilou");
+    let cargo = |args: &[&str]| {
+        let status = Command::new("cargo").args(args).status();
+        println!("=== {args:?}: {status:?}");
+        status.is_ok_and(|s| s.success())
+    };
     let here = std::env::current_exe().expect("caminho do teste");
     let examples = here.ancestors().nth(2).expect("pasta").join("examples");
-    let screens = std::env::temp_dir().join("telas");
-    let helper = Command::new("clang")
-        .args(["-fobjc-arc", "-framework", "Cocoa", "-o"])
-        .arg(&screens)
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/telas.m"))
-        .status();
-    println!("=== auxiliar de telas: {helper:?}");
     let run = |name: &str| {
         println!("=== {name}");
         let status = Command::new(examples.join("ensaio"))
             .arg(name)
             .env("KKVM_ENSAIO_SEGUIDO", "1")
-            .env("KKVM_TELAS", &screens)
             .status();
         println!("=== {name}: {status:?}");
         status.is_ok_and(|s| s.success())
     };
-    let lint = Command::new("cargo")
-        .args(["clippy", "--locked", "-p", "kkvm-platform-macos"])
-        .args(["--all-targets", "--", "-D", "warnings"])
-        .status();
-    println!("=== clippy no macOS: {lint:?}");
-    run("x-eco");
-    let fingers = Command::new(examples.join("ensaio"))
-        .arg("x-dedos")
-        .env("KKVM_ENSAIO_SEGUIDO", "1")
-        .spawn();
-    run("pessoa");
-    let _ = fingers.and_then(|mut f| f.wait());
-    let good = [lint.is_ok_and(|s| s.success()), run("todos"), run("editor")];
-    for name in ["x-tela-apagada", "x-bloqueio"] {
-        run(name);
-    }
-    if good == [true; 3] {
-        ExitCode::SUCCESS
-    } else {
+    let good = [
+        cargo(&["build", "--locked", "-p", "kkvm-lab-window"]),
+        cargo(&[
+            "clippy",
+            "--locked",
+            "-p",
+            "kkvm-platform-macos",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ]),
+        run("todos"),
+        run("editor"),
+    ];
+    if good.contains(&false) {
         ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
