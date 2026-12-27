@@ -88,10 +88,31 @@ fn quem_visita_desiste_depois_de_confirmar() {
     });
     a.ask(Command::ConfirmPairing(false));
     a.wait("fim", |v| v.pairing.is_none());
-    // Confirmar agora em B não cria um par que só existe de um lado.
+    // B percebe sozinho, e confirmar depois disso não pareia ninguém.
+    assert_eq!(problem(&b), Failure::Lan(LanError::Interrupted));
     b.ask(Command::ConfirmPairing(true));
-    until("fim em B", || b.view().pairing.is_none());
+    b.ask(Command::Dismiss);
+    b.wait("aviso fechado", |v| v.notice.is_none());
     assert!(!knows(&a, &b) && !knows(&b, &a));
+}
+
+/// Acontece se um lado esquece o outro, ou desiste no instante em que o outro confirma.
+#[test]
+fn um_par_que_so_existe_de_um_lado_se_refaz() {
+    let [a, b] = paired();
+    a.ask(Command::Forget(b.id));
+    a.wait("par esquecido", |v| v.computers.is_empty());
+    meet(&a, &b);
+    for side in [&a, &b] {
+        side.ask(Command::ConfirmPairing(true));
+    }
+    for side in [&a, &b] {
+        side.wait("pareado", |v| {
+            matches!(v.notice, Some(Notice::Paired(_))) && v.pairing.is_none()
+        });
+        assert_eq!(side.view().computers.len(), 1);
+    }
+    connect(&a, &b);
 }
 
 #[test]
