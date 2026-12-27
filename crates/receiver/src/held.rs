@@ -1,11 +1,4 @@
-use kkvm_wire::KeyUsage;
-
-/// Algo pressionado remotamente.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Held {
-    Key(KeyUsage),
-    Button(u8),
-}
+use kkvm_platform::Held;
 
 /// Resultado da limpeza.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

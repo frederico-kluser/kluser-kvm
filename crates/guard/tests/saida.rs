@@ -369,3 +369,52 @@ fn supervisor_cobra_progresso_e_nao_presenca() {
         "agente não cobrado não conta"
     );
 }
+
+#[test]
+fn captura_que_caiu_antes_de_armar_nao_ativa() {
+    for state in [
+        TapState::Disengaged,
+        TapState::Lost(DeviceError::SessionChanged),
+    ] {
+        let (gate, mut reader) = Gate::new(F8);
+        gate.accept_proof();
+        gate.expect_capture();
+        gate.state(TapState::Engaged);
+        assert_eq!(gate.capture_ended(), None);
+        gate.state(state);
+        assert_eq!(gate.capture_ended(), Some(state));
+        assert!(!gate.engage(), "sem captura não há tecla de saída");
+        assert_eq!(gate.mode(), Mode::Idle);
+        assert_eq!(drain(&mut reader), [Captured::Engaged]);
+        // Uma captura nova começa sem essa marca, com o ensaio ainda válido.
+        gate.expect_capture();
+        assert!(gate.engage());
+    }
+}
+
+#[test]
+fn captura_que_cai_durante_o_controle_diz_por_que() {
+    let (gate, _reader) = active();
+    gate.state(TapState::Lost(DeviceError::Permission));
+    assert_eq!(gate.exit_cause(), Some(ExitCause::Lost));
+    assert_eq!(
+        gate.capture_ended(),
+        Some(TapState::Lost(DeviceError::Permission))
+    );
+}
+
+#[test]
+fn quem_espera_pode_ser_acordado_por_outro_caminho() {
+    let (gate, mut reader) = Gate::new(F8);
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        gate.wake();
+        gate
+    });
+    let start = Instant::now();
+    assert!(reader.wait(Duration::from_secs(5), &mut |_| panic!(
+        "nada foi capturado"
+    )));
+    assert!(start.elapsed() < Duration::from_secs(1));
+    other.join().unwrap();
+}
