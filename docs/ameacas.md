@@ -12,6 +12,10 @@
 | Relay, no modo online | endereços, volume e ritmo | conteúdo, que segue cifrado entre as pontas |
 | Par autorizado | o que a pessoa em B permitiu, enquanto durar | qualquer coisa depois do fim da sessão |
 
+Enquanto a recepção está aberta, quem está na mesma rede e **pergunta** consegue saber a chave pública de B,
+porque é com ela que B prova quem é. Quem só escuta não a vê. A chave não dá acesso a nada, mas permite
+reconhecer o mesmo computador em outra ocasião. Fora desses 120 s não há porta aberta.
+
 O ritmo dos pacotes revela **quando** alguém digita, inclusive em redes cifradas. Não revela a tecla. É
 uma limitação conhecida.
 
@@ -32,7 +36,7 @@ Prazos: `limpeza` é até quando as teclas mantidas em B estão soltas.
 | Computador compartilhado | sistema | identidade e pares no escopo do usuário. Bloquear ou trocar de usuário encerra | encerra, limpeza ≤ 750 ms | `crates/session/tests`: troca de área de trabalho |
 | Perda da tecla de saída | programa | ensaio obrigatório. Filtro perdido ou lento encerra na hora | encerra em A sem rede | `crates/guard/tests`: filtro perdido, supervisão |
 | Tecla presa em B | programa em B | quem recebe guarda o que pressionou e solta tudo em 500 ms sem prova de vida | limpeza ≤ 750 ms | `crates/receiver/tests`: silêncio, falha ao injetar |
-| Pessoa em B quer o computador de volta | pessoa em B | qualquer tecla física ou o botão da interface encerra | encerra, limpeza ≤ 750 ms | `crates/receiver/tests`: entrada local |
+| Pessoa em B quer o computador de volta | pessoa em B | a tecla de parada física, o botão da interface ou disputar uma tecla que A segura encerra | encerra, limpeza ≤ 750 ms | `crates/receiver/tests`: entrada local |
 | Inundação de mensagens | programa | tamanhos fixos, filas limitadas, tentativas por origem. Fila cheia encerra em vez de atrasar | encerra | `crates/guard/tests`: fila cheia |
 | Aplicativo travado | processo de captura | sem prova de vida da interface e da rede em 500 ms, devolve o teclado | encerra em A | `crates/guard/tests`: supervisão |
 | Processo de captura morto | sistema e aplicativo | o sistema devolve o teclado quando o processo termina. O aplicativo inicia outro só para soltar teclas em B | encerra | ensaio com o processo morto |

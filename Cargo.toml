@@ -27,6 +27,8 @@ kkvm-lab = { path = "crates/lab" }
 kkvm-ipc = { path = "crates/ipc" }
 kkvm-agent = { path = "crates/agent" }
 kkvm-net = { path = "crates/net" }
+kkvm-discovery = { path = "crates/discovery" }
+kkvm-lan-signaling = { path = "crates/lan-signaling" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
 sha2 = "0.11"

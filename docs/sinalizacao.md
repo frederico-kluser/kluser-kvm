@@ -68,3 +68,28 @@ outra.
 
 Na versão 1, mudar permissões, caminho ou descrição exige outra sessão, com outra decisão da pessoa em
 B. Perder a conexão também. Não existe mensagem que altere uma sessão em andamento.
+
+## Canal direto da rede local
+
+Implementado em `crates/lan-signaling`. Quem recebe abre a porta 19446/TCP só na interface escolhida e só
+enquanto a recepção está aberta. Quem controla conecta a um endereço dessa mesma rede.
+
+- **TLS 1.3 com a própria chave da identidade** (RFC 7250), sem certificado nem autoridade. As duas pontas
+  provam a posse da chave. Quem controla exige a chave do par escolhido, e quem recebe só aceita pares
+  conhecidos. Enquanto o pareamento está aberto, aceita também desconhecidos, apenas nos dois caminhos de
+  pareamento.
+- **HTTP/1.1, só `POST`**, corpo binário de até 17 KiB, sem redirecionamento, cookie ou cabeçalho próprio.
+
+| Caminho | Pedido | Resposta |
+|---|---|---|
+| `/v1/pair` | ficha de quem pede | ficha de quem recebe |
+| `/v1/pair/decision` | confirmação dos 60 dígitos | confirmação da outra pessoa, em até 125 s |
+| `/v1/invite` | convite | autorização ou recusa, em até 125 s |
+| `/v1/offer` | proposta | resposta |
+| `/v1/cancel` | desistência | vazia |
+
+- Oito conexões ao mesmo tempo, 20 pedidos de imediato e mais 2 por segundo. O aperto de mãos tem 5 s.
+- Fechar a conexão enquanto a pessoa decide retira o pedido da tela dela.
+
+A assinatura das mensagens não depende deste canal. Ele acrescenta sigilo e esconde o que foi pedido de quem
+observa a rede.
