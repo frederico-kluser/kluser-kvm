@@ -53,6 +53,8 @@ pub enum ToHands {
     Button(u8, bool),
     /// Digita e usa o mouse: veja [`script`].
     Play { seed: u64, edges: usize },
+    /// Espera os aplicativos receberem ao todo esta quantidade de descidas e subidas.
+    Await(usize),
 }
 
 /// O que os olhos veem.
