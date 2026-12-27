@@ -2657,6 +2657,7 @@ dependencies = [
  "kkvm-agent",
  "kkvm-ipc",
  "kkvm-platform",
+ "kkvm-platform-linux",
  "kkvm-platform-macos",
  "kkvm-platform-windows",
  "rustix 1.1.7",

@@ -51,6 +51,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | --- | --- |
 | Consultar só lê propriedades: nenhuma sessão é criada | `consultar_nao_abre_sessao_nem_pergunta` |
 | Controlando, o processo só carrega as bibliotecas de qualquer programa em Rust, como a `libc` | `nenhuma_biblioteca_do_sistema_e_carregada` |
+| Um portal que não responde atrasa o diagnóstico em 10 s, uma vez só | `portal_mudo_so_e_esperado_uma_vez` |
 | Sem portal que sirva, a função fica indisponível com explicação, e nada cai para o X11 | `sem_portal_que_sirva_a_funcao_nao_existe_e_isso_e_explicado`, `sem_barramento_nada_cai_para_o_x11` |
 | `Engaged` só depois do aviso do portal e do começo do teclado e do ponteiro no fluxo, todos da mesma ativação | `so_comeca_quando_portal_e_fluxo_falam_da_mesma_ativacao`, `ativacao_pela_metade_nao_vale` |
 | A tecla de saída já vale antes de a captura ficar ativa, e vence uma ativação que chega junto | `tecla_de_saida_vale_antes_de_a_captura_ficar_ativa`, `saida_vence_uma_ativacao_que_chega_junto` |
@@ -62,7 +63,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | Bloqueio, troca de usuário e suspensão encerram captura, aplicação e observação | `bloqueio_troca_e_suspensao_encerram_tudo`, `com_a_sessao_ja_bloqueada_nada_comeca` |
 | Nenhuma tela é pedida, e posição absoluta só é aceita dentro de uma região | `aplica_teclado_e_mouse_sem_pedir_tela`, `posicao_absoluta_so_dentro_de_uma_regiao`, `sem_posicao_absoluta_o_movimento_e_so_relativo` |
 | Dispositivo que o compositor troca é esperado por 250 ms. Se levava uma tecla nossa, tudo termina | `dispositivo_que_volta_continua`, `dispositivo_que_leva_uma_tecla_encerra`, `dispositivo_que_some_de_vez_recusa_e_encerra` |
-| Nenhum evento sai depois do fim | `fim_do_outro_lado_interrompe_a_aplicacao`, `descartar_solta_tudo_e_se_despede` |
+| Nenhum evento sai depois do fim, e uma soltura pedida ali devolve erro | `fim_do_outro_lado_interrompe_a_aplicacao`, `descartar_solta_tudo_e_se_despede` |
 | O atalho global para quem recebe. Sem ele, a parada é pelo botão, e isso é dito | `atalho_global_para_o_controle`, `perder_o_atalho_encerra_o_controle`, `quem_recebe_para_pelo_atalho_global`, `sem_atalho_nao_ha_parada_fisica`, `sem_atalho_a_parada_e_pelo_botao` |
 
 ## Medidas

@@ -108,12 +108,10 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         for function in [Function::Control, Function::Receive] {
             assert_eq!(diagnosis.request(function), diagnosis.check(function));
         }
-        for function in [Function::ShareScreen, Function::Discover] {
-            assert_eq!(
-                diagnosis.check(function).availability,
-                Availability::Unavailable(Missing::NotBuilt)
-            );
-        }
+        assert_eq!(
+            diagnosis.check(Function::ShareScreen).availability,
+            Availability::Unavailable(Missing::NotBuilt)
+        );
         assert!(desktop.heard.rest().is_empty(), "consultar não pede nada");
     }
 }
@@ -172,6 +170,25 @@ fn sem_portal_que_sirva_a_funcao_nao_existe_e_isso_e_explicado() {
         Missing::PortalInterface,
     );
     without(pointer_only, Function::Receive, Missing::PortalInterface);
+}
+
+/// O programa desiste do diagnóstico em 15 s. Um portal mudo não pode gastar o prazo dele uma vez por
+/// função.
+#[test]
+fn portal_mudo_so_e_esperado_uma_vez() {
+    let Some(desktop) = Desktop::start(Script::default()) else {
+        return;
+    };
+    let diagnosis = desktop.platform().diagnosis();
+    let _frozen = desktop.bus.freeze();
+    let start = Instant::now();
+    for function in [Function::Control, Function::Receive] {
+        assert_eq!(
+            diagnosis.check(function).availability,
+            Availability::Unavailable(Missing::PortalInterface)
+        );
+    }
+    assert!(start.elapsed() < Duration::from_secs(15));
 }
 
 /// Em uma sessão Wayland, um servidor X11 ao lado é o XWayland: controlar por ele daria a impressão

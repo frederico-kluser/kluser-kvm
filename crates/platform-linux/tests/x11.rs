@@ -78,13 +78,10 @@ fn sessao_x11_e_reconhecida_e_diagnosticada() {
         assert!(answer.limitations.contains(&Limitation::SharedX11Trust));
         assert_eq!(doctor.request(function), answer);
     }
-    for function in [Function::ShareScreen, Function::Discover] {
-        let answer = doctor.check(function);
-        assert_eq!(
-            answer.availability,
-            Availability::Unavailable(Missing::NotBuilt)
-        );
-    }
+    assert_eq!(
+        doctor.check(Function::ShareScreen).availability,
+        Availability::Unavailable(Missing::NotBuilt)
+    );
 }
 
 /// Quem distribui o programa não precisa exigir nenhuma por causa do adaptador.
@@ -118,7 +115,7 @@ fn sem_sessao_so_diagnostica() {
     });
     let doctor = platform.diagnosis();
     assert_eq!(doctor.session(), SessionKind::None);
-    for function in [Function::Control, Function::Receive] {
+    for function in [Function::Control, Function::Receive, Function::ShareScreen] {
         let answer = doctor.check(function);
         assert_eq!(
             answer.availability,
@@ -126,6 +123,11 @@ fn sem_sessao_so_diagnostica() {
         );
         assert!(answer.help.is_some());
     }
+    // A rede não depende da sessão. Se um firewall a barra, só o uso mostra.
+    let network = doctor.check(Function::Discover);
+    assert_eq!(network.availability, Availability::Unverified);
+    assert_eq!(network.backend, Some(Backend::Mdns));
+    assert!(network.help.unwrap().contains("firewall"));
     assert_eq!(platform.capture().err(), Some(DeviceError::Unsupported));
     assert_eq!(
         platform.injector(&Cancel::default()).err(),

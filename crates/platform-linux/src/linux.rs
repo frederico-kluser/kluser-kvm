@@ -1,7 +1,9 @@
 //! Porta de entrada do sistema.
 
+use std::cell::Cell;
+
 use kkvm_platform::{
-    Availability, Cancel, Capability, Capture, DeviceError, Diagnosis, Function, Injector,
+    Availability, Backend, Cancel, Capability, Capture, DeviceError, Diagnosis, Function, Injector,
     LocalWatch, Missing, Platform, SessionKind,
 };
 
@@ -28,6 +30,7 @@ impl Platform for Linux {
     fn diagnosis(&self) -> Box<dyn Diagnosis> {
         Box::new(Doctor {
             environment: self.environment.clone(),
+            mute: Cell::default(),
         })
     }
 
@@ -83,6 +86,8 @@ impl<'a> Route<'a> {
 
 struct Doctor {
     environment: Environment,
+    /// O portal já deixou esta consulta sem resposta. As outras funções não esperam tudo de novo.
+    mute: Cell<bool>,
 }
 
 impl Diagnosis for Doctor {
@@ -91,14 +96,22 @@ impl Diagnosis for Doctor {
     }
 
     fn check(&self, function: Function) -> Capability {
+        if function == Function::Discover {
+            return network();
+        }
         match Route::of(&self.environment) {
-            Route::X11(display) => x11::check(display, function),
-            Route::Wayland => wayland::check(&self.environment, function),
             Route::None => unavailable(
                 function,
                 Missing::GraphicalSession,
                 "Abra o programa dentro de uma sessão gráfica.",
             ),
+            _ if function == Function::ShareScreen => unavailable(
+                function,
+                Missing::NotBuilt,
+                "Esta versão ainda não mostra a tela do Linux.",
+            ),
+            Route::X11(display) => x11::check(display, function),
+            Route::Wayland => wayland::check(&self.environment, function, &self.mute),
         }
     }
 
@@ -118,11 +131,16 @@ pub(crate) fn unavailable(function: Function, missing: Missing, help: &'static s
     }
 }
 
-/// Funções que outros adaptadores atendem.
-pub(crate) fn not_built(function: Function) -> Capability {
-    unavailable(
-        function,
-        Missing::NotBuilt,
-        "Esta parte do programa não cuida desta função.",
-    )
+/// A descoberta não depende da sessão gráfica nem de permissão. Um firewall pode barrá-la, e daqui
+/// não dá para saber.
+fn network() -> Capability {
+    Capability {
+        function: Function::Discover,
+        availability: Availability::Unverified,
+        backend: Some(Backend::Mdns),
+        limitations: Vec::new(),
+        help: Some(
+            "Se este computador tiver um firewall ligado, libere nele o mDNS e a porta 19446 (TCP).",
+        ),
+    }
 }

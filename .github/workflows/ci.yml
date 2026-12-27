@@ -78,6 +78,10 @@ jobs:
           cargo build --locked -p kkvm-desktop -p kkvm-agent-app
           target/debug/kluser-kvm --version
           target/debug/kluser-kvm diagnostico
+      # No Linux, a resposta depende da sessão: sem nenhuma, como neste runner, e em um servidor X11.
+      - name: Diagnóstico no Linux, sem sessão gráfica e no X11
+        if: "!cancelled() && runner.os == 'Linux'"
+        run: ci/diagnostico-linux.sh
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"

@@ -178,23 +178,23 @@ pub(crate) fn probe(display: &str) -> Option<XServer> {
     Link::open(display).ok()?.kind().ok()
 }
 
-/// Situação de uma função neste servidor.
+/// Situação de controlar ou de receber neste servidor.
 pub(crate) fn check(display: &str, function: Function) -> Capability {
     let has = |test: fn(&Link) -> Result<bool, Fault>| {
         Link::open(display).and_then(|link| test(&link)) == Ok(true)
     };
-    let (ready, limitations, help) = match function {
-        Function::Control => (
+    let (ready, limitations, help) = if function == Function::Control {
+        (
             has(Link::raw_input),
             capture::LIMITATIONS,
             "Este servidor X11 não tem o XInput 2.1, necessário para controlar outro computador.",
-        ),
-        Function::Receive => (
+        )
+    } else {
+        (
             has(Link::fake_input),
             inject::LIMITATIONS,
             "Este servidor X11 está sem a extensão XTEST, necessária para receber comandos.",
-        ),
-        Function::ShareScreen | Function::Discover => return crate::linux::not_built(function),
+        )
     };
     Capability {
         function,
