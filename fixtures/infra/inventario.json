@@ -1,0 +1,120 @@
+{
+  "registry": {
+    "domain": "example.com",
+    "routes": {
+      "painel": {
+        "host": "painel.example.com",
+        "upstream": "http://127.0.0.1:3000",
+        "gate": true,
+        "persist": true,
+        "note": "painel da casa",
+        "url": "https://painel.example.com/?key=CREDENCIAL-FICTICIA-1234567890",
+        "dns": "cname",
+        "added": "2026-01-10",
+        "machine": "servidor-a"
+      },
+      "docs": {
+        "host": "docs.example.com",
+        "upstream": "http://127.0.0.1:3100",
+        "gate": false,
+        "persist": true,
+        "note": "",
+        "url": "",
+        "dns": "curinga",
+        "added": "2026-01-11",
+        "machine": "servidor-a"
+      },
+      "parada": {
+        "host": "parada.example.com",
+        "upstream": "http://127.0.0.1:9999",
+        "gate": false,
+        "persist": true,
+        "note": "Parada de emergência: nunca acessar",
+        "url": "",
+        "dns": "curinga",
+        "added": "2026-01-12",
+        "machine": "servidor-a"
+      },
+      "remoto": {
+        "host": "remoto.example.com",
+        "upstream": "http://127.0.0.1:3200",
+        "gate": false,
+        "persist": true,
+        "note": "vive em outra máquina",
+        "url": "",
+        "dns": "cname",
+        "added": "2026-01-13",
+        "machine": "servidor-b"
+      }
+    }
+  },
+  "live": [
+    {
+      "host": "painel.example.com",
+      "alias_of": null,
+      "upstream": "http://127.0.0.1:3000",
+      "persist": true,
+      "gate": true,
+      "dns": "cname",
+      "stale": false,
+      "live": true,
+      "zone": "example.com"
+    },
+    {
+      "host": "docs.example.com",
+      "alias_of": null,
+      "upstream": "http://127.0.0.1:3100",
+      "persist": true,
+      "gate": false,
+      "dns": "curinga",
+      "stale": false,
+      "live": true,
+      "zone": "example.com"
+    },
+    {
+      "host": "manual.example.com",
+      "alias_of": "docs.example.com",
+      "upstream": "http://127.0.0.1:3100",
+      "persist": true,
+      "gate": false,
+      "dns": "curinga",
+      "stale": false,
+      "live": true,
+      "zone": "example.com"
+    },
+    {
+      "host": "parada.example.com",
+      "alias_of": null,
+      "upstream": "http://127.0.0.1:9999",
+      "persist": true,
+      "gate": false,
+      "dns": "curinga",
+      "stale": false,
+      "live": true,
+      "zone": "example.com"
+    },
+    {
+      "host": "legado.example.com",
+      "alias_of": null,
+      "upstream": "http://127.0.0.1:3300",
+      "persist": true,
+      "gate": false,
+      "dns": "cname",
+      "stale": false,
+      "live": true,
+      "zone": "example.com"
+    }
+  ],
+  "router": {
+    "pid": 4242,
+    "ready": true,
+    "connections": 4,
+    "routes": [
+      "docs.example.com",
+      "legado.example.com",
+      "manual.example.com",
+      "painel.example.com",
+      "parada.example.com"
+    ]
+  }
+}

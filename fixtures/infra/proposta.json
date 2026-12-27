@@ -1,0 +1,13 @@
+{
+  "host": "kvm.example.com",
+  "aliases": [],
+  "upstream": "http://127.0.0.1:19445",
+  "dns": "cname",
+  "wildcard": false,
+  "login_exempt": false,
+  "link_password": false,
+  "persist": false,
+  "machine": "servidor-a",
+  "manager": "gerenciador-de-rotas",
+  "note": "sinalizador do kvm"
+}
