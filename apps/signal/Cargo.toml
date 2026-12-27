@@ -1,0 +1,39 @@
+[package]
+name = "kkvm-signal"
+description = "Sinalizador privado: encontro de pares registrados, sem ver entrada nem imagem"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "kkvm_signal"
+
+[[bin]]
+name = "kluser-kvm-signal"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+data-encoding = "2.11"
+hyper = { version = "1.13", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["http1", "server", "service", "tokio"] }
+kkvm-identity.workspace = true
+kkvm-pairing.workspace = true
+kkvm-signal-api.workspace = true
+reqwest.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+zeroize = "1.9"
+
+[dev-dependencies]
+kkvm-signaling-protocol.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

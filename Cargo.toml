@@ -22,9 +22,12 @@ kkvm-platform = { path = "crates/platform" }
 kkvm-identity = { path = "crates/identity" }
 kkvm-pairing = { path = "crates/pairing" }
 kkvm-signaling-protocol = { path = "crates/signaling-protocol" }
+kkvm-signal-api = { path = "crates/signal-api" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
+tokio = "1.55"
 
 proptest = { version = "1.12", default-features = false, features = ["std", "bit-set"] }
 
