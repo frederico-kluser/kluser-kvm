@@ -1,7 +1,7 @@
 # Rede local simulada: cem sessões
 
-O programa inteiro em um só computador, com teclado e mouse simulados. **Não mede desempenho** e não prova
-nada sobre teclado, mouse, tela ou rede de verdade.
+O programa inteiro em um só computador, com teclado, mouse e imagem simulados. **Não mede desempenho** e não
+prova nada sobre teclado, mouse, tela ou rede de verdade.
 
 ## O que roda
 
@@ -11,16 +11,17 @@ escrito nas telas e aperta os botões pelo nome.
 
 São reais: as telas, a descoberta, o endereço digitado, o pareamento pelos números, a negociação assinada, a
 conexão cifrada por UDP, os processos de entrada e a troca de mensagens entre eles. São simulados: o teclado, o
-mouse e os aplicativos que recebem as teclas. A rede é a interna do computador, em `127.0.0.1`, e nenhum serviço
-externo participa.
+mouse, os aplicativos que recebem as teclas, a captura da tela e a compressão da imagem. A rede é a interna do
+computador, em `127.0.0.1`, e nenhum serviço externo participa.
 
 ## Resultado
 
-Execução 52056960001 do CI, em Linux, 578 s. O GitHub apaga o registro depois de alguns meses.
+Execução 52065270096 do CI, em Linux, 483 s. O GitHub apaga o registro depois de alguns meses.
 
 | Como terminou | Sessões | Descidas e subidas conferidas |
 |---|---:|---:|
-| tecla de saída | 60 | 72.042 |
+| tecla de saída | 30 | 36.030 |
+| tecla de saída, com a imagem da tela | 30 | 36.012 |
 | tecla de saída no meio de um arraste | 10 | 12.024 |
 | botão de quem recebe | 10 | 12.006 |
 | queda da rede com uma tecla pressionada | 10 | 12.022 |
@@ -42,7 +43,8 @@ controla. A lista tem de ser igual, item por item: nada perdido, repetido ou for
 | Nenhum evento tardio em quem recebe | A lista é lida quando o processo de entrada termina, e nada pode ter ficado pressionado. |
 | Nada age em quem controla | Os aplicativos dali só podem ver o ensaio da tecla de saída e o que foi solto depois da volta. |
 | Modo por endereço | Metade das sessões procura na rede e metade digita o endereço. |
-| Imagem recusada em separado | Em 60 sessões ela é pedida, e o controle segue sem ela. |
+| Imagem permitida em separado | Em 60 sessões ela é pedida. Em 30 quem recebe permite só o teclado e o mouse, e o controle segue sem ela. |
+| Imagem junto com o controle | Nas outras 30 ela fica ligada do começo ao fim, na mesma conexão das teclas. |
 
 ## Repetir
 
