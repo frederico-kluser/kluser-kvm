@@ -1,6 +1,6 @@
 //! Pareamento entre dois motores completos.
 
-use crate::bancada::{Side, connect, until};
+use crate::bancada::{Side, connect, paired, until};
 use kkvm_engine::{Command, Failure, Notice, Standing};
 use kkvm_lan_signaling::LanError;
 use kkvm_pairing::PairingError;
@@ -112,7 +112,7 @@ fn so_pareia_com_quem_abriu_o_pareamento() {
 
 #[test]
 fn esquecer_um_par_fecha_a_porta_para_ele() {
-    let [a, b] = bancada::paired();
+    let [a, b] = paired();
     let at = Some(b.receive(false));
     b.ask(Command::Forget(a.id));
     b.wait("par esquecido", |v| v.computers.is_empty());
