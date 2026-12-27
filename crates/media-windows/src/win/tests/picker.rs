@@ -262,6 +262,31 @@ fn desistir() {
     }
 }
 
+/// A ativação automática do Windows às vezes já devolveu a frente ao
+/// painel. Force o outro caso com duas janelas separadas da bancada.
+#[test]
+fn devolver_o_teclado_so_quando_a_dona_esta_na_frente() {
+    let Some(_turn) = screen() else { return };
+    let panel = Canvas::open("Janela do painel", PLACE);
+    let owner = Canvas::open("Janela do auxiliar", PLACE);
+    let other = Canvas::open("Outra janela", PLACE);
+    let give_back = || {
+        crate::win::picker::give_back(owner.window(), panel.window(), std::process::id(), || false)
+    };
+    owner.come_forward();
+    eventually("auxiliar na frente", || owner.is_in_front());
+    give_back();
+    eventually("teclado do painel", || panel.is_in_front());
+
+    other.come_forward();
+    eventually("outra janela na frente", || other.is_in_front());
+    give_back();
+    assert!(
+        other.is_in_front(),
+        "o programa tomou o teclado de outra janela"
+    );
+}
+
 /// Encerrar fecha o seletor de verdade, em qualquer momento da abertura dele.
 #[test]
 fn encerrar_fecha_o_seletor() {

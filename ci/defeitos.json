@@ -115,8 +115,7 @@
     "before": "            encoder.tune(quality.bitrate);\n",
     "after": "",
     "tests": [
-      "share::a_qualidade",
-      "codec::a_taxa"
+      "fake::a_taxa_chega"
     ],
     "helper": false
   },
@@ -126,7 +125,7 @@
     "before": "        if bitrate != self.bitrate {\n",
     "after": "        if bitrate != self.bitrate && false {\n",
     "tests": [
-      "codec::a_taxa"
+      "fake::a_taxa_chega"
     ],
     "helper": false
   },
@@ -212,16 +211,6 @@
     "helper": false
   },
   {
-    "name": "seletor-nao-fecha",
-    "file": "crates/media-windows/src/win/picker.rs",
-    "before": "            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };\n",
-    "after": "            let _ = frame;\n",
-    "tests": [
-      "picker::o_seletor_fecha_se_o_painel_some"
-    ],
-    "helper": true
-  },
-  {
     "name": "seletor-ainda-a-vista",
     "file": "crates/media-windows/src/win/picker.rs",
     "before": "while since.elapsed() < PATIENCE && shown() {\n        sleep(Duration::from_millis(5));",
@@ -234,12 +223,12 @@
   {
     "name": "teclado-nao-volta",
     "file": "crates/media-windows/src/win/picker.rs",
-    "before": "let _ = SetForegroundWindow(open.front);",
-    "after": "let _ = open.front;",
+    "before": "let _ = SetForegroundWindow(panel);",
+    "after": "let _ = panel;",
     "tests": [
-      "picker::desistir"
+      "picker::devolver_o_teclado"
     ],
-    "helper": true
+    "helper": false
   },
   {
     "name": "escolha-tardia-vale",
@@ -270,5 +259,15 @@
       "codec::o_conversor_devolve_a_textura"
     ],
     "helper": false
+  },
+  {
+    "name": "seletor-nao-fecha",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };\n",
+    "after": "            let _ = frame;\n",
+    "tests": [
+      "picker::o_seletor_fecha_se_o_painel_some"
+    ],
+    "helper": true
   }
 ]

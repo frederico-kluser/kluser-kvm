@@ -130,7 +130,11 @@ jobs:
           for i in 1 2 3; do
             cargo test --locked --release -p kkvm-media-windows --lib -- \
               a_janela_que_some um_decodificador_ abrir_e_fechar_o_seletor \
-              picker::desistir escolher_uma_janela escolher_o_monitor o_seletor_fecha_se_o_painel_some --test-threads=1
+              picker::desistir picker::devolver_o_teclado escolher_uma_janela escolher_o_monitor o_seletor_fecha_se_o_painel_some --test-threads=1
+          done
+
+          for i in {1..15}; do
+            cargo test --locked --release -p kkvm-media-windows --lib -- picker::desistir --test-threads=1
           done
 
   defeitos:

@@ -177,38 +177,9 @@ impl Owner {
             if let Some(since) = stopping {
                 wait_for_close(since, || open.is_shown());
             }
-            self.give_back(&open, parent);
+            give_back(self.window, open.front, parent, || open.is_shown());
         }
         resolve(answer, line)
-    }
-
-    /// A moldura do sistema pode ainda estar devolvendo o foco à dona. A mudança
-    /// de fila entre processos também é assíncrona. Atender as duas antes de
-    /// destruir a dona, sem tomar a frente se a pessoa trocou de programa.
-    fn give_back(&self, open: &Open, parent: u32) {
-        let until = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < until {
-            // SAFETY: a fila e a janela são desta thread. Só pedimos ativação
-            // para a janela original após reconferir a identidade do processo.
-            unsafe {
-                let mut message = MSG::default();
-                if PeekMessageW(&mut message, Some(self.window), 0, 0, PM_REMOVE).as_bool() {
-                    DispatchMessageW(&message);
-                }
-                let active = GetForegroundWindow();
-                let mut pid = 0;
-                GetWindowThreadProcessId(open.front, Some(&mut pid));
-                if active == open.front || pid != parent {
-                    break;
-                }
-                if active == self.window {
-                    let _ = SetForegroundWindow(open.front);
-                } else if !active.is_invalid() && !open.is_shown() {
-                    break;
-                }
-            }
-            sleep(Duration::from_millis(5));
-        }
     }
 
     fn open_picker(
@@ -251,6 +222,46 @@ impl Owner {
             let _ = ShowWindow(self.window, SW_HIDE);
             None
         }
+    }
+}
+
+/// A moldura do sistema pode ainda estar devolvendo o foco à dona. A mudança
+/// de fila entre processos também é assíncrona. Atender as duas antes de
+/// destruir a dona, sem tomar a frente se a pessoa trocou de programa.
+pub(super) fn give_back(owner: HWND, panel: HWND, parent: u32, shown: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_millis(500);
+    let mut settled = None;
+    while Instant::now() < until {
+        // SAFETY: só a thread da janela despacha as mensagens dela. A
+        // fila também recebe avisos do WinRT sem uma janela de destino.
+        unsafe {
+            let mut message = MSG::default();
+            if PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+            let visible = shown();
+            let mut pid = 0;
+            GetWindowThreadProcessId(panel, Some(&mut pid));
+            if pid != parent {
+                break;
+            }
+            let active = GetForegroundWindow();
+            // A janela original pode voltar por um instante antes de o
+            // Windows ativar o popup. Espere a moldura sumir e a ativação
+            // ficar estável. Se outro programa está na frente, só observe.
+            if !visible && active == panel {
+                let since = settled.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(AGAIN_MS.into()) {
+                    break;
+                }
+            } else {
+                settled = None;
+                if active == owner {
+                    let _ = SetForegroundWindow(panel);
+                }
+            }
+        }
+        sleep(Duration::from_millis(5));
     }
 }
 

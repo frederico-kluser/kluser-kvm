@@ -51,10 +51,15 @@ struct Card {
     events: Agile<IMFMediaEventQueue>,
     ready: Mutex<VecDeque<Agile<IMFSample>>>,
     seen: Mutex<u32>,
+    rates: Arc<Mutex<Vec<u32>>>,
     media: Media,
 }
 
 fn card(kind: Kind) -> IMFTransform {
+    observed_card(kind, Arc::default())
+}
+
+fn observed_card(kind: Kind, rates: Arc<Mutex<Vec<u32>>>) -> IMFTransform {
     let media = Media::open().expect("Media Foundation");
     let inner = system_encoder().expect("codificador");
     // SAFETY: só cria objetos e escreve valores neles.
@@ -77,6 +82,7 @@ fn card(kind: Kind) -> IMFTransform {
         events: Agile(events),
         ready: Mutex::default(),
         seen: Mutex::default(),
+        rates,
         media,
     }
     .into()
@@ -361,10 +367,18 @@ impl ICodecAPI_Impl for Card_Impl {
     }
 
     fn SetValue(&self, what: *const GUID, value: *const VARIANT) -> Result<()> {
-        // SAFETY: repassa o que veio.
+        // SAFETY: o codificador envia uma chave e uma variante que vivem
+        // até o retorno da chamada, inclusive enquanto a placa as consulta.
         unsafe {
             if self.kind == Kind::IgnoresKey && *what == CODECAPI_AVEncVideoForceKeyFrame {
                 return Ok(());
+            }
+            if *what == CODECAPI_AVEncCommonMeanBitRate {
+                let rate = u32::try_from(&*value)?;
+                self.rates
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(rate);
             }
             self.knobs.0.SetValue(what, value)
         }
@@ -416,6 +430,36 @@ impl ICodecAPI_Impl for Card_Impl {
 
 fn open(gpu: &Gpu, kind: Kind) -> Result<Encoder> {
     Encoder::of_card(gpu, card(kind), SIZE, Quality::FULL)
+}
+
+/// A taxa realmente chega à placa, só quando muda. A compressibilidade
+/// do conteúdo por si só também pode fazer o quadro seguinte ficar menor.
+#[test]
+fn a_taxa_chega_a_placa_sem_reabrir() {
+    let gpu = Gpu::open().expect("placa");
+    let rates = Arc::default();
+    let transform = observed_card(Kind::Good, Arc::clone(&rates));
+    let encoder = Encoder::of_card(&gpu, transform, SIZE, Quality::FULL).expect("codificador");
+    let mut compressor = Compressor::with(encoder);
+    let mut wanted = vec![Quality::FULL.bitrate];
+    for (n, bitrate) in (1..).zip([Quality::FULL.bitrate, 1_000_000, 1_000_000, 4_000_000]) {
+        let image = frame(&gpu, SIZE, n);
+        let quality = Quality {
+            bitrate,
+            ..Quality::FULL
+        };
+        let (alone, _) = compressor
+            .press(&gpu, &image, quality, n == 1)
+            .expect("quadro");
+        assert_eq!(alone, n == 1);
+        if wanted.last() != Some(&bitrate) {
+            wanted.push(bitrate);
+        }
+        assert_eq!(
+            *rates.lock().unwrap_or_else(PoisonError::into_inner),
+            wanted
+        );
+    }
 }
 
 /// O caminho das placas inteiro, menos a placa: texturas, avisos, cabeçalho ao lado e quadros-chave pedidos.

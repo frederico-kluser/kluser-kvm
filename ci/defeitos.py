@@ -31,6 +31,9 @@ def build(folder, helper=False):
 def run(exe, tests):
     proc = subprocess.run([exe, "--test-threads=1", *tests], timeout=135, capture_output=True)
     log = proc.stdout.decode("utf-8", errors="replace")
+    for line in log.splitlines():
+        if line.startswith("thread '") and " panicked at crates" in line:
+            print(line.split("panicked at ")[1], flush=True)
     if proc.returncode == 0 and re.search(r"test result: ok\. [1-9]", log):
         return "passou"
     failed = re.findall(r"^    ([a-z0-9_:]+)\r?$", log.split("\nfailures:")[-1], re.M)
@@ -74,6 +77,14 @@ def main(folder):
         print(f"Prova {name} {verdict}", flush=True)
         if not verdict.startswith("detectado por"):
             misses.append(name)
+    for entry in rows:
+        file = entry["file"]
+        if (ROOT / file).read_text(encoding="utf-8") != (folder / file).read_text(encoding="utf-8"):
+            raise RuntimeError("A cópia não foi restaurada")
+    # Os dois executáveis compartilham a mesma biblioteca. Recompile ambos
+    # para provar o controle final sem aproveitar objetos da última variante.
+    subprocess.run(["cargo", "clean", "-p", "kkvm-media-windows"], cwd=folder, check=True)
+    build(folder, True)
     clean = run(build(folder), filters)
     if clean != "passou":
         raise RuntimeError(f"Falha após restaurar, {clean}")
