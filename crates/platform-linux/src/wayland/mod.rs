@@ -66,8 +66,8 @@ pub(crate) fn check(environment: &Environment, function: Function) -> Capability
     }
     Capability {
         function,
-        // Cada uso é uma permissão nova, então nunca há uma concessão guardada.
-        availability: Availability::NotRequested,
+        // O portal pergunta a cada uso. Não há o que pedir antes, e só o uso responde.
+        availability: Availability::Unverified,
         backend: Some(Backend::Portal { version }),
         limitations,
         help: Some(ready),

@@ -90,7 +90,7 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         let diagnosis = desktop.platform().diagnosis();
         assert_eq!(diagnosis.session(), SessionKind::Wayland);
         let control = diagnosis.check(Function::Control);
-        assert_eq!(control.availability, Availability::NotRequested);
+        assert_eq!(control.availability, Availability::Unverified);
         assert_eq!(control.backend, Some(Backend::Portal { version }));
         assert_eq!(
             control.limitations,
@@ -102,7 +102,7 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         );
         assert!(control.help.unwrap().contains("borda direita"));
         let receive = diagnosis.check(Function::Receive);
-        assert_eq!(receive.availability, Availability::NotRequested);
+        assert_eq!(receive.availability, Availability::Unverified);
         assert_eq!(receive.backend, Some(Backend::Portal { version: 2 }));
         assert_eq!(receive.limitations, [Limitation::LocalStateUnknown]);
         for function in [Function::Control, Function::Receive] {

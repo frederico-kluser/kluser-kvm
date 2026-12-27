@@ -97,8 +97,8 @@ do X11, nada fica para outro processo soltar.
 
 - **O começo é pela borda.** O programa não pode tomar a entrada: a pessoa leva o ponteiro até a borda
   direita da área de trabalho. O diagnóstico informa `CrossEdge`.
-- **A permissão é pedida toda vez.** Nenhuma concessão é guardada, então `NotRequested` é a resposta
-  normal de um desktop que funciona.
+- **A permissão é pedida toda vez**, quando o uso começa. Não há o que pedir antes nem concessão
+  guardada, então `Unverified` é a resposta normal de um desktop que funciona.
 - **A tecla de saída não é ensaiada pelo sistema**, porque a captura só existe depois da borda. Quem
   ensaia é a janela do programa.
 - **Os atalhos do compositor vencem.** O diagnóstico informa `SystemShortcuts`.
@@ -148,8 +148,8 @@ do X11, nada fica para outro processo soltar.
 Para verificar em um KDE Plasma ou GNOME de verdade, com o programa instalado, aberto pelo menu, e uma
 pessoa por perto:
 
-1. Abra o diagnóstico. Controlar e receber devem aparecer como “ainda não pedido”, com o portal e a
-   versão dele.
+1. Abra o diagnóstico. Controlar e receber devem aparecer como “o sistema não confirma”, com o portal
+   e a versão dele.
 2. Controle outro computador: aceite o pedido e leve o ponteiro até a borda direita. No GNOME, ligue
    antes a chave que aparece no pedido. Digite, role com o mouse e com o touchpad e aperte a tecla de
    saída. O teclado e o ponteiro precisam voltar na hora.

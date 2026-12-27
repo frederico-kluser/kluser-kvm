@@ -66,7 +66,7 @@ fn portais_de_verdade_sao_reconhecidos() {
     for function in [Function::Control, Function::Receive] {
         let capability = diagnosis.check(function);
         eprintln!("{capability:?}");
-        assert_eq!(capability.availability, Availability::NotRequested);
+        assert_eq!(capability.availability, Availability::Unverified);
         assert!(matches!(
             capability.backend,
             Some(Backend::Portal { version: 1.. })
