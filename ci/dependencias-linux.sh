@@ -12,10 +12,13 @@ if [ "${GITHUB_JOB:-}" = testes ]; then
     qml6-module-qt5compat-graphicaleffects
   )
 fi
-# Em algumas máquinas do CI, o espelho mais próximo leva minutos. Passado o prazo, ele é esquecido e
-# o que falta vem do principal.
-if ! sudo timeout 1 apt-get install -y -qq --no-install-recommends --download-only "${desktop[@]}"; then
-  sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+# Em algumas máquinas do CI, o espelho mais próximo leva minutos. Depois de um, ele é esquecido, e o
+# que falta vem do principal.
+mirrors=/etc/apt/apt-mirrors.txt
+if [ -f "$mirrors" ] && ! sudo timeout 1 \
+  apt-get install -y -qq --no-install-recommends --download-only "${desktop[@]}"; then
+  sudo sed -i '/azure/d' "$mirrors"
+  echo "Espelho lento, trocado por:" && cat "$mirrors"
 fi
 sudo apt-get install -y -qq --no-install-recommends "${desktop[@]}"
 sudo apt-get install -y -qq --no-install-recommends \

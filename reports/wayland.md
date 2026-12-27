@@ -83,7 +83,7 @@ máximo.
 As medidas começam na entrada sintética, sem teclado USB, e as do KDE incluem o tempo da janela de
 ensaio. Em nove execuções, o p99 da saída no KDE ficou entre 1,0 e 2,0 ms.
 
-Elas rodam sem outros desktops ao lado. Em uma versão anterior, que ainda devolvia a entrada pelo
+As do KDE rodam sem outros desktops ao lado. Em uma versão anterior, que ainda devolvia a entrada pelo
 portal, três desktops desenhando ao mesmo tempo na mesma máquina deram valores isolados de 51 a 111 ms.
 Com a versão atual, essa disputa não foi medida.
 
