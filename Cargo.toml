@@ -30,8 +30,10 @@ kkvm-net = { path = "crates/net" }
 kkvm-discovery = { path = "crates/discovery" }
 kkvm-lan-signaling = { path = "crates/lan-signaling" }
 kkvm-engine = { path = "crates/engine" }
+kkvm-signal-api = { path = "crates/signal-api" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
 tokio = "1.55"
 
