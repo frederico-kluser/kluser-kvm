@@ -1,8 +1,8 @@
 //! B5. O mesmo relógio marca os pixels da fonte sintética e a leitura de Screen.
 //! Não altera o protocolo da sessão e não tem acesso a uma tela da máquina.
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -86,25 +86,21 @@ fn a_fonte_escreve_a_hora_e_o_complemento_dela_nos_pixels() {
     assert_eq!(read, Ok(mark));
 }
 
-pub struct Source {
+struct Source {
     pipeline: gst::Pipeline,
     origin: Instant,
-    moving: bool,
+    name: String,
 }
 
 impl Source {
-    pub fn start() -> Self {
+    fn start(trial: u32, moving: bool) -> Self {
         gst::init().unwrap();
-        let moving = match std::env::var("KKVM_CENA_VIDEO").as_deref() {
-            Ok("numero") => false,
-            Ok("movimento") | Err(_) => true,
-            _ => panic!("cena desconhecida"),
-        };
+        let name = format!("kkvm-numbered-{trial}");
         let index = AtomicU32::new(0);
         let origin = Instant::now();
-        let pipeline = gst::parse::launch(
-            r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name=kkvm-numbered,media.class=Video/Source,media.role=Screen""#
-        ).unwrap().downcast::<gst::Pipeline>().unwrap();
+        let pipeline = gst::parse::launch(&format!(
+            r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name={name},media.class=Video/Source,media.role=Screen""#
+        )).unwrap().downcast::<gst::Pipeline>().unwrap();
         let pad = pipeline
             .by_name("clock")
             .unwrap()
@@ -131,21 +127,25 @@ impl Source {
         Self {
             pipeline,
             origin,
-            moving,
+            name,
         }
     }
 
-    pub fn node(&self) -> (u32, u64, (i32, i32)) {
+    fn node(&self) -> super::Stream {
         for _ in 0..100 {
             let output = Command::new("pw-dump").output().unwrap();
             assert!(output.status.success());
             let nodes: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
             for node in nodes {
                 let props = &node["info"]["props"];
-                if props["node.name"] == "kkvm-numbered" {
+                if props["node.name"] == self.name {
                     let id = node["id"].as_u64().unwrap().try_into().unwrap();
                     let serial = props["object.serial"].as_u64().unwrap();
-                    return (id, serial, (SIZE.0 as i32, SIZE.1 as i32));
+                    return super::Stream {
+                        node: id,
+                        serial,
+                        size: (SIZE.0 as i32, SIZE.1 as i32),
+                    };
                 }
             }
             sleep(50 * MS);
@@ -170,7 +170,7 @@ struct Measurements {
 }
 
 impl Measurements {
-    fn measure(&mut self, pair: &Pair, source: &Source, seconds: u32) {
+    fn measure(&mut self, pair: &Pair, source: Option<&Source>, seconds: u32) {
         let start = Instant::now();
         let mut next = start;
         let mut frame = pair
@@ -204,6 +204,7 @@ impl Measurements {
             if let Some(screen) = &pair.screen {
                 let (id, picture) = screen.latest().expect("imagem");
                 if id != frame {
+                    let source = source.expect("uma imagem exige uma fonte");
                     let elapsed = source.origin.elapsed();
                     let size = (picture.width, picture.height);
                     let number = scene::read(size, |x, y| picture.rgb(x, y)).expect("cena íntegra");
@@ -235,6 +236,10 @@ impl Measurements {
                     self.pictures.len() - last.0,
                     self.full - last.1
                 );
+                assert!(
+                    self.pictures.len() > last.0,
+                    "dez segundos sem uma cena nova"
+                );
                 last = (self.pictures.len(), self.full);
                 checkpoint += Duration::from_secs(10);
             }
@@ -244,16 +249,21 @@ impl Measurements {
     }
 }
 
-pub fn run(studio: Arc<dyn Studio>, source: &Source) -> u32 {
+pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>) -> u32 {
+    let moving = match std::env::var("KKVM_CENA_VIDEO").as_deref() {
+        Ok("numero") => false,
+        Ok("movimento") | Err(_) => true,
+        _ => panic!("cena desconhecida"),
+    };
     let (trials, warmup, seconds) = match std::env::var("KKVM_PERFIL_VIDEO").as_deref() {
-        Ok("curto") => (1, 2, 5),
+        Ok("curto") => (2, 2, 5),
         Ok("amostra") => (1, 30, 120),
         Ok("completo") => (5, 30, 120),
         _ => panic!("use ci/imagem-linux.sh"),
     };
     let mut report = Report::new("B5, duas mesas no mesmo Linux", 0)
         .with("fonte", "1920 × 1080 a 60 Hz")
-        .with("movimento nas faixas", source.moving)
+        .with("movimento nas faixas", moving)
         .with("intervalo de consulta (ms)", 1);
     report.trials = trials;
     report.warmup_ms = u64::from(warmup) * 1_000;
@@ -262,15 +272,20 @@ pub fn run(studio: Arc<dyn Studio>, source: &Source) -> u32 {
     for trial in 0..trials {
         // Alternar a ordem de uma repetição para a outra.
         for video in [trial % 2 == 0, trial % 2 != 0] {
+            // Cada aceite publica um novo nó, como o portal de uma sessão
+            // nova. Não há fonte nem custo de geração na prova sem imagem.
+            let source = video.then(|| Source::start(trial, moving));
+            *stream.lock().unwrap() = source.as_ref().map(Source::node);
             let pair = Pair::start(studio.clone(), video);
             let mut discarded = Measurements::default();
-            discarded.measure(&pair, source, warmup);
+            discarded.measure(&pair, source.as_ref(), warmup);
             report.discarded += (discarded.pictures.len() + discarded.keys.len()) as u64;
             let samples = if video { &mut on } else { &mut off };
             let before = samples.keys.len();
             let frames = samples.pictures.len();
-            samples.measure(&pair, source, seconds);
+            samples.measure(&pair, source.as_ref(), seconds);
             pair.stop();
+            stream.lock().unwrap().take();
             assert_eq!(samples.keys.len() - before, (seconds * 10) as usize);
             let received = samples.pictures.len() - frames;
             assert_eq!(received > 0, video);
