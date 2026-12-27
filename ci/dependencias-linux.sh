@@ -9,7 +9,7 @@ sudo apt-get install -y -qq --no-install-recommends \
 # Só os testes precisam de um KDE Plasma, que roda sem tela, com os portais de verdade.
 if [ "${GITHUB_JOB:-}" = testes ]; then
   sudo apt-get install -y -qq --no-install-recommends \
-    kwin-wayland xwayland xdg-desktop-portal-kde qt6-wayland \
+    gdb kwin-wayland xwayland xdg-desktop-portal-kde qt6-wayland \
     qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qt5compat-graphicaleffects
 fi

@@ -32,6 +32,11 @@ fn begin(hands: &mut Hands, log: &Log) {
 }
 
 #[test]
+fn a_temporario_variantes() {
+    panic!("{}", apoio::plasma::variants());
+}
+
+#[test]
 fn portais_de_verdade_sao_reconhecidos() {
     let Some(mut plasma) = Plasma::start() else {
         return;
