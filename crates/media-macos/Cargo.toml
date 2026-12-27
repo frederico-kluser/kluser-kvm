@@ -33,6 +33,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGDisplayConfiguration",
     "CGDisplayStream",
     "CGError",
+    "CGGeometry",
     "libc",
 ] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
@@ -43,6 +44,7 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = [
     "CMBlockBuffer",
     "CMFormatDescription",
     "CMSampleBuffer",
+    "CMSync",
     "CMTime",
     "bitflags",
 ] }
@@ -66,6 +68,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSObject",
     "NSString",
     "NSValue",
+    "objc2-core-foundation",
 ] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -98,6 +101,22 @@ objc2-video-toolbox = { version = "0.3.2", default-features = false, features = 
 
 [dev-dependencies]
 kkvm-lab.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSGraphics",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-quartz-core",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGDataProvider", "CGImage"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDate", "NSGeometry", "NSTimer"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction"] }
 
 [[test]]
 name = "sistema"

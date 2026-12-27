@@ -22,3 +22,27 @@ impl Studio for Absent {
         drop(reel);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kkvm_media::{Shared, Sharing, Watched, Watching};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn now<T>(future: impl Future<Output = T>) -> Poll<T> {
+        pin!(future).poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[test]
+    fn responde_na_hora_que_nao_ha() {
+        assert!(Absent.encodes().is_empty() && Absent.decodes().is_empty());
+        let (sharing, outlet) = Sharing::new();
+        let _closer = Absent.share(Format::H264, outlet);
+        let ended = Poll::Ready(Shared::Ended(End::Unsupported));
+        assert_eq!(now(sharing.next(true)), ended);
+        let (watching, reel) = Watching::new(|| {});
+        Absent.watch(Format::H264, reel);
+        assert_eq!(now(watching.next()), Poll::Ready(Watched::Failed));
+    }
+}

@@ -96,8 +96,12 @@ int main(void) {
     });
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
       char line[64];
+      // Um lugar novo, ou qualquer outra coisa para remover.
       while (fgets(line, sizeof line, stdin)) {
+        int x = 0, y = 0;
+        BOOL lugar = sscanf(line, "%d %d", &x, &y) == 2;
         dispatch_async(dispatch_get_main_queue(), ^{
+          if (lugar) return place(display.displayID, x, y);
           display = nil;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(),
                          ^{ say(@"removida"); });

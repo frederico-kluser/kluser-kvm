@@ -134,6 +134,21 @@ int main(int argc, char **argv) {
       sleep(2);
       int resto = 200;
       for (id w in (NSArray *)atributo(app, @"AXWindows")) arvore((__bridge AXUIElementRef)w, 2, &resto);
+    } else if ([o isEqual:@"modo"]) {
+      // modo <largura> <altura> <segundos>: vale enquanto este processo existir.
+      for (id m in (NSArray *)CFBridgingRelease(CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL))) {
+        CGDisplayModeRef novo = (__bridge CGDisplayModeRef)m;
+        if (CGDisplayModeGetWidth(novo) != atoi(argv[2]) || CGDisplayModeGetHeight(novo) != atoi(argv[3])) continue;
+        printf("   modo %sx%s: %d\n", argv[2], argv[3], CGDisplaySetDisplayMode(CGMainDisplayID(), novo, NULL));
+        fflush(stdout);
+        sleep(atoi(argv[4]));
+        return 0;
+      }
+    } else if ([o isEqual:@"move"]) {
+      CGEventRef e = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(atof(argv[2]), atof(argv[3])), kCGMouseButtonLeft);
+      CGEventPost(kCGHIDEventTap, e);
+      CFRelease(e);
+      usleep(200000);
     } else if ([o isEqual:@"clica"]) {
       clicar(CGPointMake(atof(argv[2]), atof(argv[3])));
     } else if ([o isEqual:@"tecla"]) {
