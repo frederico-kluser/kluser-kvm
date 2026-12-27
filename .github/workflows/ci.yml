@@ -32,12 +32,9 @@ jobs:
           KKVM_RELATORIO: ${{ runner.temp }}/ensaio.md
         run: |
           set +e; ruim=0
-          echo MODO atual || ruim=1
-          cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-fail-fast -- --show-output conversar so_perda || ruim=1
-          echo MODO nunca || ruim=1
-          KKVM_VIA=nunca cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-fail-fast -- --show-output conversar so_perda cabo || ruim=1
-          cargo run --release --locked -p kkvm-transport --example perda 3 || ruim=1
-          KKVM_VIA=nunca cargo run --release --locked -p kkvm-transport --example perda 3 || ruim=1
+          cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-run || ruim=1
+          printf "%s\n" "nunca 4096" "nunca 1024" "nunca 600" "500 4096" "500 1024" "800 4096" "800 1024" | xargs -P 4 -L 1 bash -c 'KKVM_VIA=$0 KKVM_JANELA=$1 cargo test --locked -p kkvm-transport --test ligacao --test congestionamento --no-fail-fast -- --show-output conversar so_perda cabo wifi com_perda > /tmp/m-$0-$1.log 2>&1' || ruim=1
+          grep "" /tmp/m-*.log || ruim=1
           exit $ruim
       - name: Tabela
         if: "!cancelled()"

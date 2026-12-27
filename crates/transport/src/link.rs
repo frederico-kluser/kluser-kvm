@@ -486,8 +486,11 @@ impl Link {
         let Some(mut channel) = self.rtc.channel(self.lanes[lane as usize]) else {
             return false;
         };
-        channel.buffered_amount() + message.len() <= IN_FLIGHT_LIMIT
-            && matches!(channel.write(true, message), Ok(true))
+        let limit = match std::env::var("KKVM_JANELA") {
+            Ok(limit) if lane == Lane::Motion => limit.parse().expect("janela"),
+            _ => IN_FLIGHT_LIMIT,
+        };
+        channel.buffered_amount() + message.len() <= limit && matches!(channel.write(true, message), Ok(true))
     }
 
     /// Próximo datagrama a enviar.

@@ -34,7 +34,7 @@ const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
 const STEADY: Duration = Duration::from_secs(8);
 
 /// Mostra cada medida da fase com esta vazão. Só para estudar a política.
-const TRACE: Option<u64> = Some(1);
+const TRACE: Option<u64> = None;
 
 /// Tempo entre duas imagens de um monitor a 60 Hz.
 const REFRESH: Duration = Duration::from_micros(16_667);
