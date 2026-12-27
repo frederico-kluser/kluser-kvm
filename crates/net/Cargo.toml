@@ -13,12 +13,17 @@ kkvm-media.workspace = true
 kkvm-transport.workspace = true
 kkvm-wire.workspace = true
 netdev = { version = "0.48", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 socket2 = { version = "0.6", features = ["all"] }
-tokio = { workspace = true, features = ["net", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+turn-client-proto = "0.8"
 
 [dev-dependencies]
 kkvm-lab.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio-rustls = { version = "0.26", default-features = false }
+turn-server-proto = "0.8"
 
 [lints]
 workspace = true

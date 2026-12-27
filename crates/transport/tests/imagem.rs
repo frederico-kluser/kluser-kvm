@@ -356,3 +356,57 @@ fn a_rede_estreita_segura_a_origem_e_e_medida() {
     // Cerca de quinze quadros por segundo cabem, e não os sessenta pedidos.
     assert!((100..600).contains(&n), "{n} quadros");
 }
+
+/// Manda quadros de doze megabits por segundo, se todos couberem. Devolve a vazão e a maior estimativa avisada.
+fn push(pair: &mut Pair, n: &mut u32, time: Duration) -> (u64, u32) {
+    pair.b.log.clear();
+    let (start, before) = (pair.now(), pair.b.link.counters().bytes_sent);
+    let mut room = true;
+    while pair.now() - start < time {
+        room |= pair.b.count(&LinkEvent::Room) > 0;
+        pair.b.log.retain(|(_, e)| *e != LinkEvent::Room);
+        if room {
+            let frame = vp8(pair, *n, *n == 0, 25_000);
+            *n += 1;
+            room = pair.show(&frame);
+        }
+        pair.run(17 * MS);
+    }
+    let sent = pair.b.link.counters().bytes_sent - before;
+    let budgets = pair.b.log.iter().filter_map(|(_, e)| match e {
+        LinkEvent::Budget(bits) => Some(*bits),
+        _ => None,
+    });
+    let most = budgets.max().unwrap_or(0);
+    (sent * 8 / time.as_secs(), most)
+}
+
+/// Um relay tem teto. A imagem fica abaixo dele enquanto o caminho passa por ali, e volta ao normal depois.
+#[test]
+fn o_teto_do_caminho_vale_para_a_trilha_aberta_e_para_a_proxima() {
+    const LIMIT: u32 = 4_000_000;
+    let mut pair = Pair::with_video(9, Conditions::default());
+    let mut n = 0;
+    let under = |(sent, most): (u64, u32)| {
+        assert!(sent < u64::from(LIMIT) * 6 / 5, "{sent} bits por segundo");
+        assert!(most <= LIMIT, "avisou {most}");
+    };
+    open(&mut pair, 1, Format::Vp8);
+    let (free, _) = push(&mut pair, &mut n, 4 * SECOND);
+    assert!(free > u64::from(LIMIT) * 2, "{free}");
+
+    pair.act(|_, b, now| b.limit_images(now, Some(LIMIT)));
+    assert!(pair.b.count(&LinkEvent::Budget(LIMIT)) > 0);
+    push(&mut pair, &mut n, SECOND);
+    under(push(&mut pair, &mut n, 5 * SECOND));
+
+    // A trilha seguinte já nasce com ele.
+    close(&mut pair);
+    n = 0;
+    open(&mut pair, 2, Format::Vp8);
+    under(push(&mut pair, &mut n, 5 * SECOND));
+
+    pair.act(|_, b, now| b.limit_images(now, None));
+    let (again, _) = push(&mut pair, &mut n, 5 * SECOND);
+    assert!(again > u64::from(LIMIT) * 2, "{again}");
+}
