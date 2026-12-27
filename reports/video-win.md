@@ -62,6 +62,7 @@ processo do painel ficou estável entre as medições. Cada coluna pertence a um
 
 O pedido de foco entre o auxiliar e o painel é
 [assíncrono no Windows](https://devblogs.microsoft.com/oldnewthing/20161118-00/?p=94745/).
+A janela que abriga o seletor é um [popup do painel](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#owned-windows).
 Ao sair do seletor, o auxiliar atende as mensagens da janela por até 500 ms e
 confere se a janela de destino ainda pertence ao painel antes de devolver o teclado.
 

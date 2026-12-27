@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, MSG,
     PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WM_APP,
-    WM_CLOSE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{BOOL, HRESULT, HSTRING, Interface, Result, w};
 
@@ -37,6 +37,7 @@ use super::share::{Line, end_of};
 const TITLE: &str = "Kluser KVM";
 /// Há algo a ver: a pessoa respondeu, ou mandaram fechar.
 const LOOK: u32 = WM_APP;
+const GONE: u32 = WM_APP + 1;
 /// De quanto em quanto tempo olhar mesmo sem aviso, para abrir ou fechar assim que der.
 const AGAIN_MS: u32 = 50;
 /// Depois disto o seletor não vai mais fechar.
@@ -44,7 +45,26 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Abre o seletor e espera a pessoa.
 pub fn pick(line: &Line, parent: u32) -> std::result::Result<GraphicsCaptureItem, End> {
-    let owner = Owner::new().map_err(|e| end_of(&e))?;
+    // A janela sem tamanho é um popup do painel. O vínculo permite que o
+    // Windows devolva a ativação a ele quando o seletor do sistema sumir.
+    // A pessoa pode ter mudado de programa durante o lançamento do auxiliar.
+    let front = loop {
+        if line.is_stopped() {
+            return Err(End::Cancelled);
+        }
+        // SAFETY: só consulta o dono da janela ativa, sem ler seu conteúdo.
+        let (front, id) = unsafe {
+            let mut id = 0;
+            let front = GetForegroundWindow();
+            GetWindowThreadProcessId(front, Some(&mut id));
+            (front, id)
+        };
+        if id == parent {
+            break front;
+        }
+        sleep(Duration::from_millis(AGAIN_MS.into()));
+    };
+    let owner = Owner::new(front).map_err(|e| end_of(&e))?;
     line.opens_picker(Some(owner.window));
     let answer = owner.ask(line, parent);
     line.opens_picker(None);
@@ -73,7 +93,7 @@ struct Open {
 }
 
 impl Owner {
-    fn new() -> Result<Self> {
+    fn new(front: HWND) -> Result<Self> {
         static CLASS: Once = Once::new();
         let class = w!("KluserKvmSeletor");
         // SAFETY: a classe e a janela são deste módulo, com textos que vivem até o fim das chamadas.
@@ -96,7 +116,7 @@ impl Owner {
                 0,
                 0,
                 0,
-                None,
+                Some(front),
                 None,
                 Some(module),
                 None,
@@ -133,7 +153,9 @@ impl Owner {
             }
             // SAFETY: a mensagem é nossa, e a fila é a desta thread.
             unsafe {
-                if !GetMessageW(&mut message, None, 0, 0).as_bool() {
+                if !GetMessageW(&mut message, None, 0, 0).as_bool()
+                    || (message.message == GONE && message.hwnd.is_invalid())
+                {
                     return Err(End::Failed);
                 }
                 DispatchMessageW(&message);
@@ -171,7 +193,7 @@ impl Owner {
             // para a janela original após reconferir a identidade do processo.
             unsafe {
                 let mut message = MSG::default();
-                while PeekMessageW(&mut message, Some(self.window), 0, 0, PM_REMOVE).as_bool() {
+                if PeekMessageW(&mut message, Some(self.window), 0, 0, PM_REMOVE).as_bool() {
                     DispatchMessageW(&message);
                 }
                 let active = GetForegroundWindow();
@@ -293,6 +315,13 @@ unsafe extern "system" fn procedure(
     match message {
         // Só este módulo fecha a dona.
         WM_CLOSE => LRESULT(0),
+        // Perder a janela do painel também pode destruir seu popup. O timer
+        // já não acordará a fila. A mesma thread ainda pode vir a capturar.
+        WM_DESTROY => {
+            // SAFETY: sem destino, a mensagem fica na fila desta thread.
+            let _ = unsafe { PostMessageW(None, GONE, WPARAM(0), LPARAM(0)) };
+            LRESULT(0)
+        }
         // SAFETY: repassa ao sistema o que ele mandou.
         _ => unsafe { DefWindowProcW(window, message, first, second) },
     }
