@@ -76,3 +76,8 @@ is.opt-level = 2
 sctp-proto.opt-level = 2
 str0m.opt-level = 2
 str0m-proto.opt-level = 2
+
+# Retirar junto com o último consumidor de zbus 5 (AccessKit e cofre do Linux).
+# Veja vendor/zbus/CORRECAO.md e o teste de leitura dos cabeçalhos em platform-linux.
+[patch.crates-io]
+zbus = { path = "vendor/zbus" }
