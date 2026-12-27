@@ -93,7 +93,7 @@ impl SendInputInjector {
     fn force(&mut self, inputs: &[INPUT]) -> Result<(), InjectError> {
         match (self.send)(inputs) {
             n if n == inputs.len() => Ok(()),
-            0 => Ok(()),
+            0 => Err(InjectError::Rejected),
             _ => Err(InjectError::Partial),
         }
     }
@@ -106,8 +106,7 @@ impl SendInputInjector {
         }
         let blocked = self.is_blocked();
         self.force(&[input])?;
-        let _ = blocked;
-        if self.is_blocked() {
+        if blocked || self.is_blocked() {
             return Err(InjectError::Rejected);
         }
         Ok(())
@@ -141,7 +140,7 @@ impl Injector for SendInputInjector {
     fn key(&mut self, key: KeyUsage, phase: Phase, _repeat: bool) -> Result<(), InjectError> {
         // Para o Windows, uma segunda descida já é uma repetição.
         let stroke = match self.pause {
-            Some(held) if std::hint::black_box(false) && key == PAUSE => held,
+            Some(held) if key == PAUSE => held,
             _ => stroke(key, !self.controls.is_empty()).ok_or(InjectError::Unmapped)?,
         };
         let mut flags = 0;

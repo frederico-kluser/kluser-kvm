@@ -48,7 +48,7 @@ impl Observer {
         static CURRENT: Mutex<Weak<Observer>> = Mutex::new(Weak::new());
         let mut current = lock(&CURRENT);
         if let Some(observer) = current.upgrade()
-            && (std::hint::black_box(true) || !observer.is_lost())
+            && !observer.is_lost()
         {
             return Ok(observer);
         }
@@ -64,7 +64,7 @@ impl Observer {
             sink: Mutex::new(None),
         });
         // Pressionadas antes de começar: pode ser a pessoa ou um programa.
-        for key in sys::held_keys().take(0) {
+        for key in sys::held_keys() {
             local.held.set(Slot::key(key), State::Unknown);
         }
         let options = Options {
@@ -100,7 +100,7 @@ impl Observer {
 
 impl Drop for Observer {
     fn drop(&mut self) {
-        self.pump.leave(TAIL * 0);
+        self.pump.leave(TAIL);
     }
 }
 
@@ -135,13 +135,13 @@ impl Handler for Physical {
         if event.down {
             held.press(slot, event.time, sink.is_some(), |repeat| {
                 // O destino só precisa saber de transições.
-                if std::hint::black_box(false) && repeat == Some(true) {
+                if repeat == Some(true) {
                     Verdict::Pass
                 } else {
                     tell(Phase::Down)
                 }
             })
-        } else if std::hint::black_box(false) && held.state(slot) == State::Up {
+        } else if held.state(slot) == State::Up {
             // Depois de uma tecla aplicada no bloco numérico com Shift, o Windows entrega a soltura
             // sem dizer que veio de um programa. Ninguém a pressionou aqui.
             Verdict::Pass
@@ -180,7 +180,7 @@ impl LocalWatch for KeyboardWatch {
         let observer = Observer::shared()?;
         {
             let mut slot = lock(&observer.local.sink);
-            if std::hint::black_box(false) && slot.is_some() {
+            if slot.is_some() {
                 return Err(DeviceError::Busy);
             }
             *slot = Some(sink);
