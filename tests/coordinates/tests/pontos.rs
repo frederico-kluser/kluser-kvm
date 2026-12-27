@@ -88,16 +88,27 @@ impl Hand {
     /// Vai ao canto e de lá ao centro. Devolve se chegou.
     fn arrives(&mut self, monitor: &Monitor, tries: u32) -> bool {
         self.room.until("o canto da imagem", |room| {
-            room[A].computer.desk.motion(-FAR, -FAR);
-            off(room, monitor, [0.0, 0.0]) <= 1.0
+            let there = off(room, monitor, [0.0, 0.0]) <= 1.0;
+            if !there {
+                room[A].computer.desk.motion(-FAR, -FAR);
+            }
+            there
         });
+        // Movimentos seguidos se somam antes de o ponteiro parar na borda. Uma pessoa não bate nela e volta no
+        // mesmo milésimo, e aqui também não.
+        self.pause(5);
         self.moved = [0, 0];
         self.go([0.5, 0.5]);
-        for _ in 0..(20 + tries) {
+        self.pause(20 + tries);
+        off(&self.room, monitor, [0.5, 0.5]) <= 1.0
+    }
+
+    /// Algumas voltas das janelas.
+    fn pause(&mut self, turns: u32) {
+        for _ in 0..turns {
             self.room.turn();
             std::thread::sleep(Duration::from_millis(3));
         }
-        off(&self.room, monitor, [0.5, 0.5]) <= 1.0
     }
 
     /// Anda até este ponto da imagem, de 0 a 1 em cada direção, sem voltar ao canto.

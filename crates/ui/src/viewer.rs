@@ -697,11 +697,13 @@ mod tests {
         let mut viewer = Viewer::default();
         let mut see = |screen: Option<&Screen>, width| {
             let mut said = None;
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let within = space(Pos2::ZERO, width, 400.0);
                 let place = screen.and_then(|s| viewer.show(ui.painter(), s, within, 2.0));
                 said = Some((place.is_some(), viewer.settle()));
             });
+            // Nada desenha aqui, e a biblioteca pede que isso seja dito.
+            output.textures_delta.clear();
             said.expect("quadro")
         };
         let screen = watching.screen();

@@ -147,7 +147,7 @@ fn a_imagem_que_cai_encerra_e_seguir_sem_ela_e_outro_pedido() {
     room.sees(A, "O controle foi encerrado.");
     assert_eq!(room.picture(A, B), None);
     room.click(B, "Ficar visível por 2 minutos");
-    room.sees(A, "Pronto para receber");
+    room.sees(B, "Visível como");
     room.click(A, "Controlar sem a imagem");
     room.sees(B, "Mesa quer usar este computador");
     assert_eq!(room[B].is_on("Imagem da tela"), None);
