@@ -21,7 +21,7 @@ use kkvm_signaling_protocol::{Grants, Inviting, Route};
 use reqwest::{Client, Method, Response};
 use serde::Serialize;
 
-const ORIGIN: &str = "http://127.0.0.1";
+const ORIGIN: &str = "https://kvm.example.com";
 
 fn program(folder: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kluser-kvm-signal"));
@@ -282,6 +282,7 @@ fn servir_recusa_configuracao_insegura() {
     for args in [
         &["servir"][..],
         &["servir", "--origem", "http://kvm.example.com"],
+        &["servir", "--origem", "http://127.0.0.1"],
         &["servir", "--origem", "https://kvm.example.com/caminho"],
         &["servir", "--origem", "https://pessoa:senha@kvm.example.com"],
         &["servir", "--origem", "kvm.example.com"],
@@ -342,7 +343,7 @@ async fn sentinelas_nao_aparecem_no_registro_nem_no_disco() {
     ok(folder, &["registrar", &key(&a), "--nome", "SENTINELA-UM"]);
     ok(folder, &["registrar", &key(&b), "--nome", "SENTINELA-DOIS"]);
     ok(folder, &["permitir", "SENTINELA-UM", "SENTINELA-DOIS"]);
-    // Uma porta sem ninguém: o provedor real nunca é chamado, porque nenhuma credencial é pedida.
+    // O provedor real nunca é chamado: nenhuma credencial é pedida.
     let server = Server::start(folder, &["--turn-id", "SENTINELA-id"]);
 
     let ca = Caller::enter(server.port, &a).await.unwrap();
@@ -427,6 +428,7 @@ async fn sentinelas_nao_aparecem_no_registro_nem_no_disco() {
         "192.0.2.55".to_owned(),
         cb.token.clone(),
         ca.token.clone(),
+        stale.token.clone(),
         key(&a),
         key(&b),
         HEXLOWER.encode(&session),
@@ -448,7 +450,7 @@ async fn sentinelas_nao_aparecem_no_registro_nem_no_disco() {
             "{name}"
         );
         let text = std::fs::read_to_string(file.path()).unwrap();
-        for secret in secrets[1..5].iter().chain(&secrets[7..]) {
+        for secret in secrets[1..6].iter().chain(&secrets[8..]) {
             assert!(!text.contains(secret), "vazou em {name}");
         }
     }

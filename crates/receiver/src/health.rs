@@ -84,6 +84,13 @@ impl Health {
         }
     }
 
+    /// Volta a contar os prazos daqui, sem esquecer os desafios enviados. Use quando o par aparece.
+    pub fn restart(&mut self, now: Time) {
+        self.echo_at = now;
+        self.sync_out.1 = now;
+        self.sync_in.1 = now;
+    }
+
     /// Pulso devido agora. `applied` é o progresso local a informar.
     pub fn pulse(&mut self, now: Time, applied: PeerProgress) -> Option<Pulse> {
         if now < self.next_pulse {
@@ -164,11 +171,14 @@ impl Health {
         }
     }
 
+    /// Próximo instante em que há algo a enviar.
+    pub fn next_send(&self) -> Time {
+        self.next_pulse.min(self.next_sync)
+    }
+
     /// Próximo instante em que há algo a enviar ou a cobrar.
     pub fn next_deadline(&self) -> Time {
-        self.next_pulse
-            .min(self.next_sync)
-            .min(self.progress_at() + self.config.limit)
+        self.next_send().min(self.progress_at() + self.config.limit)
     }
 
     /// Última ida e volta medida, descontado o tempo de espera do par.

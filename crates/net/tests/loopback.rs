@@ -82,7 +82,9 @@ fn interfaces_deste_computador() {
         assert!(!interface.label.is_empty());
         for subnet in &interface.subnets {
             assert!(!subnet.address.is_loopback());
-            assert_eq!(interface.towards(subnet.address), Some(subnet.address));
+            // Uma interface pode ter vários endereços na mesma rede. Qualquer um deles alcança o par.
+            let mine = interface.towards(subnet.address).expect("alcance");
+            assert!(subnet.contains(mine));
             // O endereço serve de verdade, e o soquete aceita ficar preso à interface.
             let socket = interface.udp(subnet.address).expect("soquete UDP");
             assert_eq!(socket.local_addr().expect("endereço").ip(), subnet.address);

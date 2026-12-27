@@ -1,0 +1,17 @@
+[package]
+name = "kkvm-ipc"
+description = "Mensagens entre o painel e o processo mínimo que opera a entrada"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-platform.workspace = true
+kkvm-session.workspace = true
+kkvm-wire.workspace = true
+
+[lints]
+workspace = true
