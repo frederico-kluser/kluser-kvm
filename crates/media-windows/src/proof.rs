@@ -126,7 +126,9 @@ mod tests {
         assert!(!check(&gray), "sem cor");
         let mut swapped = good.clone();
         swapped[area..]
-            .chunks_exact_mut(2)
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
             .for_each(|pair| pair.swap(0, 1));
         assert!(!check(&swapped), "U e V trocados");
         let mut fallen = good.clone();

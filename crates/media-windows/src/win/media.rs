@@ -21,7 +21,7 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::{BOOL, GUID, HRESULT, Interface, Result, s, w};
 
-use super::library::{address, made, start_com};
+use super::library::{function, made, start_com};
 
 type Make = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type Find = unsafe extern "system" fn(
@@ -50,19 +50,19 @@ struct Library {
 
 impl Library {
     fn load() -> Option<Self> {
-        let find = |name| address(w!("mfplat.dll"), name);
+        let library = w!("mfplat.dll");
         // SAFETY: cada tipo é o da função de mesmo nome na documentação.
         unsafe {
             Some(Self {
-                startup: std::mem::transmute(find(s!("MFStartup"))?),
-                shutdown: std::mem::transmute(find(s!("MFShutdown"))?),
-                sample: std::mem::transmute(find(s!("MFCreateSample"))?),
-                media_type: std::mem::transmute(find(s!("MFCreateMediaType"))?),
-                attributes: std::mem::transmute(find(s!("MFCreateAttributes"))?),
-                memory: std::mem::transmute(find(s!("MFCreateMemoryBuffer"))?),
-                surface: std::mem::transmute(find(s!("MFCreateDXGISurfaceBuffer"))?),
-                manager: std::mem::transmute(find(s!("MFCreateDXGIDeviceManager"))?),
-                find: std::mem::transmute(find(s!("MFTEnum2"))?),
+                startup: function(library, s!("MFStartup"))?,
+                shutdown: function(library, s!("MFShutdown"))?,
+                sample: function(library, s!("MFCreateSample"))?,
+                media_type: function(library, s!("MFCreateMediaType"))?,
+                attributes: function(library, s!("MFCreateAttributes"))?,
+                memory: function(library, s!("MFCreateMemoryBuffer"))?,
+                surface: function(library, s!("MFCreateDXGISurfaceBuffer"))?,
+                manager: function(library, s!("MFCreateDXGIDeviceManager"))?,
+                find: function(library, s!("MFTEnum2"))?,
             })
         }
     }

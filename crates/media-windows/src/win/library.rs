@@ -13,12 +13,19 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize};
 use windows::core::{HRESULT, Interface, PCSTR, PCWSTR, Result};
 
-/// Endereço de uma função de uma biblioteca do sistema, que fica carregada até o programa acabar.
-pub fn address(library: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
-    // SAFETY: os nomes são fixos, acabam em zero e só são procurados na pasta do sistema.
+/// Uma função de uma biblioteca do sistema, que fica carregada até o programa acabar.
+///
+/// # Safety
+///
+/// `F` é o ponteiro para uma função como a que tem esse nome.
+pub unsafe fn function<F: Copy>(library: PCWSTR, name: PCSTR) -> Option<F> {
+    const { assert!(size_of::<F>() == size_of::<usize>()) };
+    // SAFETY: os nomes são fixos, acabam em zero e só são procurados na pasta do sistema. O tipo é a promessa de
+    // quem chama, e tem o tamanho de um ponteiro.
     unsafe {
         let library = LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        GetProcAddress(library, name)
+        let found = GetProcAddress(library, name)?;
+        Some(std::mem::transmute_copy(&found))
     }
 }
 

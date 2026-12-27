@@ -4,6 +4,7 @@
 //! placa e sem placa, aceita HDR com o branco certo, e a imagem não passa pela memória do processador.
 
 use std::ptr::null_mut;
+use std::slice::from_ref;
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::E_POINTER;
@@ -24,7 +25,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::core::{PCSTR, Result, s, w};
 
 use super::gpu::{Gpu, Size};
-use super::library::{address, made};
+use super::library::{function, made};
 
 /// Imagens prontas que podem estar em uso ao mesmo tempo. O codificador ainda pode ler uma quando a próxima é
 /// desenhada.
@@ -109,12 +110,9 @@ type Compile = unsafe extern "system" fn(
 /// Compila uma parte do programa. `defines` liga trechos dele.
 fn compile(entry: PCSTR, target: PCSTR, defines: &[PCSTR]) -> Result<Vec<u8>> {
     static COMPILE: OnceLock<Option<Compile>> = OnceLock::new();
-    let compile = COMPILE.get_or_init(|| {
-        let found = address(w!("d3dcompiler_47.dll"), s!("D3DCompile"))?;
-        // SAFETY: o tipo é o de `D3DCompile` na documentação.
-        Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Compile>(found) })
-    });
-    let compile = compile.ok_or(E_POINTER)?;
+    // SAFETY: o tipo é o de `D3DCompile` na documentação.
+    let find = || unsafe { function(w!("d3dcompiler_47.dll"), s!("D3DCompile")) };
+    let compile = COMPILE.get_or_init(find).ok_or(E_POINTER)?;
     let macros: Vec<_> = defines
         .iter()
         .map(|name| D3D_SHADER_MACRO {
@@ -258,12 +256,12 @@ impl Converter {
         gpu.alone(|context| unsafe {
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(self.corner.as_ref(), None);
-            context.VSSetConstantBuffers(0, Some(&[self.numbers.clone()]));
-            context.PSSetConstantBuffers(0, Some(&[self.numbers.clone()]));
-            context.PSSetShaderResources(0, Some(&[source]));
-            context.PSSetSamplers(0, Some(&[self.smooth.clone()]));
+            context.VSSetConstantBuffers(0, Some(from_ref(&self.numbers)));
+            context.PSSetConstantBuffers(0, Some(from_ref(&self.numbers)));
+            context.PSSetShaderResources(0, Some(from_ref(&source)));
+            context.PSSetSamplers(0, Some(from_ref(&self.smooth)));
             for (view, program, half) in parts {
-                context.OMSetRenderTargets(Some(&[view.clone()]), None);
+                context.OMSetRenderTargets(Some(from_ref(view)), None);
                 context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                     Width: (self.plan.to.0 / half) as f32,
                     Height: (self.plan.to.1 / half) as f32,

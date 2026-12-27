@@ -1,6 +1,6 @@
 //! O codificador de H.264 do Windows. Entra uma imagem, sai o quadro dela.
 //!
-//! O da placa vem primeiro. Antes de valer ele comprime dois quadros de ensaio, que o decodificador do sistema
+//! O da placa vem primeiro. Antes de valer ele comprime três quadros de ensaio, que o decodificador do sistema
 //! abre e confere: um que segura imagens, erra as cores ou não obedece ao pedido de quadro-chave dá lugar ao
 //! próximo, e o último da fila é o da Microsoft, que só usa o processador.
 
@@ -46,9 +46,7 @@ pub struct Encoder {
     bitrate: u32,
     began: Instant,
     last: i64,
-    /// Nome que o sistema dá a ele.
-    pub name: String,
-    pub is_hardware: bool,
+    /// De onde veio, se é o de uma placa.
     activate: Option<IMFActivate>,
     // Some por último: desliga a Media Foundation.
     media: Media,
@@ -87,32 +85,46 @@ impl Encoder {
     /// O da Microsoft.
     pub fn software(gpu: &Gpu, size: Size, quality: Quality) -> Result<Self> {
         let media = Media::open().ok_or(E_NOTIMPL)?;
-        let transform = system_encoder()?;
-        Self::with(gpu, media, transform, None, size, quality)
+        Self::with(gpu, media, system_encoder()?, false, size, quality)
     }
 
     /// O de uma placa.
-    pub fn hardware(
+    fn hardware(gpu: &Gpu, activate: IMFActivate, size: Size, quality: Quality) -> Result<Self> {
+        // SAFETY: só cria o objeto.
+        let transform = unsafe { activate.ActivateObject() }?;
+        let new = Self::of_card(gpu, transform, size, quality);
+        match new {
+            Ok(mut new) => {
+                new.activate = Some(activate);
+                Ok(new)
+            }
+            Err(e) => {
+                // SAFETY: desfaz a criação.
+                let _ = unsafe { activate.ShutdownObject() };
+                Err(e)
+            }
+        }
+    }
+
+    /// Um codificador que pode ler as imagens sem que elas saiam da placa.
+    pub fn of_card(
         gpu: &Gpu,
-        activate: IMFActivate,
+        transform: IMFTransform,
         size: Size,
         quality: Quality,
     ) -> Result<Self> {
         let media = Media::open().ok_or(E_NOTIMPL)?;
-        // SAFETY: só cria o objeto.
-        let transform = unsafe { activate.ActivateObject() }?;
-        Self::with(gpu, media, transform, Some(activate), size, quality)
+        Self::with(gpu, media, transform, true, size, quality)
     }
 
     fn with(
         gpu: &Gpu,
         media: Media,
         transform: IMFTransform,
-        activate: Option<IMFActivate>,
+        is_of_card: bool,
         size: Size,
         quality: Quality,
     ) -> Result<Self> {
-        let is_hardware = activate.is_some();
         let knobs: ICodecAPI = transform.cast()?;
         // SAFETY: chamadas em objetos vivos. O gerente da placa fica com o codificador enquanto ele quiser.
         let (events, takes_textures) = unsafe {
@@ -121,7 +133,7 @@ impl Encoder {
             if let (true, Ok(about)) = (says(&MF_TRANSFORM_ASYNC), &about) {
                 about.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
             }
-            let takes_textures = is_hardware && says(&MF_SA_D3D11_AWARE) && {
+            let takes_textures = is_of_card && says(&MF_SA_D3D11_AWARE) && {
                 let manager = media.manager(&gpu.device)?;
                 let raw = manager.as_raw() as usize;
                 transform
@@ -141,10 +153,6 @@ impl Encoder {
                 next: 0,
             }
         };
-        let name = activate.as_ref().map_or_else(
-            || "H.264 da Microsoft, no processador".into(),
-            |activate| text(activate, &MFT_FRIENDLY_NAME_Attribute),
-        );
         let encoder = Self {
             transform,
             knobs,
@@ -158,9 +166,7 @@ impl Encoder {
             bitrate: quality.bitrate,
             began: Instant::now(),
             last: 0,
-            name,
-            is_hardware,
-            activate,
+            activate: None,
             media,
         };
         encoder.configure()?;
@@ -368,10 +374,24 @@ impl Encoder {
         }
     }
 
-    /// Comprime dois quadros de ensaio e confere o que sai deles.
+    /// Nome que o sistema dá a ele, para as medidas.
+    #[cfg(test)]
+    pub fn name(&self) -> String {
+        let Some(activate) = &self.activate else {
+            return "o da Microsoft, no processador".into();
+        };
+        let (mut name, mut length) = ([0; 128], 0);
+        // SAFETY: a chamada só escreve no lugar dado, que tem o tamanho dito.
+        let _ = unsafe {
+            activate.GetString(&MFT_FRIENDLY_NAME_Attribute, &mut name, Some(&mut length))
+        };
+        String::from_utf16_lossy(&name[..length as usize])
+    }
+
+    /// Comprime três quadros de ensaio e confere o que sai deles.
     pub fn prove(&mut self, gpu: &Gpu) -> Result<()> {
         let mut decoder = Decoder::software()?;
-        for (number, key) in [(1, true), (2, false)] {
+        for (number, key) in [(1, true), (2, false), (3, true)] {
             let bytes = proof::card(self.size, number);
             let data = Some((&bytes[..], self.size.0));
             let bind = D3D11_BIND_RENDER_TARGET;
@@ -410,18 +430,6 @@ pub fn system_encoder() -> Result<IMFTransform> {
     unsafe { CoCreateInstance(&CMSH264EncoderMFT, None, CLSCTX_INPROC_SERVER) }
 }
 
-/// Um texto guardado em um objeto da Media Foundation, ou nada.
-fn text(from: &IMFAttributes, key: &GUID) -> String {
-    let mut wide = [0; 128];
-    let mut length = 0;
-    // SAFETY: a chamada só escreve no lugar dado, que tem o tamanho dito.
-    let found = unsafe { from.GetString(key, &mut wide, Some(&mut length)) };
-    match found {
-        Ok(()) => String::from_utf16_lossy(&wide[..(length as usize).min(wide.len())]),
-        Err(_) => String::new(),
-    }
-}
-
 /// Avisos de um codificador da placa: quando ele quer uma imagem e quando tem um quadro.
 struct Events {
     heard: Receiver<MF_EVENT_TYPE>,
@@ -452,11 +460,13 @@ impl Events {
         let place = usize::from(wanted == METransformHaveOutput);
         while self.waiting[place] == 0 {
             let left = until.saturating_duration_since(Instant::now());
-            match self.heard.recv_timeout(left).map_err(|_| E_ABORT)? {
-                METransformNeedInput => self.waiting[0] += 1,
-                METransformHaveOutput => self.waiting[1] += 1,
-                MEError => return Err(E_FAIL.into()),
-                _ => {}
+            let kind = self.heard.recv_timeout(left).map_err(|_| E_ABORT)?;
+            if kind == METransformNeedInput {
+                self.waiting[0] += 1;
+            } else if kind == METransformHaveOutput {
+                self.waiting[1] += 1;
+            } else if kind == MEError {
+                return Err(E_FAIL.into());
             }
         }
         self.waiting[place] -= 1;

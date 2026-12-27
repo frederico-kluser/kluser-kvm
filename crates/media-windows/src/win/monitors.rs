@@ -31,6 +31,16 @@ pub struct Monitor {
     pub area: Area,
 }
 
+impl Monitor {
+    /// O que o seletor devolveria para ele. Não sai deste módulo: só diz o nome e o tamanho, e o que se captura é
+    /// sempre o que a pessoa escolheu.
+    fn item(&self) -> Result<GraphicsCaptureItem> {
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        // SAFETY: se o monitor já saiu, a chamada falha.
+        unsafe { interop.CreateForMonitor(self.handle) }
+    }
+}
+
 /// Os monitores ligados agora. A thread precisa conhecer o DPI de cada monitor.
 pub fn list() -> Vec<Monitor> {
     unsafe extern "system" fn add(handle: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> BOOL {
@@ -72,9 +82,7 @@ fn area(rect: RECT) -> Area {
 /// título. Nada é capturado para saber isso.
 pub fn offers(monitors: &[Monitor]) -> Vec<Offer> {
     let named = |monitor: &Monitor| {
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        // SAFETY: o monitor foi enumerado agora. Se já saiu, a chamada falha.
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor.handle) }?;
+        let item = monitor.item()?;
         Ok::<_, windows::core::Error>(Offer::Monitor {
             name: item.DisplayName()?.to_string_lossy(),
             size: size(&item)?,

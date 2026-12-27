@@ -18,6 +18,8 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(not(windows))]
+mod absent;
 mod annexb;
 mod bits;
 mod place;
@@ -26,8 +28,15 @@ mod sps;
 #[cfg(windows)]
 mod win;
 
-/// A captura, o codificador e o decodificador deste Windows.
+use std::sync::Arc;
+
+#[cfg(not(windows))]
+use absent::System;
+use kkvm_media::Studio;
 #[cfg(windows)]
-pub fn studio() -> std::sync::Arc<dyn kkvm_media::Studio> {
-    std::sync::Arc::new(win::System)
+use win::System;
+
+/// A captura, o codificador e o decodificador deste computador.
+pub fn studio() -> Arc<dyn Studio> {
+    Arc::new(System)
 }

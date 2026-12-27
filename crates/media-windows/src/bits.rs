@@ -58,7 +58,7 @@ pub struct Writer {
 
 impl Writer {
     pub fn flag(&mut self, bit: bool) {
-        if self.used % 8 == 0 {
+        if self.used.is_multiple_of(8) {
             self.bytes.push(0);
             self.used = 0;
         }

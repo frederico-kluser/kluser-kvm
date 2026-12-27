@@ -37,30 +37,37 @@ pub fn run(reel: &Reel) {
 }
 
 /// O decodificador em uso.
-struct Eyes {
+pub struct Eyes {
     main: Decoder,
-    /// O do processador, enquanto o da placa ainda não provou que abre igual.
+    /// O do processador, enquanto o da placa ainda não provou que abre igual, e quantos quadros faltam.
     check: Option<(Decoder, u32)>,
 }
 
 impl Eyes {
+    /// O da placa, com o do processador ao lado, ou só o do processador.
     fn open() -> Result<Self> {
         let software = Decoder::software()?;
         let card = Gpu::open().ok().filter(|gpu| !gpu.is_software);
         Ok(match card.map(Decoder::hardware) {
-            Some(Ok(hardware)) => Self {
-                main: hardware,
-                check: Some((software, CHECKED)),
-            },
-            _ => Self {
-                main: software,
-                check: None,
-            },
+            Some(Ok(hardware)) => Self::new(hardware, Some(software)),
+            _ => Self::new(software, None),
         })
     }
 
+    pub fn new(main: Decoder, check: Option<Decoder>) -> Self {
+        Self {
+            main,
+            check: check.map(|decoder| (decoder, CHECKED)),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_checking(&self) -> bool {
+        self.check.is_some()
+    }
+
     /// A imagem de um quadro, se ele abre.
-    fn look(&mut self, bytes: &[u8]) -> Option<Picture> {
+    pub fn look(&mut self, bytes: &[u8]) -> Option<Picture> {
         let seen = self.main.open(bytes);
         let Some((mut software, left)) = self.check.take() else {
             return match seen {

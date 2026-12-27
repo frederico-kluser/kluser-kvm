@@ -110,13 +110,7 @@ pub fn end_of(error: &Error) -> End {
 }
 
 /// Mostra o que a pessoa escolher, até alguém encerrar.
-pub fn run(outlet: &Outlet, line: &Line) {
-    if let Err(why) = show(outlet, line) {
-        outlet.end(why);
-    }
-}
-
-fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
+pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
     if !is_possible() {
         return Err(End::Unsupported);
     }

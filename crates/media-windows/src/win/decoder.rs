@@ -103,6 +103,7 @@ impl Decoder {
         })
     }
 
+    #[cfg(test)]
     pub fn is_hardware(&self) -> bool {
         self.gpu.is_some()
     }
@@ -290,7 +291,7 @@ impl Shape {
             && height > 0
             && self.left + width <= self.stride
             && self.top + height <= self.rows
-            && self.rows % 2 == 0
+            && self.rows.is_multiple_of(2)
     }
 }
 

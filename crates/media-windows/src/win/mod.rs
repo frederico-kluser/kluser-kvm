@@ -37,24 +37,9 @@ impl Studio for System {
     }
 
     fn share(&self, format: Format, outlet: Outlet) -> Closer {
-        let line = Arc::new(Line::default());
-        let ending = Ending {
-            outlet: outlet.clone(),
-            line: Arc::clone(&line),
-        };
-        let work = move || {
-            let Ending { outlet, line } = &ending;
-            know_dpi();
-            match format {
-                Format::H264 => share::run(outlet, line),
-                Format::Vp8 => outlet.end(End::Unsupported),
-            }
-        };
-        // Se a thread não nasce, `ending` some aqui mesmo e diz que falhou.
-        let _ = Builder::new().name("tela".into()).spawn(work);
-        Closer::new(move || {
-            outlet.end(End::Cancelled);
-            line.stop();
+        start(outlet, move |outlet, line| match format {
+            Format::H264 => share::show(outlet, line),
+            Format::Vp8 => Err(End::Unsupported),
         })
     }
 
@@ -65,6 +50,30 @@ impl Studio for System {
             let _ = Builder::new().name("imagem".into()).spawn(work);
         }
     }
+}
+
+/// Faz `work` em outra thread, que acaba quando o que volta é descartado.
+fn start(
+    outlet: Outlet,
+    work: impl FnOnce(&Outlet, &Line) -> Result<(), End> + Send + 'static,
+) -> Closer {
+    let line = Arc::new(Line::default());
+    let ending = Ending {
+        outlet: outlet.clone(),
+        line: Arc::clone(&line),
+    };
+    let work = move || {
+        know_dpi();
+        if let Err(why) = work(&ending.outlet, &ending.line) {
+            ending.outlet.end(why);
+        }
+    };
+    // Se a thread não nasce, `ending` some aqui mesmo e diz que falhou.
+    let _ = Builder::new().name("tela".into()).spawn(work);
+    Closer::new(move || {
+        outlet.end(End::Cancelled);
+        line.stop();
+    })
 }
 
 /// O fim de quem mostra, também se a thread entra em pânico.
