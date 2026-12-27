@@ -107,7 +107,7 @@ impl SendInputInjector {
 }
 
 /// Evento de um botão físico: descida, subida, dado e código virtual.
-fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32, u16)> {
+pub fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32, u16)> {
     // `SendInput` fala do botão físico, e o Windows aplica depois a troca escolhida pela pessoa.
     let physical = match (button, swapped) {
         (button::LEFT, true) => button::RIGHT,

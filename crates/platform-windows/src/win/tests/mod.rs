@@ -6,6 +6,7 @@
 
 mod aplicacao;
 mod captura;
+mod fisico;
 mod observacao;
 mod processo;
 
