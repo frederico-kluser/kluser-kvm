@@ -253,11 +253,13 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     let Ok([a, b, other]) = sides.get_disjoint_mut(roles(n)) else {
         unreachable!("três computadores diferentes");
     };
+    // Um endereço digitado antes, onde ninguém mais recebe, leva alguns segundos para sair da lista.
+    a.click("Controlar");
+    a.ask(ToWindow::Miss("Pronto para receber".into()));
     // Metade procura na rede, metade digita o endereço.
     let search = n % 4 < 2;
     if search {
         appear(b, false);
-        a.click("Controlar");
         a.click("Procurar na rede");
     } else {
         find_by_address(a, b, false);
