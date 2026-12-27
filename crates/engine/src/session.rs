@@ -1,0 +1,996 @@
+//! Uma sessão, do pedido ao fim, nos dois papéis.
+//!
+//! Quem decide se a entrada pode passar são a máquina de estados e o processo de entrada, cada um com a própria
+//! guarda. Este módulo só leva os acontecimentos de um para o outro.
+
+use std::future::pending;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use kkvm_identity::{Identity, PeerId};
+use kkvm_ipc::{Beat, Bytes, Ending, Event, Opening, Order, Rehearsal, Waiting};
+use kkvm_lan_signaling::{Client, Expect, Reply, Request, Topic};
+use kkvm_net::{Interface, Wire};
+use kkvm_platform::{Availability, Function, Held, Limitation, Monitor, SessionKind};
+use kkvm_session::{Cause, Effect, Epoch, Event as Step, Grants, Role, State};
+use kkvm_signaling_protocol::{
+    Agreement, AwaitingOffer, Granted, Invited, Inviting, RefusalReason, Reply as Answer, Route,
+    SETUP_LIFETIME, Sdp, SessionId, cancel, is_cancel,
+};
+use kkvm_transport::{Down, LinkEvent};
+use kkvm_wire::{Body, PointerMode, StopReason};
+
+use crate::Failure;
+use crate::core::{Core, Inside};
+use crate::lan::addresses_of;
+use crate::process::Worker;
+use crate::tasks::{Clock, Task};
+use crate::view::{Outcome, SessionView, Stage};
+
+/// Tempo para a conexão direta abrir depois do acordo.
+const CONNECT: Duration = Duration::from_secs(12);
+/// Tempo para a última mensagem sair antes de a conexão fechar.
+const LAST_WORDS: Duration = Duration::from_millis(200);
+/// Tempo para o transporte se despedir.
+const CLOSING: Duration = Duration::from_millis(50);
+/// Depois de encerrar, o processo ainda consome a soltura de teclas que a pessoa segura.
+const TAIL: Duration = Duration::from_secs(12);
+/// Silêncio que mostra um processo travado. O vigia dele mesmo age antes disto.
+const SILENCE: Duration = Duration::from_millis(1_500);
+/// Tempo para outro processo soltar o que o anterior deixou pressionado.
+const RELEASE: Duration = Duration::from_secs(3);
+/// Depois de uma sessão recebida, um clique na fila ainda pode ter vindo de quem controlava.
+const QUARANTINE: Duration = Duration::from_secs(1);
+
+/// Etapa da conversa que abre a sessão.
+enum Talk {
+    /// Quem controla pergunta, em uma tarefa própria. Soltar desiste.
+    Calling { _task: Task },
+    /// Quem recebe ainda não decidiu.
+    Deciding(Invited, Reply),
+    /// Quem recebe autorizou e espera a proposta.
+    Awaiting(AwaitingOffer),
+    /// Nada mais a combinar.
+    Settled,
+}
+
+/// Sessão em andamento.
+pub(crate) struct Session {
+    epoch: Epoch,
+    pub role: Role,
+    peer: PeerId,
+    nickname: String,
+    grants: Grants,
+    pub interface: Interface,
+    talk: Talk,
+    id: Option<SessionId>,
+    address: Option<SocketAddr>,
+    generation: u32,
+    pub wire: Option<Wire>,
+    agent: Option<Worker>,
+    /// O processo de entrada abriu a sessão. Daqui em diante é ele quem a encerra.
+    pub open: bool,
+    /// O processo já encerrou, ou morreu.
+    ended: bool,
+    /// Última vez que o processo falou.
+    heard: Instant,
+    /// Até quando a conexão precisa abrir.
+    setup: Option<Instant>,
+    /// O que está pressionado aqui por ordem do par, caso o processo morra.
+    held: Vec<Held>,
+    rehearsal: Option<Rehearsal>,
+    waiting: Option<Waiting>,
+    mode: PointerMode,
+    limitations: Vec<Limitation>,
+    monitors: (u16, Vec<Monitor>),
+    rtt: Option<Duration>,
+    since: Option<Instant>,
+    failure: Option<Failure>,
+    ending: Option<Ending>,
+}
+
+/// O que chegou a uma sessão.
+pub(crate) enum Incoming {
+    /// Do processo de entrada, ou `None` se ele terminou.
+    Agent(Option<Event>),
+    /// Da conexão.
+    Wire(LinkEvent),
+    /// Quem pediu desistiu antes da decisão.
+    GivenUp,
+}
+
+/// Próximo acontecimento da sessão. Pode ser cancelada sem perder nada.
+pub(crate) async fn next(session: &mut Option<Session>) -> Incoming {
+    let Some(Session {
+        agent,
+        wire,
+        talk,
+        ended,
+        ..
+    }) = session
+    else {
+        return pending().await;
+    };
+    let from_agent = async {
+        match agent {
+            Some(agent) if !*ended => agent.next().await,
+            _ => pending().await,
+        }
+    };
+    let from_wire = async {
+        match wire {
+            Some(wire) => wire.next().await,
+            None => pending().await,
+        }
+    };
+    let given_up = async {
+        match talk {
+            Talk::Deciding(_, reply) => reply.abandoned().await,
+            _ => pending().await,
+        }
+    };
+    tokio::select! {
+        event = from_agent => Incoming::Agent(event),
+        event = from_wire => Incoming::Wire(event),
+        () = given_up => Incoming::GivenUp,
+    }
+}
+
+/// Convite aceito, com o contato ainda aberto para a proposta.
+pub(crate) struct Accepted {
+    client: Client,
+    id: SessionId,
+    granted: Granted,
+}
+
+async fn ask(
+    interface: Interface,
+    addresses: Vec<SocketAddr>,
+    me: Arc<Identity>,
+    peer: PeerId,
+    wants: Grants,
+    clock: Clock,
+) -> Result<Accepted, Failure> {
+    let mut found = Err(Failure::NotFound);
+    for address in addresses {
+        match Client::connect(&interface, address, &me, Expect::Peer(peer)).await {
+            Ok(client) => {
+                found = Ok(client);
+                break;
+            }
+            // O primeiro endereço é o mais provável, então o erro dele é o que mais explica.
+            Err(error) if found == Err(Failure::NotFound) => found = Err(error.into()),
+            Err(_) => {}
+        }
+    }
+    let mut client = found?;
+    let (inviting, invite) = Inviting::new(&me, peer, wants, Route::LanOnly, clock.now())?;
+    let id = inviting.session();
+    let answer = client.ask(Topic::Invite, invite).await?;
+    match inviting.reply(&me, &answer, clock.now())? {
+        Answer::Granted(granted) => Ok(Accepted {
+            client,
+            id,
+            granted,
+        }),
+        Answer::Refused(reason) => Err(Failure::Refused(reason)),
+    }
+}
+
+async fn propose(
+    mut client: Client,
+    granted: Granted,
+    interface: Interface,
+    me: Arc<Identity>,
+    generation: u32,
+    clock: Clock,
+) -> Result<(Agreement, Wire), Failure> {
+    let (proposal, sdp) = Wire::offer(&interface, granted.grants().video)?;
+    let (offering, offer) = granted.offer(&me, generation, Sdp(sdp))?;
+    let answer = client.ask(Topic::Offer, offer).await?;
+    let agreement = offering.answer(&me, &answer, clock.now())?;
+    let wire = proposal.accept(&agreement.remote.0)?;
+    Ok((agreement, wire))
+}
+
+impl Core {
+    fn new_session(
+        &self,
+        epoch: Epoch,
+        role: Role,
+        peer: PeerId,
+        grants: Grants,
+        interface: Interface,
+        talk: Talk,
+    ) -> Session {
+        let nickname = self.peers.get(&peer).map(|p| p.nickname.clone());
+        Session {
+            epoch,
+            role,
+            peer,
+            nickname: nickname.unwrap_or_default(),
+            grants,
+            interface,
+            talk,
+            id: None,
+            address: None,
+            generation: 0,
+            wire: None,
+            agent: None,
+            open: false,
+            ended: false,
+            heard: Instant::now(),
+            setup: None,
+            held: Vec::new(),
+            rehearsal: None,
+            waiting: None,
+            mode: PointerMode::Relative,
+            limitations: Vec::new(),
+            monitors: (0, Vec::new()),
+            rtt: None,
+            since: None,
+            failure: None,
+            ending: None,
+        }
+    }
+
+    pub(crate) fn session_view(&self) -> Option<SessionView> {
+        let session = self.session.as_ref()?;
+        let stage = match (self.machine.state(), session.role) {
+            (State::Local, _) => return None,
+            (State::Validating, Role::Controller) => Stage::Asking,
+            (State::Validating, Role::Receiver) => Stage::Invited,
+            (State::Ready, _) if !session.open => Stage::Connecting,
+            (State::Ready, _) => Stage::Ready,
+            (State::Armed, _) => Stage::Arming,
+            (State::Active, _) => Stage::Active,
+            (State::Leaving, _) => Stage::Leaving,
+        };
+        Some(SessionView {
+            role: session.role,
+            peer: session.peer,
+            nickname: session.nickname.clone(),
+            stage,
+            grants: session.grants,
+            proven: self.machine.view().session.is_some_and(|s| s.exit_proven),
+            rehearsal: session.rehearsal,
+            waiting: session.waiting,
+            mode: session.mode,
+            limitations: session.limitations.clone(),
+            monitors: session.monitors.clone(),
+            rtt: session.rtt,
+            until: self.machine.next_deadline().map(|at| self.clock.at(at)),
+            since: session.since,
+        })
+    }
+
+    /// Se quem controla este computador pode estar por trás de um clique na janela.
+    pub(crate) fn has_remote_hands(&self) -> bool {
+        let receiving = |s: &Session| s.role == Role::Receiver && s.open;
+        self.session.as_ref().is_some_and(receiving)
+            || self.quarantine.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Começa uma sessão na máquina de estados, se nenhuma existir.
+    fn begin(&mut self, role: Role, peer: PeerId) -> Option<Epoch> {
+        let now = self.clock.mono();
+        let effects = self.machine.handle(now, Step::Begin { role, peer });
+        effects.iter().find_map(|effect| match effect {
+            Effect::Validate { epoch, .. } => Some(*epoch),
+            _ => None,
+        })
+    }
+
+    /// Pede para controlar um par.
+    pub(crate) fn connect(&mut self, peer: PeerId, at: Option<SocketAddr>, video: bool) {
+        if self.session.is_some() || self.is_meeting() || self.peers.get(&peer).is_none() {
+            return;
+        }
+        let Some(interface) = self.network() else {
+            return self.problem(Failure::NoNetwork);
+        };
+        let addresses = match at {
+            Some(address) => vec![address],
+            None => addresses_of(&peer, &self.peers, self.search.as_ref()),
+        };
+        if addresses.is_empty() {
+            return self.problem(Failure::NotFound);
+        }
+        let Some(epoch) = self.begin(Role::Controller, peer) else {
+            return;
+        };
+        self.notice = None;
+        self.outcome = None;
+        let wants = Grants { input: true, video };
+        let me = Arc::clone(&self.me);
+        let asking = ask(interface.clone(), addresses, me, peer, wants, self.clock);
+        let inside = self.inside.clone();
+        let task = Task::spawn(async move {
+            let _ = inside.send(Inside::Answered(epoch, asking.await));
+        });
+        let talk = Talk::Calling { _task: task };
+        self.session =
+            Some(self.new_session(epoch, Role::Controller, peer, wants, interface, talk));
+    }
+
+    fn session_of(&mut self, epoch: Epoch) -> Option<&mut Session> {
+        self.session.as_mut().filter(|s| s.epoch == epoch)
+    }
+
+    /// O par respondeu ao convite, ou o contato falhou.
+    pub(crate) fn answered(&mut self, epoch: Epoch, answer: Result<Accepted, Failure>) {
+        if self.session_of(epoch).is_none() {
+            return;
+        }
+        let accepted = match answer {
+            Ok(accepted) => accepted,
+            Err(failure @ Failure::Refused(_)) => return self.stop(Cause::Refused, Some(failure)),
+            Err(failure) => return self.stop(Cause::LinkLost, Some(failure)),
+        };
+        let Accepted {
+            client,
+            id,
+            granted,
+        } = accepted;
+        let grants = granted.grants();
+        if let Some(session) = self.session_of(epoch) {
+            session.id = Some(id);
+            session.address = Some(client.address());
+            // Só uma pista para a próxima vez: não gravar não atrapalha esta sessão.
+            let _ = self.peers.set_hint(&client.peer(), client.address());
+        }
+        if !self.authorize(epoch, grants) {
+            return;
+        }
+        let (me, clock) = (Arc::clone(&self.me), self.clock);
+        let inside = self.inside.clone();
+        if let Some(session) = self.session_of(epoch) {
+            let interface = session.interface.clone();
+            let proposing = propose(client, granted, interface, me, epoch.get(), clock);
+            session.talk = Talk::Calling {
+                _task: Task::spawn(async move {
+                    let _ = inside.send(Inside::Agreed(epoch, proposing.await));
+                }),
+            };
+        }
+    }
+
+    /// As duas pontas combinaram a conexão.
+    pub(crate) fn agreed(&mut self, epoch: Epoch, result: Result<(Agreement, Wire), Failure>) {
+        let Some(session) = self.session_of(epoch) else {
+            return;
+        };
+        match result {
+            Ok((agreement, wire)) => session.connect(&agreement, wire),
+            Err(failure) => self.stop(Cause::LinkLost, Some(failure)),
+        }
+    }
+
+    /// Um par pede para controlar este computador.
+    pub(crate) fn invited(&mut self, request: Request) {
+        let Some(interface) = self.reception.as_ref().map(|r| r.interface().clone()) else {
+            return;
+        };
+        let now = self.clock.now();
+        let trusted = |id: &PeerId| self.peers.get(id).is_some();
+        let invited = match Invited::open(&self.me, &request.body, trusted, &mut self.seen, now) {
+            Ok(i) if i.peer() == request.from && i.route() == Route::LanOnly => i,
+            // De outra chave que não a provada na conexão, ou por um caminho que não é este.
+            Ok(_) => return,
+            Err(error) => return self.problem(error.into()),
+        };
+        let peer = invited.peer();
+        let epoch = match self.is_meeting() {
+            true => None,
+            false => self.begin(Role::Receiver, peer),
+        };
+        let Some(epoch) = epoch else {
+            let refusal = invited.refuse(&self.me, RefusalReason::Busy);
+            return request.reply.send(refusal);
+        };
+        self.notice = None;
+        self.outcome = None;
+        if let Some(reception) = &mut self.reception {
+            reception.hide();
+        }
+        let (id, wants) = (invited.session(), invited.wants());
+        let talk = Talk::Deciding(invited, request.reply);
+        let mut session = self.new_session(epoch, Role::Receiver, peer, wants, interface, talk);
+        session.id = Some(id);
+        self.session = Some(session);
+    }
+
+    /// Se o sistema já disse que não aceita entrada deste programa.
+    fn cannot_receive(&self) -> bool {
+        let check = |a: &crate::Abilities| {
+            a.list.iter().any(|c| {
+                c.function == Function::Receive
+                    && matches!(
+                        c.availability,
+                        Availability::Unavailable(_) | Availability::Denied | Availability::Revoked
+                    )
+            })
+        };
+        self.abilities.as_ref().is_some_and(check)
+    }
+
+    /// Resposta da pessoa daqui a um pedido.
+    pub(crate) fn decide(&mut self, grants: Option<Grants>) {
+        let deciding = |s: &Session| matches!(s.talk, Talk::Deciding(..));
+        if !self.session.as_ref().is_some_and(deciding) {
+            return;
+        }
+        let Some(grants) = grants.filter(|g| g.input) else {
+            return self.stop(Cause::Refused, None);
+        };
+        if self.cannot_receive() {
+            return self.stop(Cause::DeviceLost, Some(Failure::CannotReceive));
+        }
+        // Antes de responder: sem o processo de entrada não há o que autorizar.
+        if !self.start_agent() {
+            return;
+        }
+        let now = self.clock.now();
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let epoch = session.epoch;
+        let grants = Grants {
+            input: true,
+            video: grants.video && session.grants.video,
+        };
+        let Talk::Deciding(invited, reply) = std::mem::replace(&mut session.talk, Talk::Settled)
+        else {
+            return;
+        };
+        match invited.grant(&self.me, grants, now) {
+            Ok((awaiting, bytes)) => {
+                reply.send(bytes);
+                session.talk = Talk::Awaiting(awaiting);
+                self.authorize(epoch, grants);
+            }
+            Err(error) => self.stop(Cause::Expired, Some(error.into())),
+        }
+    }
+
+    fn start_agent(&mut self) -> bool {
+        match Worker::start(&*self.launcher) {
+            Ok(agent) => {
+                if let Some(session) = &mut self.session {
+                    session.agent = Some(agent);
+                }
+                true
+            }
+            Err(_) => {
+                self.stop(Cause::ProcessLost, Some(Failure::NoAgent));
+                false
+            }
+        }
+    }
+
+    /// Registra a autorização. Devolve falso se a sessão acabou aqui.
+    fn authorize(&mut self, epoch: Epoch, grants: Grants) -> bool {
+        let missing = |s: &Session| s.agent.is_none();
+        if self.session.as_ref().is_some_and(missing) && !self.start_agent() {
+            return false;
+        }
+        if let Some(session) = &mut self.session {
+            session.grants = grants;
+            session.setup = Some(Instant::now() + SETUP_LIFETIME);
+        }
+        self.drive(&[Step::Authorized {
+            epoch,
+            grants,
+            lease: None,
+        }]);
+        self.machine.state() == State::Ready
+    }
+
+    /// Quem controla propõe a conexão.
+    pub(crate) fn offered(&mut self, request: Request) {
+        let now = self.clock.now();
+        let Some(session) = self.session.as_mut().filter(|s| s.peer == request.from) else {
+            return;
+        };
+        let awaiting = match std::mem::replace(&mut session.talk, Talk::Settled) {
+            Talk::Awaiting(awaiting) => awaiting,
+            other => {
+                session.talk = other;
+                return;
+            }
+        };
+        let video = session.grants.video;
+        let answered = (|| {
+            let offered = awaiting.offer(&self.me, &request.body, now)?;
+            let remote = &offered.agreement().remote.0;
+            let (wire, sdp) = Wire::answer(&session.interface, video, remote)?;
+            let (agreement, bytes) = offered.answer(&self.me, Sdp(sdp))?;
+            Ok::<_, Failure>((agreement, wire, bytes))
+        })();
+        match answered {
+            Ok((agreement, wire, bytes)) => {
+                request.reply.send(bytes);
+                session.connect(&agreement, wire);
+            }
+            Err(failure) => self.stop(Cause::Protocol, Some(failure)),
+        }
+    }
+
+    /// Quem pediu desistiu depois de autorizado.
+    pub(crate) fn cancelled(&mut self, request: Request) {
+        let valid = self.session.as_ref().is_some_and(|s| {
+            let signed = |id| is_cancel(&self.me, &s.peer, id, &request.body);
+            !s.open && s.role == Role::Receiver && s.peer == request.from && s.id.is_some_and(signed)
+        });
+        if valid {
+            request.reply.send(Vec::new());
+            self.stop(Cause::PeerStop, None);
+        }
+    }
+
+    pub(crate) fn incoming(&mut self, incoming: Incoming) {
+        match incoming {
+            Incoming::Agent(Some(event)) => self.agent_says(event),
+            Incoming::Agent(None) => {
+                self.lose_agent();
+                self.stop(Cause::ProcessLost, None);
+            }
+            Incoming::Wire(LinkEvent::Packet(lane, bytes)) => {
+                if let Some(session) = &mut self.session {
+                    session.order(Order::Packet(lane, Bytes(bytes)));
+                }
+            }
+            Incoming::Wire(LinkEvent::Up) => self.connected(),
+            Incoming::Wire(LinkEvent::Down(down)) => self.disconnected(down),
+            Incoming::GivenUp => self.stop(Cause::PeerStop, None),
+        }
+    }
+
+    fn connected(&mut self) {
+        let key = self.settings.exit_key;
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let epoch = session.epoch;
+        session.open = true;
+        session.setup = None;
+        session.heard = Instant::now();
+        session.order(Order::Open(Opening {
+            role: session.role,
+            generation: session.generation,
+            key,
+        }));
+        // Ninguém mais precisa encontrar este computador, nem ele aos outros.
+        self.reception = None;
+        self.search = None;
+        self.drive(&[Step::TransportUp { epoch }]);
+        self.beat();
+    }
+
+    fn disconnected(&mut self, down: Down) {
+        let open = self.session.as_ref().is_some_and(|s| s.open);
+        let cause = match down {
+            Down::Remote => Cause::PeerStop,
+            Down::ExtraChannel | Down::Malformed => Cause::Protocol,
+            _ => Cause::LinkLost,
+        };
+        let failure = (!open && cause == Cause::LinkLost).then_some(Failure::NoDirectPath);
+        self.stop(cause, failure);
+    }
+
+    fn agent_says(&mut self, event: Event) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session.heard = Instant::now();
+        let epoch = session.epoch;
+        match event {
+            // O caminho quente: nada além de repassar.
+            Event::Packet(lane, bytes) => {
+                if let Some(wire) = &mut session.wire {
+                    // Uma recusa vem seguida do fim da conexão, que é tratado lá.
+                    let _ = wire.send(lane, &bytes.0);
+                }
+                return;
+            }
+            Event::Holding(held, down) => {
+                session.held.retain(|h| *h != held);
+                if down {
+                    session.held.push(held);
+                }
+                return;
+            }
+            Event::Alive(_, micros) => {
+                let rtt = (micros > 0).then(|| Duration::from_micros(micros.into()));
+                if self.rtt_shown.elapsed() < Duration::from_millis(500) || rtt == session.rtt {
+                    return;
+                }
+                session.rtt = rtt;
+                self.rtt_shown = Instant::now();
+            }
+            Event::Prepared(limitations) => {
+                session.limitations = limitations;
+                if session.role == Role::Receiver {
+                    // A pessoa daqui aceitou com um clique físico e já tem como parar. Não falta decidir nada.
+                    session.order(Order::Admit);
+                    self.drive(&[Step::ExitProven { epoch }]);
+                }
+            }
+            Event::Rehearsal(step) => {
+                session.rehearsal = Some(step);
+                if step == Rehearsal::Proven {
+                    self.drive(&[Step::ExitProven { epoch }]);
+                }
+            }
+            Event::Waiting(what) => session.waiting = Some(what),
+            Event::Active => self.activated(epoch),
+            Event::Heard(Body::Geometry {
+                geometry,
+                count,
+                monitor,
+            }) => {
+                let (current, monitors) = &mut session.monitors;
+                if *current != geometry || monitors.len() >= count.into() {
+                    *current = geometry;
+                    monitors.clear();
+                }
+                monitors.push(monitor);
+            }
+            Event::Heard(_) | Event::Cursor(..) | Event::Capabilities(..) => return,
+            Event::Ended(ending) => {
+                session.ended = true;
+                session.ending = Some(ending);
+                session.held.clear();
+                self.stop(cause_of(&ending), None);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// O processo de entrada admitiu a entrada. Se a máquina não concorda, ela vence.
+    fn activated(&mut self, epoch: Epoch) {
+        let ready = Step::DeviceReady {
+            epoch,
+            neutral: true,
+        };
+        match self.session.as_ref().map(|s| s.role) {
+            // Em quem recebe, quem pede para começar é o par, dentro do que a pessoa já aceitou.
+            Some(Role::Receiver) => self.drive(&[Step::Arm, ready]),
+            _ => self.drive(&[ready]),
+        }
+        if self.machine.state() != State::Active {
+            return self.stop(Cause::Protocol, None);
+        }
+        if let Some(session) = &mut self.session {
+            session.waiting = None;
+            session.since = Some(Instant::now());
+        }
+    }
+
+    pub(crate) fn order_agent(&mut self, order: Order) {
+        if let Some(session) = self.session.as_mut().filter(|s| s.open) {
+            session.order(order);
+        }
+    }
+
+    /// Ensaia a tecla de saída.
+    pub(crate) fn rehearse(&mut self) {
+        let waiting = |s: &Session| s.open && s.role == Role::Controller;
+        if self.machine.state() == State::Ready && self.session.as_ref().is_some_and(waiting) {
+            self.order_agent(Order::Rehearse);
+        }
+    }
+
+    /// Começa a controlar. Sem conexão ou sem ensaio, nada acontece.
+    pub(crate) fn arm(&mut self, mode: PointerMode) {
+        let controls = |s: &Session| s.role == Role::Controller;
+        if !self.session.as_ref().is_some_and(controls) || !self.focused {
+            return;
+        }
+        let effects = self.machine.handle(self.clock.mono(), Step::Arm);
+        let starts = |e: &Effect| matches!(e, Effect::StartDevice { .. });
+        if effects.iter().any(starts) {
+            if let Some(session) = &mut self.session {
+                session.mode = mode;
+            }
+            self.order_agent(Order::Arm(mode));
+        }
+        self.carry_out(&effects);
+    }
+
+    /// A pessoa daqui encerra.
+    pub(crate) fn stop_here(&mut self) {
+        let cause = match self.machine.state() {
+            State::Active => Cause::LocalStop,
+            _ => Cause::Cancelled,
+        };
+        self.stop(cause, None);
+    }
+
+    /// A janela saiu da frente ou deixou de ser vista.
+    pub(crate) fn window(&mut self, focused: bool, visible: bool) {
+        self.focused = focused;
+        let captures = |s: &Session| s.role == Role::Controller;
+        let controlling = self.session.as_ref().is_some_and(captures)
+            && matches!(self.machine.state(), State::Armed | State::Active);
+        // Ali o sistema entrega a entrada ao programa e tira o foco da janela como parte da captura.
+        let expected = self.abilities.as_ref().is_some_and(|a| {
+            matches!(a.session, SessionKind::Wayland | SessionKind::X11)
+        });
+        if controlling && (!visible || (!focused && !expected)) {
+            self.stop(Cause::DesktopChanged, Some(Failure::WindowLost));
+        }
+    }
+
+    /// Encerra. Vale em qualquer etapa, e a primeira causa é a que fica.
+    pub(crate) fn stop(&mut self, cause: Cause, failure: Option<Failure>) {
+        if self.machine.state() != State::Leaving
+            && let Some(session) = &mut self.session
+        {
+            session.failure = failure;
+        }
+        self.drive(&[Step::Stop(cause)]);
+    }
+
+    /// Entrega acontecimentos à máquina e executa o que ela manda, na ordem.
+    fn drive(&mut self, steps: &[Step]) {
+        let effects = self.machine.handle_batch(self.clock.mono(), steps);
+        self.carry_out(&effects);
+    }
+
+    fn carry_out(&mut self, effects: &[Effect]) {
+        self.dirty |= !effects.is_empty();
+        let cause = effects.iter().find_map(|effect| match effect {
+            Effect::NotifyPeer { cause, .. } => Some(*cause),
+            _ => None,
+        });
+        for effect in effects {
+            match effect {
+                Effect::CloseAdmission { .. } => self.close_admission(cause),
+                Effect::NotifyPeer { cause, .. } => self.tell_peer(*cause),
+                Effect::KillAgent { .. } => self.lose_agent(),
+                Effect::Ended { cause, .. } => self.finish(*cause),
+                // O processo de entrada devolve o uso local por conta própria, e a conexão só fecha depois das
+                // últimas palavras dele.
+                Effect::ReleaseDevice { .. }
+                | Effect::CloseTransport { .. }
+                | Effect::StopVideo { .. } => {}
+                // Tratados por quem os provocou.
+                Effect::Validate { .. }
+                | Effect::OpenTransport { .. }
+                | Effect::StartDevice { .. }
+                | Effect::AdmitInput { .. }
+                | Effect::Busy { .. } => {}
+            }
+        }
+        // Sem um processo a esperar, a limpeza já acabou.
+        if self.machine.state() == State::Leaving
+            && let Some(session) = &self.session
+            && (!session.open || session.ended)
+        {
+            let epoch = session.epoch;
+            self.drive(&[Step::Cleaned { epoch }]);
+        }
+    }
+
+    fn close_admission(&mut self, cause: Option<Cause>) {
+        if let Some(session) = &mut self.session
+            && session.open
+            && !session.ended
+        {
+            let reason = reason_of(cause.unwrap_or(Cause::LocalStop), session.role);
+            session.order(Order::Stop(reason));
+        }
+    }
+
+    /// Avisa o par enquanto o processo de entrada ainda não abriu a sessão. Depois disso, é ele quem avisa.
+    fn tell_peer(&mut self, cause: Cause) {
+        let Some(session) = self.session.as_mut().filter(|s| !s.open) else {
+            return;
+        };
+        match std::mem::replace(&mut session.talk, Talk::Settled) {
+            Talk::Deciding(invited, reply) => {
+                let reason = match cause {
+                    Cause::Expired => RefusalReason::TimedOut,
+                    Cause::DeviceLost | Cause::ProcessLost => RefusalReason::Unable,
+                    _ => RefusalReason::Declined,
+                };
+                reply.send(invited.refuse(&self.me, reason));
+            }
+            Talk::Calling { .. } | Talk::Settled if session.role == Role::Controller => {
+                // Só com o convite já aceito: antes, desligar basta.
+                let (Some(id), Some(address)) = (session.id, session.address) else {
+                    return;
+                };
+                let (peer, interface) = (session.peer, session.interface.clone());
+                let me = Arc::clone(&self.me);
+                self.farewells.spawn_local(async move {
+                    let telling = async {
+                        let expect = Expect::Peer(peer);
+                        let mut client = Client::connect(&interface, address, &me, expect).await?;
+                        client.ask(Topic::Cancel, cancel(&me, peer, id)).await
+                    };
+                    let _ = tokio::time::timeout(Duration::from_secs(2), telling).await;
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// O processo de entrada morreu ou travou. O que ele deixou pressionado aqui, outro solta.
+    fn lose_agent(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session.ended = true;
+        if let Some(mut agent) = session.agent.take() {
+            agent.kill();
+        }
+        let held = std::mem::take(&mut session.held);
+        if !held.is_empty() {
+            self.release(held);
+        }
+    }
+
+    fn release(&mut self, held: Vec<Held>) {
+        let count = held.len() as u32;
+        let inside = self.inside.clone();
+        let Ok(mut agent) = Worker::start(&*self.launcher) else {
+            let _ = inside.send(Inside::Released(count));
+            return;
+        };
+        agent.send(Order::Release(held));
+        self.farewells.spawn_local(async move {
+            let releasing = async {
+                loop {
+                    match agent.next().await {
+                        Some(Event::Ended(ending)) => return ending.failed,
+                        Some(_) => {}
+                        None => return count,
+                    }
+                }
+            };
+            let stuck = tokio::time::timeout(RELEASE, releasing).await;
+            let _ = inside.send(Inside::Released(stuck.unwrap_or(count)));
+        });
+    }
+
+    fn finish(&mut self, cause: Cause) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        if session.role == Role::Receiver && session.open {
+            self.quarantine = Some(Instant::now() + QUARANTINE);
+        }
+        self.outcome = Some(Outcome {
+            role: session.role,
+            nickname: session.nickname,
+            started: session.since.is_some(),
+            cause,
+            failure: session.failure,
+            ending: session.ending,
+        });
+        if let Some(wire) = session.wire {
+            self.farewells.spawn_local(say_last(wire));
+        }
+        if let Some(agent) = session.agent {
+            tokio::task::spawn_local(see_off(agent));
+        }
+        self.dirty = true;
+    }
+
+    /// Prova ao processo de entrada que o painel continua andando.
+    fn beat(&mut self) {
+        self.turns = self.turns.wrapping_add(1);
+        let beat = Beat {
+            interface: self.beats.load(std::sync::atomic::Ordering::Relaxed),
+            network: self.turns,
+        };
+        self.order_agent(Order::Alive(beat));
+    }
+
+    /// Cobra os prazos.
+    pub(crate) fn check_session(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let running = session.open && !session.ended;
+        if running && session.heard.elapsed() > SILENCE {
+            self.lose_agent();
+            return self.stop(Cause::ProcessLost, None);
+        }
+        if session.setup.is_some_and(|until| Instant::now() >= until) {
+            // O contato por TCP deu certo. Se já havia conexão a abrir, foi o UDP que não passou.
+            let failure = match session.wire {
+                Some(_) => Failure::NoDirectPath,
+                None => Failure::Refused(RefusalReason::TimedOut),
+            };
+            return self.stop(Cause::LinkLost, Some(failure));
+        }
+        if running {
+            self.beat();
+        }
+        self.drive(&[Step::Tick]);
+    }
+}
+
+impl Session {
+    pub fn is_with(&self, peer: &PeerId) -> bool {
+        self.peer == *peer
+    }
+
+    fn connect(&mut self, agreement: &Agreement, wire: Wire) {
+        self.talk = Talk::Settled;
+        self.generation = agreement.generation;
+        self.wire = Some(wire);
+        self.setup = Some(Instant::now() + CONNECT);
+    }
+
+    fn order(&mut self, order: Order) {
+        if let Some(agent) = self.agent.as_mut().filter(|_| !self.ended)
+            && !agent.send(order)
+        {
+            // Não lê o que mandamos. Derrubar faz o sistema devolver o teclado e o mouse, e o fim dele chega
+            // como qualquer outro.
+            agent.kill();
+        }
+    }
+}
+
+/// Mantém a conexão o bastante para a última mensagem chegar, e fecha.
+async fn say_last(mut wire: Wire) {
+    let talking = async { while !matches!(wire.next().await, LinkEvent::Down(_)) {} };
+    if tokio::time::timeout(LAST_WORDS, talking).await.is_ok() {
+        return;
+    }
+    wire.close();
+    let _ = tokio::time::timeout(CLOSING, wire.next()).await;
+}
+
+/// Espera o processo terminar sozinho.
+async fn see_off(mut agent: Worker) {
+    let ending = async { while agent.next().await.is_some() {} };
+    if tokio::time::timeout(TAIL, ending).await.is_err() {
+        agent.kill();
+    }
+}
+
+/// Causa registrada quando foi o processo de entrada que encerrou.
+fn cause_of(ending: &Ending) -> Cause {
+    if ending.by_peer {
+        return Cause::PeerStop;
+    }
+    match ending.reason {
+        StopReason::ControllerExit | StopReason::ReceiverStop => Cause::LocalStop,
+        StopReason::Revoked => Cause::Revoked,
+        StopReason::Timeout | StopReason::Overload => Cause::LinkLost,
+        StopReason::CaptureLost | StopReason::InjectionLost => Cause::DeviceLost,
+        StopReason::SessionChanged => Cause::DesktopChanged,
+        StopReason::LocalConflict => Cause::LocalConflict,
+        StopReason::ProcessLost => Cause::ProcessLost,
+        StopReason::Protocol | StopReason::Incompatible => Cause::Protocol,
+    }
+}
+
+/// Motivo que o par recebe quando a decisão é deste lado.
+fn reason_of(cause: Cause, role: Role) -> StopReason {
+    match (cause, role) {
+        (Cause::Revoked, _) => StopReason::Revoked,
+        (Cause::Expired | Cause::LeaseExpired | Cause::LinkLost | Cause::PeerStop, _) => {
+            StopReason::Timeout
+        }
+        (Cause::DeviceLost, Role::Controller) => StopReason::CaptureLost,
+        (Cause::DeviceLost | Cause::VideoLost, _) => StopReason::InjectionLost,
+        (Cause::DesktopChanged, _) => StopReason::SessionChanged,
+        (Cause::ProcessLost, _) => StopReason::ProcessLost,
+        (Cause::Protocol, _) => StopReason::Protocol,
+        (Cause::LocalConflict, _) => StopReason::LocalConflict,
+        (Cause::LocalStop | Cause::Cancelled | Cause::Refused, Role::Controller) => {
+            StopReason::ControllerExit
+        }
+        (Cause::LocalStop | Cause::Cancelled | Cause::Refused, Role::Receiver) => {
+            StopReason::ReceiverStop
+        }
+    }
+}

@@ -1,0 +1,258 @@
+//! O que este computador mostra e vê na rede local.
+
+use std::future::pending;
+use std::net::{IpAddr, SocketAddr};
+use std::time::Instant;
+
+use kkvm_discovery::{Announcement, Browser, Found, LIFETIME, Sighting};
+use kkvm_identity::Identity;
+use kkvm_lan_signaling::{Admission, Client, Host, LanError, Request};
+use kkvm_net::Interface;
+use kkvm_pairing::TrustStore;
+use kkvm_session::PeerId;
+
+use crate::Failure;
+use crate::tasks::Task;
+use crate::view::{Computer, Standing};
+
+/// Recepção aberta: porta e anúncio, por tempo limitado.
+pub(crate) struct Reception {
+    host: Host,
+    interface: Interface,
+    admission: Admission,
+    announcement: Option<Announcement>,
+    pub pairing: bool,
+    pub until: Instant,
+}
+
+impl Reception {
+    /// Abre a porta e anuncia. Sem anúncio a recepção continua valendo, e o outro lado digita o endereço.
+    pub fn open(
+        interface: &Interface,
+        port: u16,
+        me: &Identity,
+        peers: &TrustStore,
+        nickname: &str,
+        pairing: bool,
+    ) -> Result<(Self, Option<Failure>), Failure> {
+        let admission = Admission::only(peers.iter().map(|p| p.id));
+        admission.set_pairing(pairing);
+        let host = Host::open(interface, port, me, admission.clone())
+            .map_err(|e| Failure::Other(format!("Não foi possível abrir a recepção: {e}.")))?;
+        let port = host.addresses()[0].port();
+        let (announcement, trouble) =
+            match Announcement::start(interface, nickname, port, pairing) {
+                Ok(announcement) => (Some(announcement), None),
+                Err(error) => (None, Some(error.into())),
+            };
+        let reception = Self {
+            host,
+            interface: interface.clone(),
+            admission,
+            announcement,
+            pairing,
+            until: Instant::now() + LIFETIME,
+        };
+        Ok((reception, trouble))
+    }
+
+    pub fn addresses(&self) -> &[SocketAddr] {
+        self.host.addresses()
+    }
+
+    pub fn interface(&self) -> &Interface {
+        &self.interface
+    }
+
+    /// Atualiza quem pode falar com este computador.
+    pub fn trust(&self, peers: &TrustStore) {
+        self.admission.set_peers(peers.iter().map(|p| p.id));
+    }
+
+    /// Alguém já pediu: não é mais preciso ser encontrado.
+    pub fn hide(&mut self) {
+        self.announcement = None;
+    }
+}
+
+/// Próximo pedido de outro computador.
+pub(crate) async fn request(reception: &mut Option<Reception>) -> Request {
+    match reception {
+        Some(reception) => match reception.host.next().await {
+            Some(request) => request,
+            None => pending().await,
+        },
+        None => pending().await,
+    }
+}
+
+/// Quem é um computador anunciado.
+enum Who {
+    /// Perguntando.
+    Asking,
+    /// Provou ter esta chave.
+    Proved(PeerId),
+    /// Anunciou e não respondeu.
+    Silent(LanError),
+}
+
+struct Spotted {
+    found: Found,
+    who: Who,
+    /// Pergunta em andamento, que termina se o anúncio sumir.
+    _asking: Option<Task>,
+}
+
+/// Procura em andamento.
+pub(crate) struct Search {
+    browser: Browser,
+    interface: Interface,
+    spotted: Vec<Spotted>,
+}
+
+impl Search {
+    pub fn start(interface: &Interface) -> Result<Self, Failure> {
+        Ok(Self {
+            browser: Browser::start(interface)?,
+            interface: interface.clone(),
+            spotted: Vec::new(),
+        })
+    }
+
+    pub fn interface(&self) -> &Interface {
+        &self.interface
+    }
+
+    /// Anota o que mudou. `ask` começa a perguntar quem está em uma lista de endereços.
+    pub fn note(&mut self, sighting: Sighting, ask: impl FnOnce(&Found) -> Task) {
+        match sighting {
+            Sighting::Lost(instance) => self.spotted.retain(|s| s.found.instance != instance),
+            Sighting::Found(found) => {
+                let known = self
+                    .spotted
+                    .iter_mut()
+                    .find(|s| s.found.instance == found.instance);
+                if let Some(spotted) = known
+                    && spotted.found.addresses == found.addresses
+                {
+                    // Só o nome ou o modo mudou. Quem está lá é o mesmo.
+                    spotted.found = found;
+                    return;
+                }
+                self.spotted.retain(|s| s.found.instance != found.instance);
+                let asking = found.compatible.then(|| ask(&found));
+                self.spotted.push(Spotted {
+                    found,
+                    who: Who::Asking,
+                    _asking: asking,
+                });
+            }
+        }
+    }
+
+    pub fn identified(&mut self, instance: &str, who: Result<PeerId, LanError>) {
+        if let Some(spotted) = self
+            .spotted
+            .iter_mut()
+            .find(|s| s.found.instance == instance)
+        {
+            spotted.who = match who {
+                Ok(peer) => Who::Proved(peer),
+                Err(error) => Who::Silent(error),
+            };
+        }
+    }
+
+    /// Onde um par foi visto.
+    fn at(&self, peer: &PeerId) -> Option<&Found> {
+        self.spotted
+            .iter()
+            .find(|s| matches!(&s.who, Who::Proved(id) if id == peer))
+            .map(|s| &s.found)
+    }
+}
+
+/// Próxima mudança na rede.
+pub(crate) async fn sighting(search: &mut Option<Search>) -> Sighting {
+    match search {
+        Some(search) => search.browser.next().await,
+        None => pending().await,
+    }
+}
+
+/// Pergunta quem atende em algum destes endereços, sem dizer quem pergunta.
+pub(crate) async fn identify(
+    interface: Interface,
+    addresses: Vec<SocketAddr>,
+) -> Result<PeerId, LanError> {
+    let mut first = None;
+    for address in addresses {
+        match Client::identify(&interface, address).await {
+            Ok(peer) => return Ok(peer),
+            Err(error) => first = first.or(Some(error)),
+        }
+    }
+    Err(first.unwrap_or(LanError::NoAnswer))
+}
+
+/// Onde procurar um par: onde foi visto agora ou, se não foi, no último endereço conhecido.
+pub(crate) fn addresses_of(
+    peer: &PeerId,
+    peers: &TrustStore,
+    search: Option<&Search>,
+) -> Vec<SocketAddr> {
+    match search.and_then(|s| s.at(peer)) {
+        Some(found) => found.addresses.clone(),
+        None => peers.get(peer).and_then(|p| p.hint).into_iter().collect(),
+    }
+}
+
+/// Lista para a tela: primeiro os pareados, depois quem mais apareceu.
+pub(crate) fn computers(me: &PeerId, peers: &TrustStore, search: Option<&Search>) -> Vec<Computer> {
+    let known = peers.iter().map(|peer| {
+        let seen = search.and_then(|s| s.at(&peer.id));
+        Computer {
+            peer: Some(peer.id),
+            nickname: peer.nickname.clone(),
+            short_id: Some(kkvm_pairing::short_id(&peer.id)),
+            address: seen
+                .and_then(|f| f.addresses.first().copied())
+                .or(peer.hint),
+            standing: match seen {
+                Some(_) => Standing::Available,
+                None => Standing::Known,
+            },
+        }
+    });
+    let others = search.into_iter().flat_map(|s| &s.spotted).filter_map(|s| {
+        let standing = match &s.who {
+            _ if !s.found.compatible => Standing::Incompatible,
+            Who::Asking => Standing::Checking,
+            Who::Silent(error) => Standing::Silent(*error),
+            // Este próprio computador, ou um par que já está na lista.
+            Who::Proved(id) if id == me || peers.get(id).is_some() => return None,
+            Who::Proved(_) => Standing::Stranger(s.found.pairing),
+        };
+        Some(Computer {
+            peer: None,
+            nickname: s.found.name.clone(),
+            short_id: None,
+            address: s.found.addresses.first().copied(),
+            standing,
+        })
+    });
+    known.chain(others).collect()
+}
+
+/// Se uma interface em uso ainda existe com algum dos endereços `used`.
+pub(crate) fn still_there(
+    interface: &Interface,
+    used: impl IntoIterator<Item = IpAddr>,
+    now: &[Interface],
+) -> bool {
+    let current = now.iter().find(|i| i.name == interface.name);
+    current.is_some_and(|current| {
+        used.into_iter()
+            .any(|ip| current.subnets.iter().any(|s| s.address == ip))
+    })
+}
