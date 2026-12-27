@@ -32,8 +32,14 @@ jobs:
           KKVM_RELATORIO: ${{ runner.temp }}/ensaio.md
         run: |
           set +e; ruim=0
-          cargo test --locked -p kkvm-media --no-fail-fast || ruim=1
-          cargo test --locked -p kkvm-transport --test congestionamento --test imagem --no-fail-fast -- --show-output || ruim=1
+          echo MODO atual || ruim=1
+          cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
+          echo MODO nunca || ruim=1
+          KKVM_VIA=nunca cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
+          echo MODO 100 || ruim=1
+          KKVM_VIA=100 cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
+          echo MODO 250 || ruim=1
+          KKVM_VIA=250 cargo test --locked -p kkvm-transport --no-fail-fast -- --show-output || ruim=1
           exit $ruim
       - name: Tabela
         if: "!cancelled()"

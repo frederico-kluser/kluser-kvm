@@ -34,7 +34,7 @@ const PHASES: [(u64, u32); 4] = [(20, 20), (4, 20), (1, 20), (20, 40)];
 const STEADY: Duration = Duration::from_secs(8);
 
 /// Mostra cada medida da fase com esta vazão. Só para estudar a política.
-const TRACE: Option<u64> = Some(4);
+const TRACE: Option<u64> = None;
 
 /// Tempo entre duas imagens de um monitor a 60 Hz.
 const REFRESH: Duration = Duration::from_micros(16_667);
@@ -217,6 +217,8 @@ struct Stretch {
     worst_key: Samples,
     worst_queue: Samples,
     lost: u64,
+    /// Bytes das vias de dados, na ida e na volta.
+    data: [u64; 2],
     /// Quando a imagem parou para a rede se esvaziar.
     holds: Vec<Duration>,
     /// Quando a escolha mudou de cadência ou de tamanho, contado do começo da fase.
@@ -318,6 +320,7 @@ impl Rig {
             worst_key: Samples::default(),
             worst_queue: Samples::default(),
             lost: 0,
+            data: [self.pair.a.data_bytes, self.pair.b.data_bytes],
             holds: Vec::new(),
             changes: Vec::new(),
             shape: self.shape,
@@ -338,6 +341,8 @@ impl Rig {
             }
         }
         all.lost = lost(&self.pair) - before;
+        all.data[0] = self.pair.a.data_bytes - all.data[0];
+        all.data[1] = self.pair.b.data_bytes - all.data[1];
         all.shape = self.shape;
         let ended = self.ended.clone();
         all.ended = ended.map(|why| (self.pair.now() - begin, why));
@@ -631,19 +636,23 @@ impl Case {
         let mut text = format!("### {}\n\n", self.name);
         text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Freadas | Quadros/s | Idade da imagem | \
                  Fila da rede | Movimento | Movimento sem imagem | Teclas | Teclas sem imagem | Pior fila | \
-                 Pior movimento | Pior tecla | Imagem congelada | Pacotes perdidos |\n";
-        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+                 Pior movimento | Pior tecla | Imagem congelada | Pacotes perdidos | Dados | Dados sem imagem |\n";
+        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
         let p95 = |samples: &Samples| match samples.is_empty() {
             true => "—".into(),
             false => format!("{:.1} ms", samples.summary().p95_us / 1e3),
         };
-        for (with, without) in with.iter().zip(without) {
+        for ((with, without), (_, seconds)) in with.iter().zip(without).zip(PHASES) {
+            let rate = |data: [u64; 2]| {
+                let [there, back] = data.map(|n| n * 8 / 1_000 / u64::from(seconds));
+                format!("{there} + {back} kbit/s")
+            };
             let last = with.changes.last();
             let last = last.map_or("—".into(), |(at, _)| format!("{:.1} s", at.as_secs_f64()));
             let _ = writeln!(
                 text,
                 "| {} Mbit/s | {} | {last} | {} | {} | {:.0} | {} | {} | {} | {} | {} | {} | {:.0} ms | \
-                 {:.0} ms | {:.0} ms | {:.0} ms | {} |",
+                 {:.0} ms | {:.0} ms | {:.0} ms | {} | {} | {} |",
                 with.mbps,
                 name(with.shape),
                 with.changes.len(),
@@ -660,6 +669,8 @@ impl Case {
                 with.worst_key.summary().max_us / 1e3,
                 with.freeze.as_secs_f64() * 1e3,
                 with.lost,
+                rate(with.data),
+                rate(without.data),
             );
         }
         for stretch in with {

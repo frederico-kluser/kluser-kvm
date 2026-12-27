@@ -222,7 +222,13 @@ fn channel(lane: Lane) -> ChannelConfig {
     ChannelConfig {
         label: lane.label().into(),
         ordered: false,
-        reliability: Reliability::MaxRetransmits { retransmits: 0 },
+        reliability: match std::env::var("KKVM_VIA").as_deref() {
+            Ok("nunca") => Reliability::Reliable,
+            Ok(prazo) => Reliability::MaxPacketLifetime {
+                lifetime: prazo.parse().expect("prazo"),
+            },
+            Err(_) => Reliability::MaxRetransmits { retransmits: 0 },
+        },
         negotiated: Some(lane as u16),
         protocol: String::new(),
     }
