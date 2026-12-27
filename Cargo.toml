@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 kkvm-wire = { path = "crates/wire" }
 kkvm-media = { path = "crates/media" }
+kkvm-media-macos = { path = "crates/media-macos" }
 kkvm-session = { path = "crates/session" }
 kkvm-input-map = { path = "crates/input-map" }
 kkvm-input-flow = { path = "crates/input-flow" }
