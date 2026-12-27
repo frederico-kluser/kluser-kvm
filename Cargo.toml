@@ -31,6 +31,7 @@ kkvm-discovery = { path = "crates/discovery" }
 kkvm-lan-signaling = { path = "crates/lan-signaling" }
 kkvm-engine = { path = "crates/engine" }
 kkvm-signal-api = { path = "crates/signal-api" }
+kkvm-online = { path = "crates/online" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
