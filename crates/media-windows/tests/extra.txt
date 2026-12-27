@@ -1,0 +1,1 @@
+lint: clippy --locked -p kkvm-media-windows --all-targets -- -D warnings

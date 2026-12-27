@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::VARIANT;
-use windows::core::{GUID, Interface, Ref, Result, implement};
+use windows::core::{GUID, IUnknownImpl, Interface, Ref, Result, implement};
 
 use super::decoder::Decoder;
 use super::gpu::{Gpu, Size};

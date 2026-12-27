@@ -1,6 +1,6 @@
 //! Quem mostra: do seletor ao último quadro, em uma thread só.
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use kkvm_media::{Area, Coded, End, Outlet, STILL, Turn, fit};
