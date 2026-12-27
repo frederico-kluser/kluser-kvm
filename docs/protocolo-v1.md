@@ -14,6 +14,9 @@ vias em `crates/input-flow`.
 
 Um pacote em uma via que não é a sua encerra a sessão, assim como qualquer canal além destes três.
 
+A entrega da via 0 é feita por nós, sobre um canal sem retransmissão, com oito bytes próprios à frente de
+cada pacote. O motivo e os números estão em [`adr/rtc.md`](adr/rtc.md).
+
 ## Cabeçalho
 
 Doze bytes, little-endian. Nenhum pacote passa de 256 bytes.
