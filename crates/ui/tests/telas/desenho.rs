@@ -5,7 +5,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use egui::accessibility::is_input;
-use egui::{Key, Theme, Vec2, vec2};
+use egui::epaint::ClippedShape;
+use egui::{Color32, Key, Rect, Rgba, Shape, Theme, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
 use kkvm_engine::{
@@ -339,6 +340,82 @@ fn o_teclado_alcanca_todos_os_controles() {
         }
         let missing: Vec<_> = expected.difference(&reached).collect();
         assert!(missing.is_empty(), "{}: {missing:?}", scene.name);
+    }
+}
+
+/// Contraste entre duas cores, como a WCAG define.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |color: Color32| {
+        let [r, g, b, _] = Rgba::from(color).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    light(a).max(light(b)) / light(a).min(light(b))
+}
+
+/// Cada texto à vista, com a cor dele e a do fundo em que está. Os apagados, de controles desligados, ficam de fora.
+fn inks(stand: &Stand) -> Vec<(String, Color32, Color32)> {
+    fn flatten<'s>(clip: Rect, shape: &'s Shape, all: &mut Vec<(Rect, &'s Shape)>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| flatten(clip, s, all)),
+            shape => all.push((clip, shape)),
+        }
+    }
+    let mut shapes = Vec::new();
+    for ClippedShape { clip_rect, shape } in &stand.output().shapes {
+        flatten(*clip_rect, shape, &mut shapes);
+    }
+    let mut inks = Vec::new();
+    for (n, (clip, shape)) in shapes.iter().enumerate() {
+        let Shape::Text(text) = shape else { continue };
+        let place = text.visual_bounding_rect().center();
+        let mut points = text
+            .galley
+            .rows
+            .iter()
+            .flat_map(|row| &row.visuals.mesh.vertices);
+        let Some(point) = points.next().filter(|_| clip.contains(place)) else {
+            continue;
+        };
+        let ink = match text.override_text_color {
+            Some(ink) => ink,
+            None if point.color == Color32::PLACEHOLDER => text.fallback_color,
+            None => point.color,
+        };
+        if ink.a() < u8::MAX || text.opacity_factor < 1.0 {
+            continue;
+        }
+        let behind = shapes[..n].iter().filter_map(|(clip, shape)| match shape {
+            Shape::Rect(r) if clip.contains(place) && r.rect.contains(place) => Some(r.fill),
+            _ => None,
+        });
+        let back = behind.fold(Color32::TRANSPARENT, Color32::blend);
+        inks.push((text.galley.text().to_owned(), ink, back));
+    }
+    inks
+}
+
+/// O mínimo da WCAG para texto comum, nos dois temas.
+#[test]
+fn todo_texto_se_le_sobre_o_fundo_em_que_esta() {
+    let mut stands = Vec::new();
+    for scene in scenes() {
+        for theme in [Theme::Dark, Theme::Light] {
+            stands.push((scene.name, theme, open(&scene, SIZE.into(), 1.0, theme)));
+        }
+    }
+    // Os botões que autorizam ligam depois de um instante.
+    std::thread::sleep(Duration::from_millis(700));
+    for (name, theme, stand) in &mut stands {
+        stand.step();
+        let inks = inks(stand);
+        assert!(inks.len() > 2, "{name}: {inks:?}");
+        for (text, ink, back) in inks {
+            let found = contrast(ink, back);
+            assert!(
+                back.is_opaque() && found >= 4.5,
+                "{name}, {theme:?}: “{text}” tem contraste {found:.1}, com {ink:?} sobre {back:?}"
+            );
+        }
     }
 }
 

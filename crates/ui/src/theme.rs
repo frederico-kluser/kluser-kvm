@@ -8,7 +8,12 @@ use egui::{
 pub(crate) struct Palette {
     pub back: Color32,
     pub card: Color32,
+    /// Botões comuns.
+    pub raised: Color32,
+    /// Separa blocos.
     pub line: Color32,
+    /// Contorno do que se pode clicar ou preencher.
+    pub edge: Color32,
     pub text: Color32,
     pub weak: Color32,
     pub accent: Color32,
@@ -22,7 +27,9 @@ pub(crate) struct Palette {
 const DARK: Palette = Palette {
     back: Color32::from_rgb(0x14, 0x18, 0x1D),
     card: Color32::from_rgb(0x1E, 0x24, 0x2B),
+    raised: Color32::from_rgb(0x2A, 0x32, 0x3B),
     line: Color32::from_rgb(0x33, 0x3D, 0x48),
+    edge: Color32::from_rgb(0x6B, 0x7B, 0x8B),
     text: Color32::from_rgb(0xE8, 0xED, 0xF2),
     weak: Color32::from_rgb(0xA3, 0xB0, 0xBD),
     accent: Color32::from_rgb(0x4C, 0xC2, 0xB0),
@@ -36,7 +43,9 @@ const DARK: Palette = Palette {
 const LIGHT: Palette = Palette {
     back: Color32::from_rgb(0xF4, 0xF6, 0xF8),
     card: Color32::WHITE,
+    raised: Color32::from_rgb(0xE6, 0xEB, 0xF0),
     line: Color32::from_rgb(0xD3, 0xDA, 0xE2),
+    edge: Color32::from_rgb(0x7A, 0x88, 0x96),
     text: Color32::from_rgb(0x17, 0x20, 0x2A),
     weak: Color32::from_rgb(0x54, 0x62, 0x70),
     accent: Color32::from_rgb(0x0B, 0x73, 0x66),
@@ -81,7 +90,9 @@ fn dress(style: &mut Style, colors: &Palette) {
     style.spacing.item_spacing = vec2(8.0, 10.0);
     style.spacing.button_padding = vec2(14.0, 7.0);
     // Alvos grandes o bastante para clicar sem mirar.
-    style.spacing.interact_size.y = 32.0;
+    style.spacing.interact_size.y = 36.0;
+    style.spacing.icon_width = 18.0;
+    style.spacing.icon_width_inner = 10.0;
     let visuals = &mut style.visuals;
     visuals.panel_fill = colors.back;
     visuals.window_fill = colors.card;
@@ -100,9 +111,45 @@ fn dress(style: &mut Style, colors: &Palette) {
         &mut widgets.open,
     ] {
         widget.corner_radius = CornerRadius::same(8);
-        widget.bg_stroke = Stroke::new(1.0, colors.line);
+        widget.bg_stroke = Stroke::new(1.0, colors.edge);
+        widget.bg_fill = colors.card;
+        widget.weak_bg_fill = colors.raised;
     }
+    widgets.noninteractive.bg_stroke.color = colors.line;
     // O contorno mostra onde o teclado está.
     widgets.hovered.bg_stroke = Stroke::new(1.5, colors.accent);
     widgets.active.bg_stroke = Stroke::new(2.0, colors.accent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contraste entre duas cores, como a WCAG define.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |color: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        light(a).max(light(b)) / light(a).min(light(b))
+    }
+
+    #[test]
+    fn contornos_e_avisos_se_destacam_do_fundo() {
+        for colors in [&DARK, &LIGHT] {
+            let marks = [
+                colors.edge,
+                colors.accent,
+                colors.danger,
+                colors.good,
+                colors.warning,
+            ];
+            for back in [colors.back, colors.card] {
+                for mark in marks {
+                    let found = contrast(mark, back);
+                    assert!(found >= 3.0, "{mark:?} sobre {back:?}: {found}");
+                }
+            }
+        }
+    }
 }

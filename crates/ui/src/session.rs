@@ -217,7 +217,7 @@ fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut A
         ui.vertical_centered(|ui| {
             ui.add_space(everywhere.height() * 0.28);
             let title = format!("Controlando {}", session.nickname);
-            ui.label(RichText::new(title).size(28.0).strong());
+            ui.label(RichText::new(title).size(28.0));
             let back = format!("{} para voltar", text::key_name(key));
             ui.label(RichText::new(back).size(20.0));
             ui.add_space(12.0);
@@ -243,7 +243,7 @@ fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
         ui.set_width(ui.available_width());
         ui.visuals_mut().override_text_color = Some(colors.on_danger);
         let title = format!("{} está usando este computador", session.nickname);
-        ui.label(RichText::new(title).size(20.0).strong());
+        ui.label(RichText::new(title).size(20.0));
         ui.label(how_to_stop(view, session));
     });
     ui.label(match session.grants.video {
