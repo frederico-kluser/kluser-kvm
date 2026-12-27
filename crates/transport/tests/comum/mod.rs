@@ -79,7 +79,17 @@ pub struct Pair {
     now: Duration,
     cut_to_b: bool,
     cut_to_a: bool,
+    /// Datagramas que ainda passam em cada sentido antes de um se perder.
+    lose_to_b: Option<usize>,
+    lose_to_a: Option<usize>,
     last_from_a: Vec<u8>,
+}
+
+/// Se é a vez de este se perder.
+fn is_lost(countdown: &mut Option<usize>) -> bool {
+    let now = *countdown == Some(0);
+    *countdown = countdown.and_then(|n| n.checked_sub(1));
+    now
 }
 
 impl Pair {
@@ -104,6 +114,8 @@ impl Pair {
             now: Duration::ZERO,
             cut_to_b: false,
             cut_to_a: false,
+            lose_to_b: None,
+            lose_to_a: None,
             last_from_a: Vec::new(),
         }
     }
@@ -140,6 +152,14 @@ impl Pair {
         self.cut_to_b = to_b;
     }
 
+    /// Perde um único datagrama, depois de `n` que passam.
+    pub fn lose(&mut self, to_a: bool, n: usize) {
+        match to_a {
+            true => self.lose_to_a = Some(n),
+            false => self.lose_to_b = Some(n),
+        }
+    }
+
     pub fn send_a(&mut self, lane: Lane, bytes: &[u8]) -> Result<Sent, SendError> {
         let sent = self.a.link.send(self.instant(), lane, bytes);
         self.flush();
@@ -162,13 +182,13 @@ impl Pair {
         while let Some(d) = self.a.link.transmit() {
             assert_eq!((d.from, d.to), (A, B), "saiu da rede");
             self.last_from_a.clone_from(&d.bytes);
-            if !self.cut_to_b {
+            if !is_lost(&mut self.lose_to_b) && !self.cut_to_b {
                 self.to_b.send(self.now, d.bytes.len(), d);
             }
         }
         while let Some(d) = self.b.link.transmit() {
             assert_eq!((d.from, d.to), (B, A), "saiu da rede");
-            if !self.cut_to_a {
+            if !is_lost(&mut self.lose_to_a) && !self.cut_to_a {
                 self.to_a.send(self.now, d.bytes.len(), d);
             }
         }

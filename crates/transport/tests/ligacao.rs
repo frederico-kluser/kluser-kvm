@@ -40,6 +40,43 @@ fn encerrar_avisa_o_outro_lado_sem_esperar_o_prazo() {
     assert_eq!(pair.send_a(Lane::Input, b"x"), Err(SendError::NotUp));
 }
 
+/// Perder qualquer datagrama da abertura só atrasa. Cada lado fala assim que pode, como faz o programa, e o
+/// outro recebe tudo, em ordem, depois de aberto.
+#[test]
+fn perder_um_datagrama_da_abertura_so_atrasa() {
+    for (to_a, n) in [true, false].into_iter().flat_map(|w| (0..30).map(move |n| (w, n))) {
+        let mut pair = Pair::new(1, Conditions::default());
+        pair.lose(to_a, n);
+        let (mut a_spoke, mut b_spoke) = (false, false);
+        while !(a_spoke && b_spoke) && pair.now() < MS * 20_000 {
+            pair.run_until(MS * 20_000, |p| {
+                (p.a.is_up() && !a_spoke) || (p.b.is_up() && !b_spoke)
+            });
+            for text in [b"1", b"2"] {
+                if pair.a.is_up() && !a_spoke {
+                    assert_eq!(pair.send_a(Lane::Input, text), Ok(Sent::Queued));
+                }
+                if pair.b.is_up() && !b_spoke {
+                    assert_eq!(pair.send_b(Lane::Input, text), Ok(Sent::Queued));
+                }
+            }
+            (a_spoke, b_spoke) = (pair.a.is_up(), pair.b.is_up());
+        }
+        // Mais do que o prazo de quem espera uma confirmação.
+        pair.run(MS * 1_000);
+        for (name, end) in [("A", &pair.a), ("B", &pair.b)] {
+            let events: Vec<_> = end.log.iter().map(|(_, e)| e).collect();
+            let packet = |text: &[u8]| LinkEvent::Packet(Lane::Input, text.to_vec());
+            assert_eq!(
+                events,
+                [&LinkEvent::Up, &packet(b"1"), &packet(b"2")],
+                "{name}, sem o datagrama {n} para {}",
+                if to_a { "A" } else { "B" }
+            );
+        }
+    }
+}
+
 /// O par usa a pilha diretamente e, depois de conectado, abre um canal que não foi combinado.
 #[test]
 fn canal_extra_encerra() {
@@ -56,13 +93,13 @@ fn canal_extra_encerra() {
         .add_local_candidate(Candidate::host(A, Protocol::Udp).expect("candidato"))
         .expect("aceito");
     let mut api = rogue.sdp_api();
-    for lane in Lane::ALL {
+    let lanes = Lane::ALL.map(|lane| {
         api.add_channel_with_config(ChannelConfig {
             label: lane.label().into(),
             negotiated: Some(lane as u16),
             ..ChannelConfig::default()
-        });
-    }
+        })
+    });
     let (offer, pending) = api.apply().expect("há mudanças");
     let (mut link, answer) =
         Link::answer(&settings(B, lan(B)), &offer.to_sdp_string(), start).expect("resposta");
@@ -99,6 +136,13 @@ fn canal_extra_encerra() {
                 return;
             }
             _ => {}
+        }
+        if opened == 3 && !up {
+            // Enquanto não ouve o par, a conexão não está aberta.
+            let mut health = rogue
+                .channel(lanes[Lane::Health as usize])
+                .expect("canal");
+            health.write(true, b"oi").expect("escreve");
         }
         if up && opened == 3 && !extra {
             extra = true;
