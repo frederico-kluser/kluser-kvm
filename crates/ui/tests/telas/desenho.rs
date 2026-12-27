@@ -6,21 +6,25 @@ use std::time::{Duration, Instant};
 
 use egui::accessibility::is_input;
 use egui::epaint::ClippedShape;
-use egui::{Color32, Key, Rect, Rgba, Shape, Theme, Vec2, vec2};
-use egui_kittest::Harness;
+use egui::{Color32, Key, Rect, Rgba, Shape, Theme, Vec2, ViewportCommand, ViewportId, vec2};
 use egui_kittest::kittest::NodeT;
+use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+use egui_kittest::{Harness, HarnessBuilder};
+use egui_wgpu::RendererOptions;
 use kkvm_engine::{
     Abilities, Command, Computer, Failure, ImageEnd, ImageStage, ImageView, Me, Notice, Outcome,
     PairingView, Receiving, SessionView, Snapshot, Stage, Standing,
 };
 use kkvm_identity::Identity;
-use kkvm_ipc::{Capability, Rehearsal, Waiting};
+use kkvm_ipc::{Capability, Ending, Rehearsal, Tally, Waiting};
+use kkvm_lab::scene::{picture, read};
 use kkvm_lan_signaling::LanError;
+use kkvm_media::{Colors, Layout, Matrix, Screen, Watching};
 use kkvm_net::{Interface, Kind, Subnet};
 use kkvm_platform::{Availability, Backend, Function, Limitation, SessionKind};
 use kkvm_session::{Cause, Grants, PeerId, Role};
-use kkvm_ui::{MIN_SIZE, SIZE, Screens, apply_theme};
-use kkvm_wire::PointerMode;
+use kkvm_ui::{MIN_SIZE, SIZE, Screens, apply_theme, install_viewer};
+use kkvm_wire::{PointerMode, StopReason};
 use kkvm_workbench::EXIT;
 use kkvm_workbench::window::{control, texts};
 
@@ -31,7 +35,26 @@ struct Scene {
     view: Snapshot,
 }
 
-type Stand = Harness<'static, (Screens, Snapshot, Vec<Command>)>;
+/// As telas, o retrato que elas mostram e o que já pediram.
+type State = (Screens, Snapshot, Vec<Command>);
+type Stand = Harness<'static, State>;
+
+/// Número da cena que aparece como a tela do outro computador.
+const NUMBER: u32 = 0x00C0_FFEE;
+
+/// A tela do outro computador, parada em uma imagem.
+fn on_air() -> Screen {
+    let colors = Colors {
+        matrix: Matrix::Bt709,
+        full: false,
+    };
+    let (watching, reel) = Watching::new(|| {});
+    reel.show(picture((1_280, 720), NUMBER, Layout::Nv12, colors));
+    let screen = watching.screen();
+    // Descartar um dos dois lados apagaria a imagem.
+    std::mem::forget((watching, reel));
+    screen
+}
 
 fn somebody() -> PeerId {
     Identity::ephemeral().id()
@@ -169,6 +192,12 @@ fn scenes() -> Vec<Scene> {
         session
     };
     let choosing = ImageStage::Choosing;
+    let seen = on_air();
+    let over_image = |stage, image| {
+        let mut session = with_image(Role::Controller, stage, image, None);
+        session.image.screen = Some(seen.clone());
+        session
+    };
     vec![
         scene("controlar", "Controlar", {
             Snapshot {
@@ -223,10 +252,34 @@ fn scenes() -> Vec<Scene> {
                 ..idle()
             }
         }),
+        scene("fim-sem-imagem", "Controlar", {
+            Snapshot {
+                outcome: Some(Outcome {
+                    role: Role::Controller,
+                    peer: somebody(),
+                    nickname: "Sala".into(),
+                    started: true,
+                    cause: Cause::VideoLost,
+                    failure: None,
+                    ending: Some(Ending {
+                        reason: StopReason::ImageLost,
+                        by_peer: false,
+                        device: None,
+                        released: 0,
+                        kept: 0,
+                        failed: 0,
+                        tally: Tally::default(),
+                    }),
+                    image: Some(ImageEnd::Decoder),
+                }),
+                ..idle()
+            }
+        }),
         scene("fim", "Controlar", {
             Snapshot {
                 outcome: Some(Outcome {
                     role: Role::Controller,
+                    peer: somebody(),
                     nickname: "Sala".into(),
                     started: false,
                     cause: Cause::LinkLost,
@@ -257,6 +310,20 @@ fn scenes() -> Vec<Scene> {
             let late = Some(ImageEnd::Late);
             with_image(Role::Controller, Stage::Ready, ImageStage::Off, late)
         }),
+        during("conectado-com-imagem", {
+            SessionView {
+                proven: true,
+                rehearsal: Some(Rehearsal::Proven),
+                ..over_image(Stage::Ready, ImageStage::Live)
+            }
+        }),
+        during("quase-la-com-imagem", {
+            SessionView {
+                waiting: Some(Waiting::Capture),
+                limitations: vec![Limitation::CrossEdge],
+                ..over_image(Stage::Arming, ImageStage::Live)
+            }
+        }),
         during("quase-la", {
             SessionView {
                 waiting: Some(Waiting::Capture),
@@ -265,6 +332,17 @@ fn scenes() -> Vec<Scene> {
             }
         }),
         during("controlando", session(Role::Controller, Stage::Active)),
+        during("controlando-com-imagem", {
+            over_image(Stage::Active, ImageStage::Live)
+        }),
+        during("controlando-imagem-parada", {
+            over_image(Stage::Active, ImageStage::Stalled)
+        }),
+        during("controlando-monitor-mudou", {
+            let mut session = over_image(Stage::Active, ImageStage::Live);
+            session.image.held = true;
+            session
+        }),
         during("vai-ser-controlado", session(Role::Receiver, Stage::Ready)),
         during(
             "escolher-monitor",
@@ -278,19 +356,25 @@ fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// Abre a tela em uma janela deste tamanho e espera os botões ligarem.
-fn open(scene: &Scene, size: Vec2, scale: f32, theme: Theme) -> Stand {
-    let mut stand = Harness::builder()
+/// Uma janela deste tamanho, ainda vazia.
+fn window(size: Vec2, scale: f32, theme: Theme) -> HarnessBuilder<State> {
+    Harness::builder()
         .with_size(size)
         .with_pixels_per_point(scale)
         .with_theme(theme)
         .with_context_setup(apply_theme)
-        .build_ui_state(
-            |ui, (screens, view, asks): &mut (Screens, Snapshot, Vec<Command>)| {
-                asks.extend(screens.show(ui, view));
-            },
-            (Screens::default(), scene.view.clone(), Vec::new()),
-        );
+}
+
+/// Abre a tela em uma janela deste tamanho.
+fn open(scene: &Scene, size: Vec2, scale: f32, theme: Theme) -> Stand {
+    fill(window(size, scale, theme), scene)
+}
+
+fn fill(window: HarnessBuilder<State>, scene: &Scene) -> Stand {
+    let mut stand = window.build_ui_state(
+        |ui, (screens, view, asks): &mut State| asks.extend(screens.show(ui, view)),
+        (Screens::default(), scene.view.clone(), Vec::new()),
+    );
     if !scene.tab.is_empty() {
         control(&stand, scene.tab).expect("aba").click();
         stand.remove_cursor();
@@ -366,7 +450,7 @@ fn o_teclado_alcanca_todos_os_controles() {
                     .filter_map(|n| n.accesskit_node().label()),
             );
         }
-        if scene.name == "controlando" {
+        if scene.name.starts_with("controlando") {
             // Nada reage ao teclado durante o controle.
             assert!(reached.is_empty(), "{reached:?}");
             continue;
@@ -459,13 +543,13 @@ fn todo_texto_se_le_sobre_o_fundo_em_que_esta() {
 #[test]
 fn o_controle_fica_escrito_nos_dois_lados() {
     let text = |name: &str| {
-        let scenes = scenes();
-        let scene = scenes.iter().find(|s| s.name == name).expect("tela");
-        texts(&open(scene, SIZE.into(), 1.0, Theme::Light)).join("\n")
+        let stand = open(&named(name), SIZE.into(), 1.0, Theme::Light);
+        texts(&stand).join("\n")
     };
-    let here = text("controlando");
-    for expected in ["Controlando Sala", "F8 para voltar", "Encerrar"] {
-        assert!(here.contains(expected), "{here}");
+    for here in ["controlando", "controlando-com-imagem"].map(text) {
+        for expected in ["Controlando Sala", "F8 para voltar", "Encerrar"] {
+            assert!(here.contains(expected), "{here}");
+        }
     }
     let there = text("controlado");
     for expected in ["Sala está usando este computador", "aperte F8", "Encerrar"] {
@@ -473,14 +557,135 @@ fn o_controle_fica_escrito_nos_dois_lados() {
     }
 }
 
+fn named(name: &str) -> Scene {
+    let scene = scenes().into_iter().find(|s| s.name == name);
+    scene.expect("tela")
+}
+
+/// Dá voltas até algo acontecer, por um tempo curto.
+fn soon(stand: &mut Stand, what: &str, test: impl Fn(&Stand) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !test(stand) {
+        assert!(Instant::now() < deadline, "esperando {what}");
+        std::thread::sleep(Duration::from_millis(5));
+        stand.step();
+    }
+}
+
+/// Tamanhos pedidos à janela no último quadro.
+fn maximized(stand: &Stand) -> Vec<bool> {
+    let window = stand.output().viewport_output.get(&ViewportId::ROOT);
+    let commands = window.into_iter().flat_map(|w| &w.commands);
+    commands
+        .filter_map(|c| match c {
+            ViewportCommand::Maximized(large) => Some(*large),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Com o teclado preso, uma janela parada enquanto cresce encerraria o controle. Ela cresce antes, a imagem vai
+/// para o lugar dela, e só então o motor ouve que é para começar.
+#[test]
+fn com_imagem_a_janela_se_arruma_antes_de_comecar() {
+    let mut stand = open(
+        &named("conectado-com-imagem"),
+        SIZE.into(),
+        1.0,
+        Theme::Dark,
+    );
+    let width = |stand: &Stand| {
+        control(stand, "Tela de Sala")
+            .expect("imagem")
+            .rect()
+            .width()
+    };
+    let small = width(&stand);
+    let begin = "Começar a controlar";
+    soon(&mut stand, "o botão", |stand| {
+        controls(stand).contains(begin)
+    });
+    stand.state_mut().2.clear();
+    control(&stand, begin).expect("botão").click();
+    let clicked = Instant::now();
+    stand.step();
+    assert_eq!(maximized(&stand), [true]);
+    stand.step();
+    assert!(width(&stand) > 2.0 * small);
+    assert!(controls(&stand).contains("Encerrar"));
+    soon(&mut stand, "o pedido", |stand| {
+        stand.state().2.iter().any(|c| matches!(c, Command::Arm(_)))
+    });
+    assert!(clicked.elapsed() >= Duration::from_millis(300));
+    // O tamanho novo chegou antes, e nada é pedido duas vezes.
+    let size = |w: f32| (w * 256.0).round() as u32;
+    let expected = size(width(&stand));
+    for _ in 0..5 {
+        stand.step();
+    }
+    let asks = &stand.state().2;
+    assert!(
+        matches!(asks[..], [Command::Canvas { width, .. }, Command::Arm(_)] if width == expected),
+        "{asks:?}"
+    );
+
+    // No fim, a janela volta ao tamanho de antes, e o motor esquece o da imagem.
+    stand.state_mut().1 = named("controlando-com-imagem").view;
+    stand.step();
+    assert_eq!(maximized(&stand), []);
+    stand.state_mut().1 = named("controlar").view;
+    stand.step();
+    assert_eq!(maximized(&stand), [false]);
+    let last = stand.state().2.last();
+    assert!(
+        matches!(
+            last,
+            Some(Command::Canvas {
+                width: 0,
+                height: 0
+            })
+        ),
+        "{last:?}"
+    );
+}
+
+/// Sem a imagem que a pessoa esperava, começar volta a ser uma decisão dela.
+#[test]
+fn a_imagem_que_cai_antes_de_comecar_devolve_a_escolha() {
+    let mut stand = open(
+        &named("conectado-com-imagem"),
+        SIZE.into(),
+        1.0,
+        Theme::Dark,
+    );
+    let begin = "Começar a controlar";
+    soon(&mut stand, "o botão", |stand| {
+        controls(stand).contains(begin)
+    });
+    control(&stand, begin).expect("botão").click();
+    stand.step();
+    let image = &mut stand.state_mut().1.session.as_mut().expect("sessão").image;
+    *image = ImageView {
+        ended: Some(ImageEnd::Late),
+        ..ImageView::default()
+    };
+    soon(&mut stand, "a escolha", |stand| {
+        controls(stand).contains(begin)
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    stand.step();
+    let asks = &stand.state().2;
+    assert!(
+        !asks.iter().any(|c| matches!(c, Command::Arm(_))),
+        "{asks:?}"
+    );
+}
+
 /// O sistema não diz se a permissão está completa. A ajuda aparece, e só Ajustes oferece pedir de novo.
 #[test]
 fn o_que_o_sistema_nao_confirma_nao_parece_um_erro() {
     let asks = |scene: &str, tab, abilities: Option<Abilities>| {
-        let mut scene = scenes()
-            .into_iter()
-            .find(|s| s.name == scene)
-            .expect("tela");
+        let mut scene = named(scene);
         (scene.tab, scene.view.abilities) = (tab, abilities);
         let stand = open(&scene, SIZE.into(), 1.0, Theme::Light);
         let helps = texts(&stand)
@@ -500,18 +705,35 @@ fn o_que_o_sistema_nao_confirma_nao_parece_um_erro() {
 #[test]
 #[ignore = "precisa de um adaptador gráfico, mesmo que por software"]
 fn gravar_imagens() {
+    const SCALE: f32 = 1.5;
     let folder = std::env::var_os("KKVM_TELAS").expect("KKVM_TELAS com a pasta de destino");
     let folder = std::path::PathBuf::from(folder);
     std::fs::create_dir_all(&folder).expect("pasta");
     for scene in scenes() {
         for (theme, suffix) in [(Theme::Dark, "escuro"), (Theme::Light, "claro")] {
-            let mut stand = open(&scene, SIZE.into(), 1.5, theme);
+            let state = create_render_state(default_wgpu_setup(), RendererOptions::PREDICTABLE);
+            install_viewer(&state);
+            let renderer = WgpuTestRenderer::from_render_state(state);
+            let window = window(SIZE.into(), SCALE, theme).renderer(renderer);
+            let mut stand = fill(window, &scene);
             let deadline = Instant::now() + Duration::from_millis(700);
             while Instant::now() < deadline {
                 stand.step();
                 std::thread::sleep(Duration::from_millis(20));
             }
             let image = stand.render().expect("imagem");
+            // A tela do outro computador aparece mesmo onde o leitor de tela diz que ela está.
+            if ["conectado-com-imagem", "controlando-com-imagem"].contains(&scene.name) {
+                let place = control(&stand, "Tela de Sala").expect("imagem").rect();
+                let place = (place * SCALE).round();
+                let rgb = |x, y| {
+                    let (x, y) = (place.left() as u32 + x, place.top() as u32 + y);
+                    let [r, g, b, _] = image.get_pixel(x, y).0;
+                    [r, g, b]
+                };
+                let size = (place.width() as u32, place.height() as u32);
+                assert_eq!(read(size, rgb), Ok(NUMBER), "{}", scene.name);
+            }
             let path = folder.join(format!("{}-{suffix}.png", scene.name));
             image.save(path).expect("arquivo");
         }

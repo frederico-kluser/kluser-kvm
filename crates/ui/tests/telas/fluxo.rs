@@ -5,79 +5,20 @@ use std::time::Duration;
 use egui::Key;
 use kkvm_platform::SessionKind;
 use kkvm_session::Limits;
-use kkvm_workbench::{A as KEY_A, EXIT, press, release, until};
-
-use crate::bancada::{A, B, Room};
-
-const NAMES: [&str; 2] = ["Mesa", "Sala"];
-
-/// `a` pede, e `b` vê o pedido.
-fn ask(room: &mut Room, a: usize, b: usize) {
-    room.meet(a, b);
-    room.sees(a, "Pronto para receber");
-    room.click(a, &format!("Controlar: {}", NAMES[b]));
-    room.sees(b, &format!("{} quer usar este computador", NAMES[a]));
-}
-
-/// O seletor do sistema abre em `who`.
-fn chooses(room: &mut Room, who: usize) {
-    room.until("o seletor", |room| room[who].computer.projector.is_asking());
-}
-
-/// Do pedido até os dois conectados.
-fn connect(room: &mut Room, a: usize, b: usize) {
-    ask(room, a, b);
-    room.click(b, "Permitir");
-    room.sees(a, &format!("Conectado com {}", NAMES[b]));
-    room.sees(b, &format!("{} vai usar este computador", NAMES[a]));
-}
-
-/// Testa a tecla de saída.
-fn rehearse(room: &mut Room, who: usize) {
-    room.click(who, "Testar a tecla");
-    room.sees(who, "Aperte e solte F8.");
-    room[who].computer.desk.tap(EXIT);
-    room.sees(who, "F8 funciona neste teclado.");
-}
-
-/// Testa a tecla de saída e começa.
-fn begin(room: &mut Room, a: usize, b: usize) {
-    rehearse(room, a);
-    start(room, a, b);
-}
-
-/// Começa, com a tecla já testada.
-fn start(room: &mut Room, a: usize, b: usize) {
-    room.click(a, "Começar a controlar");
-    room.sees(a, &format!("Controlando {}", NAMES[b]));
-    room.sees(b, &format!("{} está usando este computador", NAMES[a]));
-}
-
-/// Uma tecla de `a` chega aos aplicativos de `b`, e só a eles.
-fn types(room: &mut Room, a: usize, b: usize) {
-    room[a].computer.desk.tap(KEY_A);
-    let desk = room[b].computer.desk.clone();
-    let mut seen = Vec::new();
-    until("a tecla chegar", || {
-        room.turn();
-        seen.extend(desk.seen());
-        seen.len() == 2
-    });
-    assert_eq!(seen, [press(KEY_A), release(KEY_A)]);
-    assert_eq!(room[a].computer.desk.seen(), []);
-}
+use kkvm_workbench::room::{A, B, Room};
+use kkvm_workbench::{A as KEY_A, EXIT, press, release};
 
 #[test]
 fn controlar_voltar_e_trocar_os_papeis() {
     let mut room = Room::paired();
-    connect(&mut room, A, B);
-    begin(&mut room, A, B);
+    room.connect(A, B);
+    room.begin(A, B);
     room.sees(A, "F8 para voltar");
     for who in [A, B] {
         room.sees(who, "Rede local · 0:0");
     }
     room.sees(B, "A imagem da tela não é compartilhada.");
-    types(&mut room, A, B);
+    room.types(A, B);
     // Quem controla volta pela tecla.
     room[A].computer.desk.tap(EXIT);
     room.sees(A, "Você encerrou o controle.");
@@ -87,9 +28,9 @@ fn controlar_voltar_e_trocar_os_papeis() {
         room.until("aviso fechado", |room| !room[who].shows("encerrou"));
     }
 
-    connect(&mut room, B, A);
-    begin(&mut room, B, A);
-    types(&mut room, B, A);
+    room.connect(B, A);
+    room.begin(B, A);
+    room.types(B, A);
     // Quem é controlado retoma pelo botão.
     room.click(A, "Encerrar");
     room.sees(A, "Você encerrou o controle.");
@@ -139,18 +80,18 @@ fn numero_diferente_nao_pareia() {
 #[test]
 fn recusar_ou_desistir_devolve_os_dois_ao_inicio() {
     let mut room = Room::paired();
-    ask(&mut room, A, B);
+    room.ask(A, B);
     room.click(B, "Recusar");
     room.sees(A, "O pedido foi recusado no outro computador.");
     room.sees(B, "Você recusou o pedido de Mesa.");
 
-    ask(&mut room, A, B);
+    room.ask(A, B);
     room.click(A, "Cancelar");
     room.sees(A, "Você cancelou a sessão.");
     room.sees(B, "Mesa cancelou a sessão.");
 
     // Esc faz o mesmo que o botão de sair, antes do controle.
-    connect(&mut room, A, B);
+    room.connect(A, B);
     room.key(B, Key::Escape);
     room.sees(B, "Você cancelou a sessão.");
     room.sees(A, "Sala cancelou a sessão.");
@@ -160,73 +101,109 @@ fn recusar_ou_desistir_devolve_os_dois_ao_inicio() {
 fn a_imagem_da_tela_e_recusada_sem_recusar_o_controle() {
     let mut room = Room::paired();
     room.click(A, "Pedir também a imagem da tela");
-    ask(&mut room, A, B);
+    room.ask(A, B);
     assert_eq!(room[B].is_on("Imagem da tela"), Some(true));
     room.click(B, "Permitir");
     room.sees(A, "Teclado e mouse permitidos.");
-    begin(&mut room, A, B);
-    types(&mut room, A, B);
+    room.begin(A, B);
+    room.types(A, B);
 }
 
 #[test]
 fn a_imagem_da_tela_so_vai_se_a_pessoa_marcar() {
     let mut room = Room::paired();
-    room.click(A, "Pedir também a imagem da tela");
-    ask(&mut room, A, B);
-    room.click(B, "Imagem da tela");
-    room.click(B, "Permitir");
-    room.sees(A, "Teclado, mouse e imagem da tela permitidos.");
-    chooses(&mut room, B);
+    room.connect_with_image(A, B);
     room.sees(A, "A pessoa em Sala está escolhendo o que mostrar.");
     room.sees(B, "Escolha o que mostrar na janela do sistema.");
 
     // Uma tecla comprovada não basta: falta a pessoa de lá.
-    rehearse(&mut room, A);
+    room.rehearse(A);
     assert_eq!(room[A].is_on("Começar a controlar"), Some(false));
 
+    // Alguns sistemas não dizem que lugar está sendo mostrado. O ponteiro anda solto, como sem a imagem.
     room[B].computer.projector.choose(None);
     room.sees(A, "A imagem está chegando.");
     room.sees(B, "A imagem desta tela aparece em Mesa.");
-    start(&mut room, A, B);
-    room.sees(A, "A imagem da tela de lá está chegando.");
-    types(&mut room, A, B);
+    room.start(A, B);
+    assert!(room.picture(A, B).is_some());
+    room.types(A, B);
     // Quem é visto para quando quiser, e o controle segue.
     room.click(B, "Parar de mostrar a tela");
     room.sees(B, "A imagem da tela não é compartilhada.");
     room.sees(A, "Sala deixou de mostrar a tela.");
-    types(&mut room, A, B);
+    assert_eq!(room.picture(A, B), None);
+    room.types(A, B);
+}
+
+/// Ninguém continua às cegas, nem de volta sozinho.
+#[test]
+fn a_imagem_que_cai_encerra_e_seguir_sem_ela_e_outro_pedido() {
+    let mut room = Room::paired();
+    room.connect_with_image(A, B);
+    room[B].computer.show(0);
+    room.begin(A, B);
+    room.types(A, B);
+    room[A].computer.projector.break_decoder();
+    room.sees(A, "O controle foi encerrado.");
+    assert_eq!(room.picture(A, B), None);
+    room.click(B, "Ficar visível por 2 minutos");
+    room.sees(A, "Pronto para receber");
+    room.click(A, "Controlar sem a imagem");
+    room.sees(B, "Mesa quer usar este computador");
+    assert_eq!(room[B].is_on("Imagem da tela"), None);
+    room.click(B, "Permitir");
+    room.sees(A, "Teclado e mouse permitidos.");
+}
+
+/// Uma janela ocupada em desenhar não atrasa a saída: quem decide é o processo de entrada, na hora.
+#[test]
+fn a_tecla_de_saida_nao_espera_a_janela() {
+    let mut room = Room::paired();
+    room.connect_with_image(A, B);
+    room[B].computer.show(0);
+    room.begin(A, B);
+    room.types(A, B);
+    // Entre a tecla e a volta do teclado, nenhuma das janelas dá uma volta.
+    let desk = &room[A].computer.desk;
+    desk.tap(EXIT);
+    desk.tap(KEY_A);
+    let exit = [press(EXIT), release(EXIT)];
+    let own: Vec<_> = desk
+        .seen()
+        .into_iter()
+        .filter(|s| !exit.contains(s))
+        .collect();
+    assert_eq!(own, [press(KEY_A), release(KEY_A)]);
+    room.sees(A, "Você encerrou o controle.");
+    assert_eq!(room[B].computer.desk.seen(), []);
 }
 
 #[test]
 fn seguir_sem_a_imagem_ou_pedir_de_novo() {
     let mut room = Room::paired();
-    room.click(A, "Pedir também a imagem da tela");
-    ask(&mut room, A, B);
-    room.click(B, "Imagem da tela");
-    room.click(B, "Permitir");
-    chooses(&mut room, B);
+    room.connect_with_image(A, B);
     room.click(A, "Seguir sem a imagem");
     room.sees(A, "Você desligou a imagem.");
     room.sees(B, "A imagem da tela não é compartilhada.");
 
     room.click(A, "Pedir a imagem de novo");
-    chooses(&mut room, B);
+    room.chooses(B);
     room.click(B, "Não mostrar a tela");
     room.sees(A, "Sala deixou de mostrar a tela.");
     // Quem disse não na própria janela não ouve o mesmo pedido outra vez.
     assert_eq!(room[A].is_on("Pedir a imagem de novo"), None);
-    begin(&mut room, A, B);
-    types(&mut room, A, B);
+    room.begin(A, B);
+    room.types(A, B);
 }
 
 /// O que este computador não consegue fazer não aparece como escolha.
 #[test]
 fn sem_como_mostrar_nem_abrir_a_imagem_nada_e_oferecido() {
-    let mut room = Room::with(|projectors| projectors[B].speaks(&[], &[]));
+    let mut room = Room::with(|[_, b]| b.projector.speaks(&[], &[]));
     room.sees(B, "Controlar outro computador");
     assert_eq!(room[B].is_on("Pedir também a imagem da tela"), None);
     room.click(A, "Pedir também a imagem da tela");
-    ask(&mut room, A, B);
+    room.ask(A, B);
     assert_eq!(room[B].is_on("Imagem da tela"), None);
     room.sees(B, "este computador não consegue mostrá-la");
     room.click(B, "Permitir");
@@ -236,7 +213,7 @@ fn sem_como_mostrar_nem_abrir_a_imagem_nada_e_oferecido() {
 #[test]
 fn sem_teclado_e_mouse_nao_ha_o_que_permitir() {
     let mut room = Room::paired();
-    ask(&mut room, A, B);
+    room.ask(A, B);
     room.click(B, "Teclado e mouse");
     std::thread::sleep(Duration::from_millis(100));
     room.turn();
@@ -247,7 +224,7 @@ fn sem_teclado_e_mouse_nao_ha_o_que_permitir() {
 #[test]
 fn autorizar_espera_a_pessoa_ver_a_tela() {
     let mut room = Room::paired();
-    ask(&mut room, A, B);
+    room.ask(A, B);
     assert_eq!(room[B].is_on("Permitir"), Some(false));
     // Sair não espera.
     assert_eq!(room[B].is_on("Recusar"), Some(true));
@@ -288,7 +265,7 @@ fn clique_duplo_pede_uma_vez() {
 fn testar_a_tecla_na_janela() {
     let mut room = Room::paired();
     room[A].computer.desk.rehearse_in_window();
-    connect(&mut room, A, B);
+    room.connect(A, B);
     room.click(A, "Testar a tecla");
     room.sees(A, "Com esta janela na frente, aperte e solte F8.");
     room.key(A, Key::F7);
@@ -300,8 +277,8 @@ fn testar_a_tecla_na_janela() {
 #[test]
 fn perder_o_foco_devolve_o_controle() {
     let mut room = Room::on(SessionKind::WindowsDesktop);
-    connect(&mut room, A, B);
-    begin(&mut room, A, B);
+    room.connect(A, B);
+    room.begin(A, B);
     room.focus(A, false);
     room.sees(A, "A janela saiu da frente");
     room.sees(B, "Mesa encerrou o controle.");
@@ -311,10 +288,10 @@ fn perder_o_foco_devolve_o_controle() {
 #[test]
 fn a_captura_que_tira_o_foco_nao_encerra() {
     let mut room = Room::on(SessionKind::Wayland);
-    connect(&mut room, A, B);
-    begin(&mut room, A, B);
+    room.connect(A, B);
+    room.begin(A, B);
     room.focus(A, false);
-    types(&mut room, A, B);
+    room.types(A, B);
     assert!(room[A].shows("Controlando Sala"));
 }
 
@@ -323,8 +300,8 @@ fn a_captura_que_tira_o_foco_nao_encerra() {
 #[test]
 fn quem_controla_nao_opera_a_janela_de_quem_recebe() {
     let mut room = Room::paired();
-    connect(&mut room, A, B);
-    begin(&mut room, A, B);
+    room.connect(A, B);
+    room.begin(A, B);
     for _ in 0..6 {
         for key in [Key::Tab, Key::Escape] {
             room.key(B, key);
@@ -340,7 +317,7 @@ fn o_prazo_do_pedido_aparece_e_vence() {
         ..Limits::default()
     };
     let mut room = Room::limited(limits);
-    ask(&mut room, A, B);
+    room.ask(A, B);
     room.sees(B, "Restam 0:0");
     room.sees(A, "Ninguém respondeu ao pedido no outro computador.");
     room.sees(B, "O pedido venceu sem resposta.");

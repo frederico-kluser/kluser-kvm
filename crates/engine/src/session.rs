@@ -1008,6 +1008,7 @@ impl Core {
         }
         self.outcome = Some(Outcome {
             role: session.role,
+            peer: session.peer,
             nickname: session.nickname,
             started: session.since.is_some(),
             cause,

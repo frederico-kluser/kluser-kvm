@@ -1,0 +1,16 @@
+[package]
+name = "kkvm-coordinates"
+description = "Ensaio do ponteiro sobre a imagem: da janela de quem controla ao monitor de quem recebe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-platform.workspace = true
+kkvm-workbench = { workspace = true, features = ["window"] }
+
+[lints]
+workspace = true
