@@ -3,6 +3,7 @@
 O AccessKit e o cofre Secret Service do Linux ainda requerem a série 5.
 Esta cópia contém a biblioteca, o manifesto sem alvos auxiliares, o README e a licença MIT de
 [zbus 5.19.0](https://crates.io/crates/zbus/5.19.0).
+O exemplo de endereço em `src/connection/builder.rs` usa um caminho fictício.
 O SHA-256 do pacote original é `5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907`.
 
 A correção de [RUSTSEC-2026-0724](https://github.com/z-galaxy/zbus/pull/2251)

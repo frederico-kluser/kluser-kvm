@@ -117,8 +117,13 @@ impl Recorder {
         } else {
             Verdict::Swallow
         };
+        // Decida antes de avisar. Quem recebeu Engaged já pode chamar busy() para
+        // segurar a próxima tecla. Bloquear o próprio Engaged impediria a tecla de chegar.
+        let guard = self.busy.try_lock();
         let _ = self.sender.send(seen);
-        drop(self.busy.lock());
+        if guard.is_err() {
+            drop(self.busy.lock());
+        }
         verdict
     }
 }
