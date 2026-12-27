@@ -15,7 +15,7 @@ use apoio::desktop::{Answer, BOTH, Desktop, Heard, SHORTCUTS, Script, shortcut};
 use apoio::logind::{LEAVING, Logind};
 use apoio::processo::{Agent, controlling};
 use apoio::x::Server;
-use apoio::{A, B, F8, Local, Log, SHIFT, Seen, recorder, report, until, witness};
+use apoio::{A, B, F8, Local, Log, SHIFT, Seen, libraries, recorder, report, until, witness};
 use kkvm_ipc::{Event, Opening, Order, Rehearsal, Waiting};
 use kkvm_platform::{
     Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
@@ -116,6 +116,17 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         }
         assert!(desktop.heard.rest().is_empty(), "consultar não pede nada");
     }
+}
+
+/// Quem distribui o programa não precisa exigir nenhuma por causa do adaptador.
+#[test]
+fn nenhuma_biblioteca_do_sistema_e_carregada() {
+    let Some((desktop, _capture, log)) = capture(Script::default()) else {
+        return;
+    };
+    let stream = desktop.armed();
+    cross(&desktop, &stream, &log);
+    assert_eq!(libraries(), Vec::<String>::new());
 }
 
 #[test]

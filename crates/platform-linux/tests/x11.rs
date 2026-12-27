@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use apoio::desktop::Bus;
 use apoio::logind::{LEAVING, Logind};
 use apoio::x::{App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Server, WIDTH};
-use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, recorder, report, until, witness};
+use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, libraries, recorder, report, until, witness};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
 use kkvm_platform::{
     Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
@@ -83,6 +83,17 @@ fn sessao_x11_e_reconhecida_e_diagnosticada() {
             Availability::Unavailable(Missing::NotBuilt)
         );
     }
+}
+
+/// Quem distribui o programa não precisa exigir nenhuma por causa do adaptador.
+#[test]
+fn nenhuma_biblioteca_do_sistema_e_carregada() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let _injector = injector(&server);
+    let _controlling = controlling(&server);
+    assert_eq!(libraries(), Vec::<String>::new());
 }
 
 #[test]

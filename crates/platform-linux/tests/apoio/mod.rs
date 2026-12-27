@@ -50,6 +50,19 @@ pub fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Bibliotecas do sistema carregadas neste processo, fora as que todo programa em Rust usa.
+pub fn libraries() -> Vec<String> {
+    let own = ["ld-linux", "libc.so", "libgcc_s.so", "libm.so"];
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let names = maps
+        .lines()
+        .filter_map(|line| Some(line.rsplit_once('/')?.1));
+    names
+        .filter(|name| name.contains(".so") && !own.iter().any(|own| name.starts_with(own)))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// O que chegou a um [`Tap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {

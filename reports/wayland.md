@@ -50,6 +50,7 @@ Os testes estão em `crates/platform-linux/tests/wayland.rs`.
 | Afirmação | Teste |
 | --- | --- |
 | Consultar só lê propriedades: nenhuma sessão é criada | `consultar_nao_abre_sessao_nem_pergunta` |
+| Controlando, o processo só carrega as bibliotecas de qualquer programa em Rust, como a `libc` | `nenhuma_biblioteca_do_sistema_e_carregada` |
 | Sem portal que sirva, a função fica indisponível com explicação, e nada cai para o X11 | `sem_portal_que_sirva_a_funcao_nao_existe_e_isso_e_explicado`, `sem_barramento_nada_cai_para_o_x11` |
 | `Engaged` só depois do aviso do portal e do começo do teclado e do ponteiro no fluxo, todos da mesma ativação | `so_comeca_quando_portal_e_fluxo_falam_da_mesma_ativacao`, `ativacao_pela_metade_nao_vale` |
 | A tecla de saída já vale antes de a captura ficar ativa, e vence uma ativação que chega junto | `tecla_de_saida_vale_antes_de_a_captura_ficar_ativa`, `saida_vence_uma_ativacao_que_chega_junto` |
