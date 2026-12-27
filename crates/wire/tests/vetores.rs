@@ -138,6 +138,8 @@ fn vetores_tem_o_significado_documentado() {
             VideoStep::Show(Showing {
                 stream: 1,
                 format: Format::H264,
+                // Vinte segundos depois de a trilha abrir.
+                after: 1_800_000,
                 area: Some(left),
             }),
         ),
@@ -146,6 +148,7 @@ fn vetores_tem_o_significado_documentado() {
             VideoStep::Show(Showing {
                 stream: 2,
                 format: Format::Vp8,
+                after: 0,
                 area: None,
             }),
         ),

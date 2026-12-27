@@ -24,6 +24,22 @@ pub enum Watched {
     Failed,
 }
 
+/// A imagem que está na janela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// Quando ficou pronta.
+    pub at: Instant,
+    /// Largura e altura, em pixels.
+    pub size: (u32, u32),
+    /// Mostra o monitor como ele ficou no último [`Watching::moved`].
+    pub current: bool,
+}
+
+/// Se um quadro é posterior a outro. O tempo deles dá a volta em 32 bits, em treze horas.
+const fn is_after(time: u32, other: u32) -> bool {
+    time.wrapping_sub(other).cast_signed() > 0
+}
+
 /// Lado do motor de uma imagem recebida. Descartar encerra, apaga a última imagem e recusa as próximas.
 pub struct Watching(Arc<Desk>);
 
@@ -44,15 +60,28 @@ struct Desk {
 
 struct State {
     over: bool,
-    queue: VecDeque<Coded>,
+    /// Quadros por decodificar, cada um com o tempo dele.
+    queue: VecDeque<(Coded, u32)>,
+    /// Tempo do último quadro que o decodificador levou.
+    taken: u32,
     /// Falta um quadro anterior: só serve um que se decodifique sozinho.
     broken: bool,
     /// Último pedido, enquanto ele não é atendido.
     asked: Option<Instant>,
     news: Option<Watched>,
     waker: Option<Waker>,
+    /// Último quadro com o monitor como era, enquanto não aparece a imagem de um posterior. Depois dela a
+    /// comparação não se repete: com a volta do tempo, ela só vale por algumas horas.
+    old: Option<u32>,
     shown: u64,
-    latest: Option<(Instant, Picture)>,
+    latest: Option<Latest>,
+}
+
+struct Latest {
+    picture: Picture,
+    at: Instant,
+    /// Tempo do quadro de onde veio.
+    time: u32,
 }
 
 impl State {
@@ -102,10 +131,12 @@ impl Watching {
             state: Mutex::new(State {
                 over: false,
                 queue: VecDeque::with_capacity(WAITING),
+                taken: 0,
                 broken: true,
                 asked: None,
                 news: None,
                 waker: None,
+                old: None,
                 shown: 0,
                 latest: None,
             }),
@@ -120,8 +151,9 @@ impl Watching {
         Screen(self.0.clone())
     }
 
-    /// Entrega um quadro. `contiguous` diz se nenhum se perdeu entre o anterior e este.
-    pub fn push(&self, frame: Coded, contiguous: bool) {
+    /// Entrega um quadro e o tempo dele, que cresce a cada um. `contiguous` diz se nenhum se perdeu entre o
+    /// anterior e este.
+    pub fn push(&self, frame: Coded, time: u32, contiguous: bool) {
         self.0.change(|state| {
             if state.over {
                 return;
@@ -133,13 +165,30 @@ impl Watching {
             } else if state.broken || !contiguous || state.queue.len() == WAITING {
                 return state.skip(frame.at);
             }
-            state.queue.push_back(frame);
+            state.queue.push_back((frame, time));
         });
     }
 
-    /// Quando a imagem mais nova ficou pronta.
-    pub fn last(&self) -> Option<Instant> {
-        self.0.lock().latest.as_ref().map(|(at, _)| *at)
+    /// O monitor mudou de lugar ou de tamanho, e o último quadro com ele como era tem este tempo. Até aparecer
+    /// uma imagem posterior, [`Shown::current`] diz que a da janela é a antiga.
+    pub fn moved(&self, last: u32) {
+        self.0.change(|state| {
+            let new = state
+                .latest
+                .as_ref()
+                .is_some_and(|l| is_after(l.time, last));
+            state.old = (!new).then_some(last);
+        });
+    }
+
+    /// A imagem mais nova.
+    pub fn last(&self) -> Option<Shown> {
+        let state = self.0.lock();
+        state.latest.as_ref().map(|latest| Shown {
+            at: latest.at,
+            size: (latest.picture.width, latest.picture.height),
+            current: state.old.is_none(),
+        })
     }
 
     /// Próxima novidade do decodificador. Pode ser cancelada sem perder nada.
@@ -172,7 +221,8 @@ impl Reel {
             if state.over {
                 return None;
             }
-            if let Some(frame) = state.queue.pop_front() {
+            if let Some((frame, time)) = state.queue.pop_front() {
+                state.taken = time;
                 return Some(frame);
             }
             state = self
@@ -189,13 +239,19 @@ impl Reel {
     }
 
     /// Mostra uma imagem no lugar da anterior. Depois do fim, ela é descartada.
+    ///
+    /// Ela tem de ser a do último quadro que [`Self::next`] devolveu: é por ele que se sabe se um clique nela
+    /// ainda vale. Um decodificador que segurasse uma imagem até o quadro seguinte também atrasaria todas.
     pub fn show(&self, picture: Picture) {
-        let new = Some((Instant::now(), picture));
+        let at = Instant::now();
         // A anterior é liberada fora da trava, para não atrasar a janela.
         let replaced = self.0.change(|state| {
+            let time = state.taken;
             (!state.over).then(|| {
                 state.shown += 1;
-                std::mem::replace(&mut state.latest, new)
+                state.old = state.old.filter(|old| !is_after(time, *old));
+                let new = Latest { picture, at, time };
+                std::mem::replace(&mut state.latest, Some(new))
             })
         });
         if replaced.is_some() {
@@ -225,8 +281,8 @@ impl Screen {
     /// o que estava desenhado.
     pub fn latest(&self) -> Option<(u64, Picture)> {
         let state = self.0.lock();
-        let (_, picture) = state.latest.as_ref()?;
-        Some((state.shown, picture.clone()))
+        let latest = state.latest.as_ref()?;
+        Some((state.shown, latest.picture.clone()))
     }
 }
 

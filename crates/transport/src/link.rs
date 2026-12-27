@@ -127,8 +127,15 @@ pub enum LinkEvent {
     Up,
     /// Chegou uma mensagem.
     Packet(Lane, Vec<u8>),
-    /// Chegou um quadro, e se nenhum se perdeu entre o anterior e ele.
-    Image(Coded, bool),
+    /// Chegou um quadro.
+    Image {
+        /// O quadro.
+        frame: Coded,
+        /// Tempo dele na trilha, na unidade do RTP. Cresce a cada quadro e dá a volta em 32 bits.
+        time: u32,
+        /// Se nenhum se perdeu entre o anterior e ele.
+        contiguous: bool,
+    },
     /// Quem assiste precisa de um quadro que se decodifique sozinho.
     Refresh,
     /// O último quadro terminou de sair, e cabe outro.

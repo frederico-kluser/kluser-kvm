@@ -197,6 +197,8 @@ pub struct ImageView {
     pub screen: Option<Screen>,
     /// Número do monitor mostrado, se deu para reconhecer.
     pub monitor: Option<u8>,
+    /// Clicar espera: a imagem parou, ou ainda não mostra os monitores como eles estão agora.
+    pub held: bool,
     /// Por que a última acabou, ou não chegou a aparecer.
     pub ended: Option<ImageEnd>,
 }
