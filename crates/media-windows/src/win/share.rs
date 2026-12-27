@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::core::Error;
 
 use super::capture::{Capture, Handle, News, Shot};
-use super::converter::{Converter, Plan, size_of};
+use super::converter::{Converter, Plan, extent};
 use super::encoder::{Encoder, system_encoder};
 use super::gpu::{Gpu, Size};
 use super::media::Media;
@@ -59,7 +59,7 @@ impl Line {
     }
 
     /// A captura começou. `false` se já mandaram parar.
-    fn captures(&self, handle: Handle) -> bool {
+    pub fn captures(&self, handle: Handle) -> bool {
         let mut state = self.lock();
         state.capture = Some(handle);
         !state.is_stopped
@@ -229,7 +229,7 @@ impl Stage {
         let (width, height) = fit(width, height, turn.quality.pixels);
         let plan = Plan {
             from: shot.size,
-            texture: size_of(&shot.texture),
+            texture: extent(&shot.texture),
             to: (width.max(SMALLEST), height.max(SMALLEST)),
             white: self.light.white,
         };

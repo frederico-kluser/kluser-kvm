@@ -1,0 +1,448 @@
+//! Da captura aos quadros, pelo contrato. O seletor tem ensaio próprio: aqui o que se mostra já vem escolhido.
+
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Wake};
+use std::thread::{Thread, current, park_timeout};
+
+use kkvm_media::{Area, Closer, Coded, End, Format, Quality, STILL, Shared, Sharing, Studio};
+use windows::Graphics::Capture::GraphicsCaptureItem;
+
+use super::canvas::{Canvas, monitor};
+use super::capture::on_screen;
+use super::*;
+use crate::annexb;
+use crate::win::capture::Capture;
+use crate::win::decoder::Decoder;
+use crate::win::share::present;
+use crate::win::{System, start};
+
+const PLACE: Area = Area {
+    x: 60,
+    y: 80,
+    width: 640,
+    height: 360,
+};
+
+/// Espera um acontecimento do contrato, com prazo.
+pub fn wait<T>(event: impl Future<Output = T>, limit: Duration) -> Option<T> {
+    struct Bell(Thread);
+    impl Wake for Bell {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Arc::new(Bell(current())).into();
+    let mut event = pin!(event);
+    let until = Instant::now() + limit;
+    loop {
+        if let Poll::Ready(value) = event.as_mut().poll(&mut Context::from_waker(&waker)) {
+            return Some(value);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        park_timeout(left);
+    }
+}
+
+/// O lado do motor: recebe os quadros e os abre, como o outro computador faria.
+pub struct Show {
+    pub sharing: Sharing,
+    pub closer: Option<Closer>,
+    decoder: Decoder,
+}
+
+impl Show {
+    /// Mostra algo já escolhido.
+    fn of(item: GraphicsCaptureItem) -> Self {
+        Self::with(|outlet| start(outlet, move |outlet, line| present(&item, outlet, line)))
+    }
+
+    pub fn with(open: impl FnOnce(kkvm_media::Outlet) -> Closer) -> Self {
+        let (sharing, outlet) = Sharing::new();
+        Self {
+            closer: Some(open(outlet)),
+            sharing,
+            decoder: Decoder::software().expect("decodificador"),
+        }
+    }
+
+    #[track_caller]
+    pub fn next(&self) -> Shared {
+        wait(self.sharing.next(true), Duration::from_secs(10)).expect("novidade em 10 s")
+    }
+
+    /// O próximo quadro. Avisos de lugar no caminho ficam em `None`: aqui ninguém os espera.
+    #[track_caller]
+    pub fn frame(&self) -> Coded {
+        match self.next() {
+            Shared::Frame(frame) => frame,
+            other => panic!("um quadro, e não {other:?}"),
+        }
+    }
+
+    #[track_caller]
+    pub fn open(&mut self, frame: &Coded) -> Picture {
+        let picture = self.decoder.open(&frame.bytes).expect("decodificador vivo");
+        picture.expect("abre na hora")
+    }
+
+    /// Recebe quadros até a cena `wanted` aparecer. Devolve o primeiro que a mostra.
+    #[track_caller]
+    pub fn wait_for(&mut self, wanted: u32) -> Coded {
+        let started = Instant::now();
+        loop {
+            let frame = self.frame();
+            let picture = self.open(&frame);
+            let seen = number(&picture);
+            if seen == Ok(wanted) {
+                return frame;
+            }
+            let late = started.elapsed() > Duration::from_secs(5);
+            assert!(!late, "a cena {wanted} não apareceu: {seen:?}");
+        }
+    }
+}
+
+#[test]
+fn o_que_muda_na_tela_chega_em_quadros() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(1);
+    let mut show = Show::of(canvas.item());
+    // Uma janela não tem lugar: o ponteiro de quem controla fica relativo.
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    let first = show.frame();
+    assert!(first.key, "o primeiro se decodifica sozinho");
+    let picture = show.open(&first);
+    assert_eq!((picture.width, picture.height), (PLACE.width, PLACE.height));
+    assert_eq!(number(&picture), Ok(1));
+    for n in 2..30 {
+        let painted = Instant::now();
+        canvas.show(n);
+        let frame = show.wait_for(n);
+        assert!(!frame.key, "quadro-chave só quando pedido");
+        assert!(
+            frame.at + Duration::from_millis(100) > painted,
+            "a hora é a da captura"
+        );
+    }
+}
+
+/// Uma tela parada se repete, para o outro lado saber que a conexão vive. Um pedido de quadro-chave não espera
+/// uma mudança na tela.
+#[test]
+fn a_tela_parada_se_repete() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(7);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(7);
+    // O sistema ainda pode dar uma ou duas imagens iguais logo depois de abrir.
+    let settled = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < settled {
+        let frame = show.frame();
+        show.open(&frame);
+    }
+    let mut last = show.frame();
+    show.open(&last);
+    for _ in 0..6 {
+        let frame = show.frame();
+        let gap = frame.at - last.at;
+        assert!(gap > STILL - Duration::from_millis(60), "{gap:?}");
+        assert!(gap < STILL * 2, "{gap:?}");
+        assert!(!frame.key);
+        assert_eq!(number(&show.open(&frame)), Ok(7));
+        last = frame;
+    }
+    let asked = Instant::now();
+    show.sharing.refresh();
+    loop {
+        let frame = show.frame();
+        show.open(&frame);
+        if frame.key {
+            break;
+        }
+    }
+    let took = asked.elapsed();
+    report(format_args!("pedido de quadro-chave atendido em {took:?}"));
+    assert!(took < STILL * 2);
+}
+
+/// Dois segundos sem poder mandar nada: só os quadros já comprimidos são velhos, e o seguinte é de agora.
+#[test]
+fn a_rede_parada_nao_acumula() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Arc::new(Canvas::open("Ensaio do compartilhamento", PLACE));
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    let moving = canvas.animate();
+    for _ in 0..30 {
+        let frame = show.frame();
+        show.open(&frame);
+    }
+    sleep(Duration::from_secs(2));
+    let back = Instant::now();
+    let (mut old, mut fresh) = (0, None);
+    while fresh.is_none() {
+        let frame = show.frame();
+        let seen = number(&show.open(&frame));
+        if back.saturating_duration_since(frame.at) > Duration::from_millis(500) {
+            old += 1;
+        } else {
+            fresh = Some((frame, seen));
+        }
+    }
+    let (frame, seen) = fresh.expect("quadro");
+    let behind = moving.shown() - seen.expect("cena inteira");
+    report(format_args!(
+        "rede parada 2 s: {old} quadros de antes, e depois um de {:?} antes da volta, {behind} imagens atrás",
+        back.saturating_duration_since(frame.at)
+    ));
+    assert!(old <= 2, "{old} quadros velhos");
+    assert!(behind < 15, "{behind} imagens atrás");
+}
+
+/// Menos taxa não recomeça o vídeo. Menos pixels recomeça, no mesmo quadro em que o tamanho muda.
+#[test]
+fn a_qualidade_muda_no_meio() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(1);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(1);
+    let mut n = 1;
+    for (bitrate, pixels, size) in [
+        (1_000_000, Quality::FULL.pixels, (640, 360)),
+        (1_000_000, 480 * 270, (480, 270)),
+        (500_000, 480 * 270, (480, 270)),
+        (12_000_000, Quality::FULL.pixels, (640, 360)),
+    ] {
+        let rate = 60;
+        show.sharing.tune(Quality {
+            bitrate,
+            rate,
+            pixels,
+        });
+        let (mut before, mut changes) = (None, 0);
+        // Quem já tinha a vez ainda usa a qualidade anterior.
+        for _ in 0..12 {
+            n += 1;
+            canvas.show(n);
+            let frame = show.frame();
+            let picture = show.open(&frame);
+            let now = (picture.width, picture.height);
+            if before.is_some_and(|before| before != now) {
+                changes += 1;
+                assert!(frame.key, "outro tamanho começa com um quadro-chave");
+            } else if before.is_some() {
+                assert!(!frame.key, "quadro-chave sem necessidade");
+            }
+            assert!(number(&picture).is_ok());
+            before = Some(now);
+        }
+        assert_eq!(before, Some(size));
+        assert!(changes <= 1);
+    }
+}
+
+/// A janela muda de tamanho enquanto é mostrada.
+#[test]
+fn a_janela_esticada_continua_a_vista() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(1);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(1);
+    for (n, (width, height)) in (2..).zip([(800, 600), (321, 201), (1280, 720), (640, 360)]) {
+        canvas.place(Area {
+            width,
+            height,
+            ..PLACE
+        });
+        canvas.show(n);
+        let frame = show.wait_for(n);
+        let after = show.frame();
+        let picture = show.open(&after);
+        assert_eq!(
+            (picture.width, picture.height),
+            kkvm_media::fit(width, height, Quality::FULL.pixels),
+            "a partir de {:?}",
+            frame.at
+        );
+    }
+    // Esticada sem parar, ela ainda aparece.
+    let mut seen = 0;
+    let stretching = Instant::now();
+    while stretching.elapsed() < Duration::from_secs(2) {
+        let extra = stretching.elapsed().as_millis() as u32 / 10;
+        canvas.place(Area {
+            width: 500 + extra,
+            height: 300 + extra,
+            ..PLACE
+        });
+        if let Some(Shared::Frame(frame)) = wait(show.sharing.next(true), Duration::from_millis(20))
+        {
+            show.open(&frame);
+            seen += 1;
+        }
+    }
+    report(format_args!("janela esticada por 2 s: {seen} quadros"));
+    assert!(seen >= 10, "{seen} quadros");
+}
+
+/// O monitor diz o lugar dele, nas mesmas unidades do adaptador de entrada.
+#[test]
+fn o_monitor_diz_o_lugar() {
+    let Some(_turn) = screen() else { return };
+    let (item, area) = monitor();
+    let canvas = Canvas::open("Ensaio do compartilhamento", area);
+    canvas.show(5);
+    let mut show = Show::of(item);
+    assert_eq!(show.next(), Shared::Chosen(Some(area)));
+    show.sharing.begin();
+    show.wait_for(5);
+}
+
+/// Sem quem veja, nada é capturado: a borda do sistema nem aparece.
+#[test]
+fn antes_da_vez_nada_e_capturado() {
+    let Some(_turn) = screen() else { return };
+    let (item, area) = monitor();
+    let canvas = Canvas::open("Ensaio do compartilhamento", area);
+    canvas.show(5);
+    let edge = || on_screen(area.x + 1, area.y + area.height as i32 / 2);
+    eventually("cena na tela", || edge()[0] == edge()[1]);
+    let before = edge();
+    let mut show = Show::of(item);
+    assert!(matches!(show.next(), Shared::Chosen(_)));
+    let until = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < until {
+        assert_eq!(edge(), before, "a captura começou sem ninguém pedir");
+        sleep(Duration::from_millis(5));
+    }
+    show.sharing.begin();
+    show.wait_for(5);
+    eventually("borda do sistema", || edge() != before);
+    show.closer = None;
+    assert_eq!(edge(), before, "fechado, a borda já saiu");
+    assert_eq!(show.next(), Shared::Ended(End::Cancelled));
+}
+
+#[test]
+fn a_janela_que_some_encerra() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(5);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(5);
+    drop(canvas);
+    let end = loop {
+        match show.next() {
+            Shared::Frame(_) => {}
+            other => break other,
+        }
+    };
+    assert_eq!(end, Shared::Ended(End::SourceGone));
+}
+
+/// Encerrar fecha a captura na hora, mesmo que a thread dela esteja presa em outra coisa.
+#[test]
+fn encerrar_nao_espera_a_thread_ocupada() {
+    let Some(_turn) = screen() else { return };
+    let (item, area) = monitor();
+    let canvas = Canvas::open("Ensaio do compartilhamento", area);
+    canvas.show(5);
+    let edge = move || on_screen(area.x + 1, area.y + area.height as i32 / 2);
+    eventually("cena na tela", || edge()[0] == edge()[1]);
+    let before = edge();
+    let busy = Arc::new(AtomicBool::new(false));
+    let show = Show::with({
+        let busy = Arc::clone(&busy);
+        move |outlet| {
+            start(outlet, move |_, line| {
+                let gpu = Gpu::open().expect("placa");
+                let size = (area.width, area.height);
+                let capture = Capture::open(&gpu, &item, size, false).expect("captura");
+                assert!(line.captures(capture.handle()));
+                busy.store(true, Ordering::Release);
+                // Um codificador travado.
+                sleep(Duration::from_millis(1_500));
+                Ok(())
+            })
+        }
+    });
+    eventually("captura aberta", || {
+        busy.load(Ordering::Acquire) && edge() != before
+    });
+    let Show {
+        closer, sharing, ..
+    } = show;
+    let closing = Instant::now();
+    let closing_thread = spawn(move || drop(closer));
+    let border = eventually("fim da borda", || edge() == before);
+    let ended = wait(sharing.next(true), Duration::from_secs(1));
+    assert_eq!(ended, Some(Shared::Ended(End::Cancelled)));
+    report(format_args!(
+        "encerrar com a thread presa: a borda some em {border:?}"
+    ));
+    assert!(closing.elapsed() < Duration::from_millis(1_000));
+    closing_thread.join().expect("fechar");
+    let took = closing.elapsed();
+    assert!(
+        took < Duration::from_secs(3),
+        "esperou só a thread: {took:?}"
+    );
+}
+
+/// Uma falha inesperada na thread vira um fim, e quem encerra não fica esperando.
+#[test]
+fn uma_falha_na_thread_vira_fim() {
+    let mut show = Show::with(|outlet| start(outlet, |_, _| panic!("de propósito")));
+    assert_eq!(show.next(), Shared::Ended(End::Failed));
+    let closing = Instant::now();
+    show.closer = None;
+    assert!(closing.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn so_ha_h264() {
+    assert_eq!(System.encodes(), [Format::H264]);
+    assert_eq!(System.decodes(), [Format::H264]);
+    let show = Show::with(|outlet| System.share(Format::Vp8, outlet));
+    assert_eq!(show.next(), Shared::Ended(End::Unsupported));
+}
+
+/// Os quadros saem inteiros, com o cabeçalho em cada quadro-chave, também pelo contrato.
+#[test]
+fn todo_quadro_chave_traz_o_cabecalho() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    let mut keys = 0;
+    for n in 1..20 {
+        canvas.show(n);
+        let frame = show.frame();
+        show.open(&frame);
+        assert_eq!(frame.key, annexb::header(&frame.bytes).is_some());
+        keys += u32::from(frame.key);
+        if n % 5 == 0 {
+            show.sharing.refresh();
+        }
+    }
+    assert!((3..=4).contains(&keys), "{keys}");
+}

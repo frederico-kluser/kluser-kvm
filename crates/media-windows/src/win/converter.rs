@@ -348,7 +348,7 @@ fn target(gpu: &Gpu, size: Size) -> Result<Target> {
 }
 
 /// Tamanho de uma textura.
-pub fn size_of(texture: &ID3D11Texture2D) -> Size {
+pub fn extent(texture: &ID3D11Texture2D) -> Size {
     let mut description = D3D11_TEXTURE2D_DESC::default();
     // SAFETY: a chamada só escreve a descrição.
     unsafe { texture.GetDesc(&mut description) };

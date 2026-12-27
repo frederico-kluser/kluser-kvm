@@ -8,6 +8,7 @@ mod canvas;
 mod capture;
 mod codec;
 mod colors;
+mod share;
 
 use std::fmt::Arguments;
 use std::io::Write;
@@ -21,7 +22,7 @@ use kkvm_media::{Colors, Layout, Matrix, Picture};
 use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12};
 
-use super::converter::{Converter, Plan, size_of};
+use super::converter::{Converter, Plan, extent};
 use super::gpu::{Gpu, Size};
 
 /// Escreve no registro do CI mesmo quando o ensaio passa. Só contagens e tempos.
@@ -116,7 +117,7 @@ fn frame(gpu: &Gpu, size: Size, number: u32) -> ID3D11Texture2D {
 
 /// Uma textura NV12, lida de volta como quem assiste a veria.
 fn seen(gpu: &Gpu, image: &ID3D11Texture2D) -> Picture {
-    let (width, height) = size_of(image);
+    let (width, height) = extent(image);
     let staging = gpu
         .readable((width, height), DXGI_FORMAT_NV12)
         .expect("textura de leitura");

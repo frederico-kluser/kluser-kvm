@@ -30,7 +30,7 @@ fn next(capture: &Capture) -> Shot {
 fn read(gpu: &Gpu, shot: &Shot) -> Result<u32, String> {
     let plan = Plan {
         from: shot.size,
-        texture: size_of(&shot.texture),
+        texture: extent(&shot.texture),
         to: kkvm_media::fit(shot.size.0, shot.size.1, 1_920 * 1_080),
         white: None,
     };
@@ -54,7 +54,7 @@ fn wait_for(gpu: &Gpu, capture: &Capture, wanted: u32) -> Shot {
 }
 
 /// Cor de um ponto da tela, como a pessoa a vê.
-fn on_screen(x: i32, y: i32) -> [u8; 3] {
+pub fn on_screen(x: i32, y: i32) -> [u8; 3] {
     // SAFETY: só lê um ponto da tela, e devolve o que pegou.
     let color = unsafe {
         let screen = GetDC(None);
@@ -179,7 +179,7 @@ fn a_janela_muda_de_tamanho() {
         capture.renew(new, false).expect("tamanho novo");
         let shot = wait_for(&gpu, &capture, n);
         assert_eq!((shot.size, shot.content), (new, new));
-        assert_eq!(size_of(&shot.texture), new);
+        assert_eq!(extent(&shot.texture), new);
     }
 }
 

@@ -21,7 +21,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 use windows::core::{IInspectable, Interface, Ref, Result};
 
-use super::converter::size_of;
+use super::converter::extent;
 use super::gpu::{Gpu, Size};
 
 /// Imagens que a captura tem em voo: a que está sendo comprimida, a mais nova e a que o sistema escreve.
@@ -226,7 +226,7 @@ impl Shot {
         let texture: ID3D11Texture2D = unsafe { access.GetInterface() }?;
         let content = frame.ContentSize()?;
         let content = (content.Width.max(1) as u32, content.Height.max(1) as u32);
-        let (width, height) = size_of(&texture);
+        let (width, height) = extent(&texture);
         Ok(Self {
             // Enquanto a textura não acompanha o tamanho novo, só parte da imagem cabe nela.
             size: (content.0.min(width), content.1.min(height)),
