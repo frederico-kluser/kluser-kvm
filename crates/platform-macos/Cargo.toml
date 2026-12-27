@@ -12,6 +12,12 @@ publish.workspace = true
 kkvm-input-map.workspace = true
 kkvm-platform.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGSession", "CGWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "hidsystem"] }
+
 [lints]
 workspace = true
 
