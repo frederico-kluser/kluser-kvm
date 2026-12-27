@@ -5,14 +5,18 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use kkvm_ipc::{Event, Frames, Order, frame};
-use kkvm_platform::Function;
+use kkvm_ipc::{Capability, Event, Frames, Order, frame};
+use kkvm_platform::{Function, SessionKind};
 
 /// Folga para uma máquina ocupada.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-fn start() -> Child {
+fn program() -> Command {
     Command::new(env!("CARGO_BIN_EXE_kluser-kvm-agent"))
+}
+
+fn start(mut program: Command) -> Child {
+    program
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -36,9 +40,9 @@ fn leaves(mut child: Child) {
     assert!(status.success(), "{status}");
 }
 
-#[test]
-fn responde_o_que_este_computador_consegue() {
-    let mut child = start();
+/// O que o programa responde na segunda vez: o mesmo processo atende mais de uma pergunta.
+fn diagnosis(program: Command) -> (SessionKind, Vec<Capability>) {
+    let mut child = start(program);
     let mut output = child.stdout.take().expect("saída");
     let (heard, events) = channel();
     std::thread::spawn(move || {
@@ -51,20 +55,49 @@ fn responde_o_que_este_computador_consegue() {
         }
     });
     let input = child.stdin.as_mut().expect("entrada");
-    for _ in 0..2 {
+    let [_, answer] = [(); 2].map(|()| {
         input.write_all(&frame(&Order::Diagnose)).expect("pedido");
         match events.recv_timeout(PATIENCE).expect("resposta") {
-            Event::Capabilities(session, list) => {
-                println!("{session:?}: {list:#?}");
-                assert_eq!(list.len(), Function::ALL.len());
-            }
+            Event::Capabilities(session, list) => (session, list),
             other => panic!("{other:?}"),
         }
-    }
+    });
     leaves(child);
+    answer
+}
+
+#[test]
+fn responde_o_que_este_computador_consegue() {
+    let (session, list) = diagnosis(program());
+    println!("{session:?}: {list:#?}");
+    assert_eq!(list.len(), Function::ALL.len());
+}
+
+/// A pessoa fica sabendo por que nada é oferecido. A rede não depende da sessão.
+#[cfg(target_os = "linux")]
+#[test]
+fn sem_sessao_grafica_diz_o_que_falta() {
+    use kkvm_platform::{Availability, Missing};
+    let mut program = program();
+    for name in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"] {
+        program.env_remove(name);
+    }
+    let (session, list) = diagnosis(program);
+    assert_eq!(session, SessionKind::None);
+    let missing = Availability::Unavailable(Missing::GraphicalSession);
+    let answers: Vec<_> = list.iter().map(|c| (c.function, c.availability)).collect();
+    assert_eq!(
+        answers,
+        [
+            (Function::Control, missing),
+            (Function::Receive, missing),
+            (Function::ShareScreen, missing),
+            (Function::Discover, Availability::Unverified),
+        ]
+    );
 }
 
 #[test]
 fn sem_painel_nao_fica_nada_para_tras() {
-    leaves(start());
+    leaves(start(program()));
 }
