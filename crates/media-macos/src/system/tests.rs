@@ -128,10 +128,15 @@ fn kinds(frame: &Coded) -> Vec<u8> {
     kinds.filter(|kind| *kind != NOTICE).collect()
 }
 
-#[test]
-fn o_que_sai_e_o_combinado_e_volta_igual() {
+/// O que exigir para ter cada codificador: o de baixa latência e, para quem não o tem, o comum.
+fn encoders() -> [Vec<&'static CFString>; 2] {
     // SAFETY: é uma constante do sistema.
     let quick = unsafe { kVTVideoEncoderSpecification_EnableLowLatencyRateControl };
+    [vec![quick], vec![]]
+}
+
+#[test]
+fn o_que_sai_e_o_combinado_e_volta_igual() {
     for size in [
         (1_920, 1_080),
         (1_280, 720),
@@ -140,9 +145,8 @@ fn o_que_sai_e_o_combinado_e_volta_igual() {
         (640, 360),
     ] {
         let images: Vec<_> = (1..=5).map(|number| numbered(size, number)).collect();
-        // O de baixa latência e, para quem não o tem, o comum.
-        for wanted in [&[quick][..], &[]] {
-            let encoder = Encoder::open(size, Quality::FULL, wanted).expect("codificador");
+        for wanted in encoders() {
+            let encoder = Encoder::open(size, Quality::FULL, &wanted).expect("codificador");
             let viewer = Viewer::new(&Mac);
             for (expected, image) in (1..).zip(&images) {
                 let key = matches!(expected, 1 | 4);
@@ -247,20 +251,20 @@ fn property(session: &VTSession, key: &CFString) -> Option<CFRetained<CFType>> {
     }
 }
 
-/// Qual codificador e qual decodificador o sistema escolheu, e se são da placa.
-fn describe(encoder: &Encoder, size: (u32, u32), quality: Quality) -> String {
+/// Qual codificador, dos que atendem a `wanted`, e qual decodificador o sistema escolheu, e se são da placa.
+fn describe(encoder: &Encoder, size: (u32, u32), wanted: &[&CFString]) -> String {
     // SAFETY: são constantes do sistema.
-    let (name, quick, hardware, decodes) = unsafe {
+    let (name, hardware, decodes) = unsafe {
         (
             kVTCompressionPropertyKey_EncoderID,
-            kVTVideoEncoderSpecification_EnableLowLatencyRateControl,
             kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder,
             kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
         )
     };
     let name = property(&encoder.session, name).and_then(|name| name.downcast::<CFString>().ok());
     // O de baixa latência não responde se é da placa. Exigir que seja também responde.
-    let strict = Encoder::open(size, quality, &[quick, hardware]).is_some();
+    let strict = [wanted, &[hardware]].concat();
+    let strict = Encoder::open(size, Quality::FULL, &strict).is_some();
     let decoder = decoder::sample().expect("decodificador");
     let decodes = property(&decoder.session, decodes)
         .and_then(|value| value.downcast::<CFBoolean>().ok())
@@ -282,7 +286,7 @@ fn gravar_amostra() {
     let path = std::env::var_os("KKVM_AMOSTRA").expect("KKVM_AMOSTRA");
     let size = (640, 360);
     let encoder = Encoder::new(size, Quality::FULL).expect("codificador");
-    println!("{}", describe(&encoder, size, Quality::FULL));
+    println!("{}", describe(&encoder, size, &encoders()[0]));
     let frames = (1..=12).map(|number| {
         let frame = compress(&encoder, &numbered(size, number), matches!(number, 1 | 7));
         (frame.key, frame.bytes.to_vec())
@@ -290,60 +294,68 @@ fn gravar_amostra() {
     std::fs::write(path, Clip(frames.collect()).to_bytes()).expect("arquivo gravado");
 }
 
-/// Mede a compressão e a abertura, no ritmo do vídeo e com tudo mudando a cada quadro:
+/// Mede a compressão e a abertura com cada codificador, no ritmo do vídeo e com tudo mudando a cada quadro:
 /// `cargo test --release -p kkvm-media-macos -- --ignored --nocapture medir`
 #[test]
-#[ignore = "mede por um minuto"]
+#[ignore = "mede por um minuto e meio"]
 fn medir() {
-    const SECONDS: u32 = 20;
     for (size, rate) in [((1_920, 1_080), 60), ((1_280, 720), 30)] {
         let quality = Quality {
             rate,
             ..Quality::FULL
         };
-        let encoder = Encoder::new(size, quality).expect("codificador");
-        let (width, height) = size;
-        println!(
-            "{width} × {height} a {rate}: {}",
-            describe(&encoder, size, quality)
-        );
         let images: Vec<_> = (0..60).map(|number| busy(size, number)).collect();
-        let (tell, frames) = channel::<(Coded, Duration)>();
-        let (meter, start) = (Meter::start(), Instant::now());
-        let watcher = thread::spawn(move || {
-            let viewer = Viewer::new(&Mac);
-            let (mut compressed, mut opened) = (Samples::default(), Samples::default());
-            let mut bytes = 0;
-            for (frame, took) in frames {
-                compressed.add(took);
-                bytes += frame.bytes.len();
-                let start = Instant::now();
-                viewer.push(frame, true);
-                viewer.see();
-                opened.add(start.elapsed());
-            }
-            (compressed, opened, bytes)
-        });
-        for index in 0..rate * SECONDS {
-            let due = start + Duration::from_secs(1) * index / rate;
-            thread::sleep(due.saturating_duration_since(Instant::now()));
-            let (tell, image) = (tell.clone(), &images[index as usize % images.len()]);
-            let at = Instant::now();
-            encoder.encode(image, index == 0, at, move |frame| {
-                let _ = tell.send((frame, at.elapsed()));
-            });
+        for wanted in encoders() {
+            let Some(encoder) = Encoder::open(size, quality, &wanted) else {
+                println!("sem codificador de baixa latência");
+                continue;
+            };
+            let (width, height) = size;
+            let about = describe(&encoder, size, &wanted);
+            println!("{width} × {height} a {rate}: {about}");
+            measure(encoder, &images, rate);
         }
-        // Os que ainda estão no codificador saem antes de ele fechar.
-        drop((encoder, tell));
-        let (compressed, opened, bytes) = watcher.join().expect("sem pânico");
-        let seconds = start.elapsed().as_secs_f64();
-        println!("  comprimir: {}", compressed.summary());
-        println!("  abrir:     {}", opened.summary());
-        println!(
-            "  {:.1} quadros por segundo, {:.1} Mbit/s",
-            compressed.len() as f64 / seconds,
-            bytes as f64 * 8.0 / seconds / 1e6,
-        );
-        println!("  {}", meter.summary());
     }
+}
+
+/// Comprime e abre `rate` quadros por segundo.
+fn measure(encoder: Encoder, images: &[Image], rate: u32) {
+    const SECONDS: u32 = 20;
+    let (tell, frames) = channel::<(Coded, Duration)>();
+    let (meter, start) = (Meter::start(), Instant::now());
+    let watcher = thread::spawn(move || {
+        let viewer = Viewer::new(&Mac);
+        let (mut compressed, mut opened) = (Samples::default(), Samples::default());
+        let mut bytes = 0;
+        for (frame, took) in frames {
+            compressed.add(took);
+            bytes += frame.bytes.len();
+            let start = Instant::now();
+            viewer.push(frame, true);
+            viewer.see();
+            opened.add(start.elapsed());
+        }
+        (compressed, opened, bytes)
+    });
+    for index in 0..rate * SECONDS {
+        let due = start + Duration::from_secs(1) * index / rate;
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+        let (tell, image) = (tell.clone(), &images[index as usize % images.len()]);
+        let at = Instant::now();
+        encoder.encode(image, index == 0, at, move |frame| {
+            let _ = tell.send((frame, at.elapsed()));
+        });
+    }
+    // Os que ainda estão no codificador saem antes de ele fechar.
+    drop((encoder, tell));
+    let (compressed, opened, bytes) = watcher.join().expect("sem pânico");
+    let seconds = start.elapsed().as_secs_f64();
+    println!("  comprimir: {}", compressed.summary());
+    println!("  abrir:     {}", opened.summary());
+    println!(
+        "  {:.1} quadros por segundo, {:.1} Mbit/s",
+        compressed.len() as f64 / seconds,
+        bytes as f64 * 8.0 / seconds / 1e6,
+    );
+    println!("  {}", meter.summary());
 }
