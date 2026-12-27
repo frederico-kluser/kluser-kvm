@@ -569,7 +569,6 @@ fn quem_recebe_solta_so_o_que_pressionou() {
     // Silêncio: ninguém manda uma mensagem final.
     let late = session.receiver.tick(Duration::from_secs(1));
     assert_eq!(late, Err(StopReason::Timeout));
-    // De 0x10 em diante os modificadores aparecem também sem o lado.
     assert_eq!(pressed(), [VK_B as u32]);
     up(SCAN_B);
     stage.witness.expect(&[

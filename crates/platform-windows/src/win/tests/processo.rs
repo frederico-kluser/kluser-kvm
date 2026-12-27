@@ -254,7 +254,7 @@ fn serve() {
             }),
             // Separado da soltura, que também é recusada e esconderia uma descida aceita por engano.
             "descer" => apply(&mut applier, |it| it.key(A, Phase::Down, false)),
-            "mover" => apply(&mut applier, |it| it.move_by(1, 0)),
+            "mover" => apply(&mut applier, |it| it.move_by(256, 0)),
             "segurar" => apply(&mut applier, |it| {
                 it.key(SHIFT, Phase::Down, false)?;
                 it.button(5, Phase::Down)

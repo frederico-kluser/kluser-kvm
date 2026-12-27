@@ -114,7 +114,7 @@ fn sem_ninguem() {
     let lines = BufReader::new(child.stdout.take().unwrap()).lines();
     for line in lines.map_while(Result::ok) {
         say(format_args!("FISICO {line}"));
-        if line.starts_with("1. ") {
+        if line.contains("1. Aperte") {
             sleep(Duration::from_millis(500));
             strike(SCAN_F8, false);
         }
@@ -126,13 +126,13 @@ fn sem_ninguem() {
             sys::send(&[wheel]);
             strike(SCAN_F8, false);
         }
-        if line.starts_with("3. ") {
+        if line.contains("3. Confira") {
             say(format_args!(
                 "FISICO janela durante o controle: {:x?}",
                 witness.take()
             ));
         }
-        if line.starts_with("Por 10 s") {
+        if line.contains("Por 10 s") {
             sleep(Duration::from_millis(500));
             for phase in [true, false, true, false] {
                 sys::send(&[key(SCAN_A, false, phase, FINGER)]);

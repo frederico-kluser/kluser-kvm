@@ -396,23 +396,18 @@ fn dispositivo_absoluto_vira_deslocamento_entre_pontos() {
     let tap = Recorder::new(true);
     let mut capture = control(&tap);
     let (x, y) = sys::cursor().unwrap();
-    // O primeiro ponto é medido a partir do ponteiro, e o Raw Input diz que tipo é.
-    sys::send(&[sys::move_to_pixel(x + 20, y, OTHER)]);
-    sleep(Duration::from_millis(60));
+    // Até o Raw Input dizer que tipo é, o ponto é medido a partir do ponteiro. Depois, repetir o mesmo
+    // ponto não é movimento.
+    eventually("tipo do dispositivo", || {
+        sys::send(&[sys::move_to_pixel(x + 20, y, OTHER)]);
+        tap.take() == [Got::Motion(0, 0)]
+    });
     for (dx, dy) in [(30, 0), (30, 15), (0, 0)] {
         sys::send(&[sys::move_to_pixel(x + dx, y + dy, OTHER)]);
     }
     capture.stop();
     let pixels = |x, y| Got::Motion(x * 256, y * 256);
-    assert_eq!(
-        tap.take(),
-        [
-            pixels(20, 0),
-            pixels(10, 0),
-            pixels(0, 15),
-            pixels(-30, -15)
-        ]
-    );
+    assert_eq!(tap.take(), [pixels(10, 0), pixels(0, 15), pixels(-30, -15)]);
 }
 
 #[test]
