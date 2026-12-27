@@ -17,6 +17,7 @@ use kkvm_signaling_protocol::{Grants, Inviting, Route};
 const ORIGIN: &str = "https://kvm.example.com";
 const S: [u8; 16] = [7; 16];
 const INSTANT: Duration = Duration::from_millis(1);
+const NOBODY: [PeerId; 0] = [];
 
 struct World {
     hub: Hub,
@@ -52,10 +53,7 @@ fn envelope(me: &Identity, text: &str) -> Vec<u8> {
 impl World {
     fn new() -> Self {
         let [a, b, c] = [1, 2, 3].map(|seed| Identity::from_seed(&[seed; 32]));
-        let mut admission = Admission {
-            relay: true,
-            ..Admission::default()
-        };
+        let mut admission = Admission::new(true);
         for id in [a.id(), b.id(), c.id()] {
             admission.admit(id);
         }
@@ -79,10 +77,7 @@ impl World {
     }
 
     fn admission(&self, pairs: &[(PeerId, PeerId)], installations: &[PeerId]) -> Admission {
-        let mut admission = Admission {
-            relay: true,
-            ..Admission::default()
-        };
+        let mut admission = Admission::new(true);
         installations.iter().for_each(|id| admission.admit(*id));
         pairs.iter().for_each(|(a, b)| admission.allow(*a, *b));
         admission
@@ -294,21 +289,21 @@ fn so_se_veem_dois_que_se_aceitam_e_foram_permitidos() {
     let (a, b, c) = (w.a.id(), w.b.id(), w.c.id());
     assert_eq!(w.hub.peers(&a, w.now), [b]);
     // B está visível e A não abriu a visibilidade.
-    assert_eq!(w.hub.peers(&b, w.now), []);
+    assert_eq!(w.hub.peers(&b, w.now), NOBODY);
 
     // C aceita todos e todos o aceitam: falta a permissão de quem administra.
     w.enter(3);
     w.hub.announce(&c, &[a, b], true, w.now).unwrap();
     w.hub.announce(&b, &[a, c], true, w.now).unwrap();
-    assert_eq!(w.hub.peers(&c, w.now), []);
-    assert_eq!(w.hub.peers(&b, w.now), []);
+    assert_eq!(w.hub.peers(&c, w.now), NOBODY);
+    assert_eq!(w.hub.peers(&b, w.now), NOBODY);
 
     // Permitido, mas um dos lados não aceita.
     w.hub.announce(&b, &[c], true, w.now).unwrap();
-    assert_eq!(w.hub.peers(&a, w.now), []);
+    assert_eq!(w.hub.peers(&a, w.now), NOBODY);
     w.hub.announce(&b, &[a], true, w.now).unwrap();
     w.hub.announce(&a, &[], false, w.now).unwrap();
-    assert_eq!(w.hub.peers(&a, w.now), []);
+    assert_eq!(w.hub.peers(&a, w.now), NOBODY);
 }
 
 #[test]
@@ -319,7 +314,7 @@ fn visibilidade_fecha_sozinha_ou_na_hora() {
     w.pass(VISIBILITY - INSTANT);
     assert_eq!(w.hub.peers(&a, w.now), [b]);
     w.pass(INSTANT);
-    assert_eq!(w.hub.peers(&a, w.now), []);
+    assert_eq!(w.hub.peers(&a, w.now), NOBODY);
 
     assert_eq!(w.hub.announce(&b, &[a], true, w.now).unwrap(), VISIBILITY);
     assert_eq!(w.hub.peers(&a, w.now), [b]);
@@ -327,7 +322,7 @@ fn visibilidade_fecha_sozinha_ou_na_hora() {
         w.hub.announce(&b, &[a], false, w.now).unwrap(),
         Duration::ZERO
     );
-    assert_eq!(w.hub.peers(&a, w.now), []);
+    assert_eq!(w.hub.peers(&a, w.now), NOBODY);
 }
 
 #[test]
@@ -367,7 +362,7 @@ fn terceiro_recebe_a_mesma_resposta_para_tudo_que_nao_e_dele() {
         assert_eq!(w.hub.relay(&c, &session, w.now), Err(same));
         assert_eq!(w.hub.end(&c, &session, w.now), Err(same));
     }
-    assert_eq!(w.read(c, 0), []);
+    assert!(w.read(c, 0).is_empty());
 }
 
 #[test]
@@ -461,9 +456,9 @@ fn mensagem_so_sai_da_caixa_depois_de_confirmada() {
     assert_eq!(rest.len(), 6 - MAX_BATCH);
     assert!(rest[0].cursor > first[MAX_BATCH - 1].cursor);
     let last = rest.last().unwrap().cursor;
-    assert_eq!(w.read(b, last), []);
+    assert!(w.read(b, last).is_empty());
     // Confirmado não volta, mesmo que alguém peça desde o começo.
-    assert_eq!(w.read(b, 0), []);
+    assert!(w.read(b, 0).is_empty());
     let poll = w.hub.begin_poll(&b).unwrap();
     assert_eq!(
         refusal(w.hub.fetch(&b, poll, last + 1, w.now)),
@@ -511,7 +506,7 @@ fn mensagem_vence_na_caixa() {
     w.enter(2);
     assert_eq!(w.read(w.b.id(), 0).len(), 1);
     w.pass(INSTANT);
-    assert_eq!(w.read(w.b.id(), 0), []);
+    assert!(w.read(w.b.id(), 0).is_empty());
 }
 
 #[test]
@@ -528,19 +523,21 @@ fn caixa_e_sessoes_tem_limite() {
     w.hub.announce(&a, &[b], true, w.now).unwrap();
     w.post(2, a, [100; 16], 1).unwrap();
 
-    let mut sent = MAX_SESSIONS;
-    'full: for sequence in 2..=MAX_SEQUENCE {
+    // A enche a caixa de B com o que as sessões permitem.
+    for sequence in 2..=MAX_SEQUENCE {
         for n in 0..MAX_SESSIONS {
-            match w.post(1, b, [n as u8; 16], sequence) {
-                Ok(()) => sent += 1,
-                Err(problem) => {
-                    assert_eq!(problem.error, Refusal::TooMany);
-                    break 'full;
-                }
-            }
+            w.post(1, b, [n as u8; 16], sequence).unwrap();
         }
     }
-    assert_eq!(sent, MAX_INBOX);
+    assert_eq!(MAX_SESSIONS * MAX_SEQUENCE as usize, MAX_INBOX);
+    w.hub.end(&b, &[0; 16], w.now).unwrap();
+    let full = w.post(1, b, [101; 16], 1).unwrap_err();
+    assert_eq!(full.error, Refusal::TooMany);
+    assert!(full.retry_after_ms.is_some());
+    // Assim que B confirma alguma coisa, volta a caber.
+    let read = w.read(b, 0);
+    w.read(b, read[0].cursor);
+    w.post(1, b, [101; 16], 1).unwrap();
 }
 
 #[test]
@@ -658,11 +655,11 @@ fn revogar_corta_acesso_presenca_mensagens_e_sessao() {
         Refusal::Unauthenticated
     );
     assert_eq!(refusal(w.hub.renew(&b, &S, w.now)), Refusal::NotAvailable);
-    assert_eq!(w.read(b, 0), []);
+    assert!(w.read(b, 0).is_empty());
     let challenge = w.hub.challenge(w.now).unwrap();
     let again = w.hub.login(&login(&w.a, ORIGIN, &challenge), w.now);
     assert_eq!(refusal(again), Refusal::NotRegistered);
-    assert_eq!(w.hub.peers(&b, w.now), []);
+    assert_eq!(w.hub.peers(&b, w.now), NOBODY);
     // Registrado outra vez, começa do zero: nada retoma sozinho.
     let back = w.admission(&[(b, a)], &[a, b, c]);
     w.hub.set_admission(back);

@@ -39,6 +39,14 @@ pub struct Admission {
 }
 
 impl Admission {
+    /// Lista vazia.
+    pub fn new(relay: bool) -> Self {
+        Self {
+            relay,
+            ..Self::default()
+        }
+    }
+
     /// Admite uma instalação.
     pub fn admit(&mut self, id: PeerId) {
         self.installations.insert(id);

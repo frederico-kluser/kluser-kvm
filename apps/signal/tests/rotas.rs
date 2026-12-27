@@ -190,7 +190,7 @@ async fn negociacao_inteira_pelas_rotas() {
     };
     assert_eq!((message.from, message.session), (w.a.id(), S));
     let next = format!("{}?after={}", route::MESSAGES, message.cursor);
-    assert_eq!(w.get(&next, &b).await.json::<Inbox>().messages, []);
+    assert!(w.get(&next, &b).await.json::<Inbox>().messages.is_empty());
 
     assert_eq!(w.post(&w.b, &b, w.a.id(), 1).await.status, 200);
     let lease: Lease = w
@@ -247,7 +247,7 @@ async fn espera_termina_com_a_mensagem_ou_em_quinze_segundos() {
     let start = Instant::now();
     // Pede mais do que o permitido.
     let empty: Inbox = w.get("/v1/messages?wait_ms=600000", &b).await.json();
-    assert_eq!(empty.messages, []);
+    assert!(empty.messages.is_empty());
     assert_eq!(start.elapsed(), Duration::from_secs(15));
 
     let poll = poll!(w, &b, "/v1/messages?wait_ms=15000");
@@ -282,7 +282,7 @@ async fn outra_busca_revogacao_e_encerramento_terminam_a_espera() {
     let start = Instant::now();
     let old = poll!(w, &b, "/v1/messages?wait_ms=15000");
     let new = poll!(w, &b, "/v1/messages?wait_ms=15000");
-    assert_eq!(old.await.json::<Inbox>().messages, []);
+    assert!(old.await.json::<Inbox>().messages.is_empty());
 
     let id = w.b.id();
     w.folder
@@ -313,7 +313,13 @@ async fn registro_mudado_vale_sem_reiniciar_e_danificado_fecha() {
         .unwrap();
     assert_eq!(w.get(route::PEERS, &a).await.json::<Peers>().peers, [to]);
     w.service.tick();
-    assert_eq!(w.get(route::PEERS, &a).await.json::<Peers>().peers, []);
+    assert!(
+        w.get(route::PEERS, &a)
+            .await
+            .json::<Peers>()
+            .peers
+            .is_empty()
+    );
 
     // Uma leitura ruim é tolerada. Se continua, ninguém mais é admitido.
     let file = w.path.path().join("registro.json");
@@ -414,7 +420,7 @@ async fn sem_gravar_o_uso_nao_ha_credencial() {
     // Uma pasta no lugar do arquivo impede a troca.
     std::fs::create_dir(w.path.path().join("uso-do-relay.json")).unwrap();
     assert_eq!(servers(&w, &a).await.relay_status, RelayStatus::Unavailable);
-    assert_eq!(w.relay.issued(), []);
+    assert!(w.relay.issued().is_empty());
 }
 
 // O que não pode vazar ----------------------------------------------------------------------------

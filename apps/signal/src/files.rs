@@ -227,10 +227,7 @@ impl Registry {
 
     /// O que o servidor precisa saber. Os nomes ficam de fora.
     pub fn admission(&self) -> Admission {
-        let mut admission = Admission {
-            relay: self.relay,
-            ..Admission::default()
-        };
+        let mut admission = Admission::new(self.relay);
         for id in self.names.keys() {
             admission.admit(*id);
         }
