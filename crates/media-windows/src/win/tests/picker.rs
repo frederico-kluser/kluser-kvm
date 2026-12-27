@@ -262,6 +262,31 @@ fn desistir() {
     }
 }
 
+/// A ativação automática do Windows às vezes já devolveu a frente ao
+/// painel. Force o outro caso com duas janelas separadas da bancada.
+#[test]
+fn devolver_o_teclado_so_quando_a_dona_esta_na_frente() {
+    let Some(_turn) = screen() else { return };
+    let panel = Canvas::open("Janela do painel", PLACE);
+    let owner = Canvas::open("Janela do auxiliar", PLACE);
+    let other = Canvas::open("Outra janela", PLACE);
+    let give_back = || {
+        crate::win::picker::give_back(owner.window(), panel.window(), std::process::id(), || false)
+    };
+    owner.come_forward();
+    eventually("auxiliar na frente", || owner.is_in_front());
+    give_back();
+    eventually("teclado do painel", || panel.is_in_front());
+
+    other.come_forward();
+    eventually("outra janela na frente", || other.is_in_front());
+    give_back();
+    assert!(
+        other.is_in_front(),
+        "o programa tomou o teclado de outra janela"
+    );
+}
+
 /// Encerrar fecha o seletor de verdade, em qualquer momento da abertura dele.
 #[test]
 fn encerrar_fecha_o_seletor() {
@@ -295,7 +320,10 @@ fn o_seletor_espera_a_janela_do_programa() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.come_forward();
+    let process = std::process::id();
+    assert_eq!(crate::win::picker::in_front(process), Some(canvas.window()));
     canvas.leave_front();
+    assert!(crate::win::picker::in_front(process).is_none());
     let mut show = share();
     nothing_opens();
     canvas.come_forward();
@@ -315,6 +343,7 @@ fn o_seletor_fecha_se_o_painel_some() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do seletor", PLACE);
     canvas.come_forward();
+    let previous = frames();
     let mut helper = Command::new(crate::win::process::program().expect("auxiliar"))
         .arg("mostrar")
         .stdin(Stdio::piped())
@@ -332,6 +361,16 @@ fn o_seletor_fecha_se_o_painel_some() {
     let start = Instant::now();
     drop(pipe);
     let finished = eventually("fim do auxiliar", || helper.try_wait().unwrap().is_some());
+    let status = helper.wait().expect("auxiliar encerrado");
+    if !status.success() {
+        // O Explorer pode conservar a janela depois da morte do auxiliar.
+        // Retire apenas a que o ensaio abriu e mantenha a falha visível.
+        for frame in frames().into_iter().filter(|f| !previous.contains(f)) {
+            close(frame);
+        }
+        eventually("limpeza do seletor", || !picker.is_open());
+        panic!("o vigia precisou intervir");
+    }
     assert!(finished < Duration::from_secs(3));
     eventually("seletor fechado", || !picker.is_open());
     report(format_args!(

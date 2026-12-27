@@ -50,6 +50,17 @@ impl Compressor {
         quality: Quality,
         key: bool,
     ) -> Result<(bool, Vec<u8>)> {
+        self.press_with(gpu, image, quality, key, Self::open)
+    }
+
+    pub(super) fn press_with(
+        &mut self,
+        gpu: &Gpu,
+        image: &ID3D11Texture2D,
+        quality: Quality,
+        key: bool,
+        mut open: impl FnMut(&mut Self, &Gpu, Size, Quality) -> Result<Encoder>,
+    ) -> Result<(bool, Vec<u8>)> {
         let size = extent(image);
         loop {
             let (mut encoder, is_new) = match self.encoder.take() {
@@ -57,7 +68,7 @@ impl Compressor {
                 old => {
                     // O anterior sai antes: algumas placas só têm lugar para poucos.
                     drop(old);
-                    (self.open(gpu, size, quality)?, true)
+                    (open(self, gpu, size, quality)?, true)
                 }
             };
             encoder.tune(quality.bitrate);
