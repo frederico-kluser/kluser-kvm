@@ -42,7 +42,9 @@ pub(crate) struct Meeting {
 
 enum Side {
     Guest {
-        client: Option<Client>,
+        /// Onde o anfitrião atende.
+        place: (Interface, SocketAddr),
+        client: Option<Box<Client>>,
         /// Conversa em andamento. Soltar desiste, e o anfitrião percebe.
         task: Option<Task>,
     },
@@ -115,6 +117,7 @@ impl Core {
         self.notice = None;
         self.tickets = self.tickets.wrapping_add(1);
         let ticket = self.tickets;
+        let place = (interface.clone(), address);
         let meeting = meet(interface, address, Arc::clone(&self.me), self.card(None));
         let inside = self.inside.clone();
         let task = Task::spawn(async move {
@@ -124,6 +127,7 @@ impl Core {
             ticket,
             pairing: None,
             side: Side::Guest {
+                place,
                 client: None,
                 task: Some(task),
             },
@@ -149,10 +153,12 @@ impl Core {
             Ok((client, pairing)) => {
                 meeting.until = self.clock.at(pairing.deadline());
                 meeting.pairing = Some(pairing);
-                meeting.side = Side::Guest {
-                    client: Some(client),
-                    task: None,
-                };
+                if let Side::Guest {
+                    client: slot, task, ..
+                } = &mut meeting.side
+                {
+                    (*slot, *task) = (Some(Box::new(client)), None);
+                }
             }
             Err(failure) => self.end_meeting(failure),
         }
@@ -207,8 +213,13 @@ impl Core {
             Ok(message) => message,
             Err(error) => return self.end_meeting(error.into()),
         };
+        let peer = pairing.peer();
         match &mut meeting.side {
-            Side::Guest { client, task } => match client.take() {
+            Side::Guest {
+                place,
+                client,
+                task,
+            } => match client.take() {
                 Some(mut client) if accept => {
                     let (ticket, inside) = (meeting.ticket, self.inside.clone());
                     *task = Some(Task::spawn(async move {
@@ -217,15 +228,27 @@ impl Core {
                         let _ = inside.send(Inside::Decided(ticket, address, answer));
                     }));
                 }
-                Some(mut client) => {
+                client => {
+                    // Quem já tinha confirmado recusa por outra conexão. A primeira espera a resposta do
+                    // anfitrião e, se fosse só fechada, talvez nem a confirmação tivesse saído.
+                    let ((interface, address), waiting) = (place.clone(), task.take());
+                    let me = Arc::clone(&self.me);
+                    let refusal = async move {
+                        let mut client = match client {
+                            Some(client) => client,
+                            None => {
+                                let host = Expect::Peer(peer);
+                                Box::new(Client::connect(&interface, address, &me, host).await?)
+                            }
+                        };
+                        client.ask(Topic::Decide, message).await
+                    };
                     self.farewells.spawn_local(async move {
-                        let refusal = client.ask(Topic::Decide, message);
                         let _ = tokio::time::timeout(FAREWELL, refusal).await;
+                        drop(waiting);
                     });
                     self.meeting = None;
                 }
-                // Já tinha confirmado e mudou de ideia: soltar a conversa avisa o anfitrião.
-                None => self.meeting = None,
             },
             Side::Host { waiting } => match waiting.take() {
                 Some(reply) => {
