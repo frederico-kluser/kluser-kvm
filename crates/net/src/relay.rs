@@ -8,7 +8,7 @@ mod meter;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::{IpAddr, SocketAddr};
 use std::ops::{Deref, DerefMut};
 use std::task::{Context, Poll, ready};
@@ -59,10 +59,17 @@ const PEERS: usize = 8;
 /// Pacotes que esperam essa autorização.
 const EARLY: usize = 16;
 
-/// Sem ouvir nada por este tempo, o relay é consultado. Depois de algumas consultas sem resposta, ele se foi.
-const QUIET: Duration = Duration::from_secs(2);
-const ASK_EVERY: Duration = Duration::from_millis(500);
-const ASKS: u8 = 6;
+/// Sem ouvir nada por este tempo, o relay é consultado: logo, se a conexão passa por um, ou com calma, se ele
+/// só está à espera.
+const IN_USE: Duration = Duration::from_millis(250);
+const AT_REST: Duration = Duration::from_secs(2);
+
+/// Intervalo entre as consultas seguintes, e quantas ficam sem resposta antes de ele ser dado por perdido.
+const ASK_EVERY: Duration = Duration::from_millis(250);
+const ASKS: u8 = 12;
+
+/// Uma consulta sem resposta por este tempo já põe a culpa nele, se a conexão acabar agora.
+const SUSPECT: Duration = Duration::from_millis(200);
 
 /// Menor espera, para um prazo já vencido não virar uma volta sem fim.
 const SOON: Duration = Duration::from_millis(1);
@@ -241,7 +248,11 @@ async fn attempt(
         let Ok(received) = timeout_at(wake.into(), tunnel.line.receive()).await else {
             continue;
         };
-        let place = received.map_err(|_| Trouble::Silent)?;
+        let place = received.map_err(|e| match e.kind() {
+            // Respondeu, mas não como um relay.
+            ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Trouble::Refused,
+            _ => Trouble::Silent,
+        })?;
         let bytes = &tunnel.line.bytes()[place];
         if let Some(trouble) = refusal(bytes, &tunnel.signed) {
             // Não há reserva a devolver.
@@ -460,6 +471,18 @@ impl Tunnel {
         Poll::Ready(if handled { self.settle(now) } else { Ok(()) })
     }
 
+    /// Diz se a conexão passa por um relay agora. Se passa, o silêncio dele é notado mais cedo.
+    pub fn set_in_use(&mut self, now: Instant, in_use: bool) {
+        self.pulse.in_use = in_use;
+        self.pulse.due = self.pulse.due.min(now + self.pulse.wait());
+    }
+
+    /// Se não responde neste instante. Pode ser só um atraso da rede.
+    pub fn is_silent(&self, now: Instant) -> bool {
+        let waited = |since| now.saturating_duration_since(since) >= SUSPECT;
+        self.broken || self.pulse.since.is_some_and(waited)
+    }
+
     /// Próximo instante em que [`Tunnel::tick`] precisa ser chamada.
     pub fn deadline(&self) -> Instant {
         if self.broken {
@@ -625,10 +648,13 @@ fn is_private(ip: IpAddr) -> bool {
 
 /// Se o relay continua lá.
 struct Pulse {
+    /// Se a conexão passa por um relay.
+    in_use: bool,
     /// Quando consultá-lo, se nada chegar antes.
     due: Instant,
-    /// Consultas seguidas sem resposta.
+    /// Consultas seguidas sem resposta, e quando saiu a primeira.
     asked: u8,
+    since: Option<Instant>,
     /// O sistema avisou que ninguém escuta lá, e nada chegou depois disso.
     refused: bool,
 }
@@ -636,14 +662,21 @@ struct Pulse {
 impl Pulse {
     fn new(now: Instant) -> Self {
         Self {
-            due: now + QUIET,
+            in_use: false,
+            due: now + AT_REST,
             asked: 0,
+            since: None,
             refused: false,
         }
     }
 
+    fn wait(&self) -> Duration {
+        if self.in_use { IN_USE } else { AT_REST }
+    }
+
     fn hear(&mut self, now: Instant) {
-        *self = Self::new(now);
+        self.due = now + self.wait();
+        (self.asked, self.since, self.refused) = (0, None, false);
     }
 
     /// Mais uma consulta, ou o fim da paciência.
@@ -652,6 +685,7 @@ impl Pulse {
             return Err(Gone);
         }
         self.asked += 1;
+        self.since.get_or_insert(now);
         self.due = now + ASK_EVERY;
         Ok(())
     }
@@ -702,17 +736,21 @@ mod tests {
     fn um_relay_calado_e_consultado_antes_de_ser_dado_por_perdido() {
         let start = Instant::now();
         let mut pulse = Pulse::new(start);
-        let mut asked = Vec::new();
-        let end = loop {
-            let at = pulse.due;
-            if pulse.ask(at).is_err() {
-                break at;
-            }
-            asked.push(at - start);
-        };
-        assert_eq!(asked[..2], [QUIET, QUIET + ASK_EVERY]);
-        assert_eq!(asked.len(), usize::from(ASKS));
-        assert_eq!(end - start, Duration::from_secs(5));
+        for (in_use, patience) in [(false, 5_000), (true, 3_250)] {
+            pulse.in_use = in_use;
+            pulse.hear(start);
+            let mut asked = Vec::new();
+            let end = loop {
+                let at = pulse.due;
+                if pulse.ask(at).is_err() {
+                    break at;
+                }
+                asked.push(at - start);
+            };
+            assert_eq!(asked[..2], [pulse.wait(), pulse.wait() + ASK_EVERY]);
+            assert_eq!(asked.len(), usize::from(ASKS));
+            assert_eq!(end - start, Duration::from_millis(patience));
+        }
         // Depois de o computador dormir, as consultas acontecem do mesmo jeito.
         pulse.hear(start);
         let late = start + Duration::from_secs(3_600);

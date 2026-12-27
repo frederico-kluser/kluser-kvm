@@ -21,8 +21,9 @@ const GATHER: Duration = Duration::from_secs(3);
 /// Prazo para um deles funcionar, depois que os dois lados se conhecem.
 const OPEN: Duration = Duration::from_secs(10);
 
-/// Intervalo entre duas olhadas nas placas. A mudança precisa ser notada em menos de um segundo.
-const WATCH: Duration = Duration::from_millis(400);
+/// Intervalo entre duas olhadas nas placas. A mudança precisa ser notada antes de a falta de resposta do par
+/// encerrar a conexão, para o motivo ser o certo.
+const WATCH: Duration = Duration::from_millis(300);
 
 /// Quanto antes de a credencial vencer o relay é largado.
 const MARGIN: Duration = Duration::from_secs(30);
@@ -125,6 +126,7 @@ pub(crate) async fn gather(
         expires,
         image_limit: relay::image_limit(bits, packets),
         route: None,
+        relayed: false,
     };
     let settings = Settings {
         paths,
@@ -194,8 +196,9 @@ pub(crate) struct Online {
     /// Quando a credencial do relay deixa de servir.
     expires: Option<Instant>,
     image_limit: u32,
-    /// O último caminho visto.
+    /// O último caminho visto, e se passa por um relay.
     route: Option<(SocketAddr, SocketAddr)>,
+    relayed: bool,
 }
 
 impl Online {
@@ -222,7 +225,11 @@ impl Online {
 
     /// Devolve a reserva e para de vigiar. O que se aprendeu continua valendo para quem perguntar.
     pub fn stop(&mut self) {
-        self.relay = None;
+        // Quem espera uma resposta do par desiste antes de o relay ser dado por perdido.
+        let relay = self.relay.take().filter(|_| self.relayed);
+        if relay.is_some_and(|r| r.is_silent(Instant::now())) {
+            self.troubles.relay = Some(Trouble::Lost);
+        }
         self.watch = Watch::Off;
         self.opening = None;
         self.expires = None;
@@ -253,10 +260,13 @@ impl Online {
         if link.route() == self.route {
             return false;
         }
+        let now = Instant::now();
         self.route = link.route();
-        let relayed = matches!(self.kind(link), Some(RouteKind::Relay(_)));
-        let limit = relayed.then_some(self.image_limit);
-        link.limit_images(Instant::now(), limit);
+        self.relayed = matches!(self.kind(link), Some(RouteKind::Relay(_)));
+        if let Some(relay) = &mut self.relay {
+            relay.set_in_use(now, self.relayed);
+        }
+        link.limit_images(now, self.relayed.then_some(self.image_limit));
         true
     }
 

@@ -49,6 +49,15 @@ async fn connect(a: Side<'_>, b: Side<'_>) -> (Wire, Wire) {
     (a, b)
 }
 
+/// Anda até esta ponta terminar.
+async fn end(wire: &mut Wire) -> Down {
+    loop {
+        if let LinkEvent::Down(why) = wire.next().await {
+            return why;
+        }
+    }
+}
+
 /// Anda com as duas pontas por este tempo, ou até uma delas terminar.
 async fn run(a: &mut Wire, b: &mut Wire, time: Duration) -> Option<Down> {
     let end = Instant::now() + time;
@@ -125,11 +134,12 @@ async fn only_relay(station: &Station, authorities: Vec<Vec<u8>>, via: RelayTran
 
     // A despedida passa pelo relay antes de a reserva ser devolvida.
     a.close();
-    assert_eq!(a.next().await, LinkEvent::Down(Down::Local));
-    let end = timeout(SECOND, b.next()).await;
-    assert_eq!(end, Ok(LinkEvent::Down(Down::Remote)));
+    assert_eq!(end(&mut a).await, Down::Local);
+    assert_eq!(timeout(SECOND, end(&mut b)).await, Ok(Down::Remote));
     vacant(station).await;
+    // O que se soube continua valendo.
     assert_eq!(a.route_kind(), Some(RouteKind::Relay(via)));
+    assert_eq!(a.troubles().relay, None);
 }
 
 #[tokio::test]
@@ -394,18 +404,13 @@ async fn dies(station: Station, stop: fn(&Station), limit: Duration) {
     let side = (&servers, Reach::RelayOnly);
     let (mut a, mut b) = connect(side, side).await;
     exchange(&mut a, &mut b).await;
+    // As últimas confirmações. Nenhuma tecla fica à espera de resposta.
+    assert_eq!(run(&mut a, &mut b, SECOND / 2).await, None);
     stop(&station);
-    let start = Instant::now();
+    let ends = async { tokio::join!(end(&mut a), end(&mut b)) };
+    let ends = timeout(limit, ends).await;
+    assert_eq!(ends, Ok((Down::PathLost, Down::PathLost)));
     for wire in [&mut a, &mut b] {
-        let left = limit.saturating_sub(start.elapsed());
-        let end = timeout(left, async {
-            loop {
-                if let LinkEvent::Down(why) = wire.next().await {
-                    return why;
-                }
-            }
-        });
-        assert_eq!(end.await, Ok(Down::PathLost));
         assert_eq!(wire.troubles().relay, Some(Trouble::Lost));
         assert!(timeout(SECOND / 5, wire.next()).await.is_err());
     }
@@ -418,12 +423,37 @@ async fn relay_tcp_que_cai_encerra_na_hora() {
 
 #[tokio::test]
 async fn relay_udp_que_cai_e_notado() {
-    dies(Station::udp().await, Station::kill, 6 * SECOND).await;
+    dies(Station::udp().await, Station::kill, 4 * SECOND).await;
 }
 
 #[tokio::test]
 async fn relay_que_se_cala_e_notado() {
-    dies(Station::udp().await, Station::freeze, 6 * SECOND).await;
+    dies(Station::udp().await, Station::freeze, 4 * SECOND).await;
+}
+
+/// Com teclas à espera de confirmação, a conexão acaba antes disso. A culpa ainda é do relay.
+#[tokio::test]
+async fn relay_que_se_cala_enquanto_alguem_digita() {
+    let station = Station::udp().await;
+    let servers = through(access([station.url()]));
+    let side = (&servers, Reach::RelayOnly);
+    let (mut a, mut b) = connect(side, side).await;
+    exchange(&mut a, &mut b).await;
+    station.freeze();
+    let start = Instant::now();
+    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let why = loop {
+        tokio::select! {
+            _ = clock.tick() => {
+                // Quando a conexão acabar, o acontecimento conta por quê.
+                let _ = a.send(Lane::Input, b"tecla");
+            }
+            why = end(&mut a) => break why,
+        }
+    };
+    assert_eq!(why, Down::Stalled);
+    assert!(start.elapsed() < SECOND, "{:?}", start.elapsed());
+    assert_eq!(a.troubles().relay, Some(Trouble::Lost));
 }
 
 /// Se a conexão é direta, o relay pode cair à vontade.
@@ -452,11 +482,11 @@ async fn a_credencial_do_relay_tem_prazo() {
     let start = Instant::now();
     let side = (&servers, Reach::RelayOnly);
     let (mut a, mut b) = connect(side, side).await;
-    let end = run(&mut a, &mut b, 5 * SECOND).await;
-    assert_eq!(end, Some(Down::PathLost));
+    assert_eq!(timeout(5 * SECOND, end(&mut a)).await, Ok(Down::PathLost));
     assert_eq!(a.troubles().relay, Some(Trouble::Expired));
     let time = start.elapsed();
     assert!((2 * SECOND..3 * SECOND).contains(&time), "{time:?}");
+    assert_eq!(timeout(SECOND, end(&mut b)).await, Ok(Down::PathLost));
     vacant(&station).await;
 
     // Quem está em um caminho direto só devolve a reserva.
