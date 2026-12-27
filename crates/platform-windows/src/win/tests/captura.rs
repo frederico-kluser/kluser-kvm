@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::win::capture::HookCapture;
-use crate::win::pump::{KEYBOARD, MOUSE};
+use crate::win::pump::{KEYBOARD, LATE, MOUSE};
 
 const NOTHING: [Got; 0] = [];
 
@@ -451,6 +451,25 @@ fn thread_presa_encerra_e_nao_prende_tecla() {
         (WM_KEYDOWN, VK_B),
         (WM_KEYUP, VK_B),
     ]);
+}
+
+#[test]
+fn comeco_atrasado_desiste_sem_deixar_nada() {
+    let Some(stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    // A thread só começa a trabalhar depois que quem pediu deixou de esperar.
+    LATE.store(3_000, Ordering::Relaxed);
+    let refused = start(Purpose::Control, F8, Arc::clone(&tap) as _).err();
+    assert_eq!(refused, Some(DeviceError::Lost));
+    let story = [Got::State(TapState::Engaged), lost(DeviceError::Lost)];
+    assert_eq!(tap.take(), story);
+    strike(SCAN_A, false);
+    stage
+        .witness
+        .expect(&[(WM_KEYDOWN, VK_A), (WM_KEYUP, VK_A)]);
+    assert_eq!(tap.take(), NOTHING);
+    // E o lugar ficou livre para outra.
+    drop(control(&tap));
 }
 
 #[test]

@@ -150,6 +150,10 @@ const STALL: u32 = WM_APP + 2;
 /// Tempo para começar, e para terminar depois do prazo da cauda.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// Atraso da próxima thread antes de fazer qualquer coisa, em milissegundos.
+#[cfg(test)]
+pub static LATE: AtomicU32 = AtomicU32::new(0);
+
 /// O que as outras threads alcançam.
 #[derive(Default)]
 struct Shared {
@@ -193,7 +197,8 @@ impl Pump {
             return Err(DeviceError::Unsupported);
         }
         let shared = Arc::new(Shared::default());
-        let (ready, started) = sync_channel(1);
+        // Sem fila: a resposta só é entregue a quem ainda a espera.
+        let (ready, started) = sync_channel(0);
         let thread = std::thread::Builder::new()
             .name("kkvm-ganchos".into())
             .spawn({
@@ -205,10 +210,11 @@ impl Pump {
             shared,
             thread: Some(thread),
         };
-        started
+        let answer = started
             .recv_timeout(PATIENCE)
-            .unwrap_or(Err(DeviceError::Lost))
-            .inspect_err(|_| pump.stop(Duration::ZERO))?;
+            .unwrap_or(Err(DeviceError::Lost));
+        drop(started);
+        answer.inspect_err(|_| pump.stop(Duration::ZERO))?;
         Ok(pump)
     }
 
@@ -260,6 +266,10 @@ fn serve(
     shared: Arc<Shared>,
     ready: &SyncSender<Result<(), DeviceError>>,
 ) {
+    #[cfg(test)]
+    std::thread::sleep(Duration::from_millis(
+        LATE.swap(0, Ordering::Relaxed).into(),
+    ));
     let core = Rc::new(Core::new(handler, shared));
     CORE.set(Some(Rc::clone(&core)));
     let result = core.install(options);
@@ -267,8 +277,10 @@ fn serve(
     if running {
         core.handler.ready();
     }
-    let _ = ready.send(result);
-    if running {
+    if ready.send(result).is_err() {
+        // Quem pediu desistiu de esperar e não teria como encerrar esta thread.
+        core.lose(DeviceError::Lost);
+    } else if running {
         let mut message = MSG::default();
         // SAFETY: `message` é válida para escrita, e só mensagens desta thread são atendidas.
         while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
@@ -300,8 +312,8 @@ struct Core {
     calls: [Cell<u32>; 2],
     /// Chamadas do gancho de mouse na última notícia de movimento do Raw Input.
     traced: Cell<u32>,
-    /// Se o último evento do mouse foi consumido, o que deixa o ponteiro parado.
-    parked: Cell<bool>,
+    /// Se o destino consumiu o último evento. Com o mouse capturado, o ponteiro fica parado.
+    consuming: Cell<bool>,
     /// Janela sob o ponteiro parado.
     under: Cell<HWND>,
     lost: Cell<bool>,
@@ -330,7 +342,7 @@ impl Core {
             watch: Cell::new(Watch::new(sys::clock(), sys::last_input())),
             calls: [Cell::new(0), Cell::new(0)],
             traced: Cell::new(0),
-            parked: Cell::new(false),
+            consuming: Cell::new(false),
             under: Cell::new(null_mut()),
             lost: Cell::new(false),
             deadline: Cell::new(None),
@@ -445,7 +457,7 @@ impl Core {
         if check.probe[MOUSE] && self.mouse.get() {
             self.verify(MOUSE);
         }
-        if self.parked.get() {
+        if self.consuming.get() {
             self.look_under();
         }
         self.try_leave();
@@ -516,8 +528,8 @@ impl Core {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
-        let parked = verdict == Verdict::Swallow;
-        if which == MOUSE && self.parked.replace(parked) != parked && parked {
+        let consuming = self.mouse.get() && verdict == Verdict::Swallow;
+        if self.consuming.replace(consuming) != consuming && consuming {
             self.look_under();
         }
         self.try_leave();

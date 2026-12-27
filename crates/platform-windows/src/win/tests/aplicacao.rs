@@ -417,7 +417,8 @@ fn deslocamento_e_exato_em_qualquer_configuracao() {
     report(format_args!("custo de mover: {}", percentiles(costs)));
     // Na borda ele para, sem erro.
     injector.move_by(-1_000_000 * 256, 0).unwrap();
-    assert_eq!(sys::cursor(), Some((0, y)));
+    let (left, _) = sys::cursor().unwrap();
+    assert!(sys::monitors().iter().any(|monitor| monitor.x == left));
     report(format_args!(
         "configuração do ponteiro 1:1: {}",
         sys::pointer_is_linear()

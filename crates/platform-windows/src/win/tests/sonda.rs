@@ -1,5 +1,5 @@
-//! Temporário: repete os ensaios para achar os que dependem de sorte, mede `SetCursorPos` e roda o
-//! clippy, que o CI ainda não aplica ao código de Windows.
+//! Temporário: repete os ensaios para achar os que dependem de sorte e roda o clippy, que o CI ainda
+//! não aplica ao código de Windows.
 
 use super::*;
 
@@ -88,58 +88,6 @@ fn repete() {
         }
         say(format_args!(
             "RESUMO com {load} threads ocupadas em {cpus} processadores: {runs} rodadas, falhas {failures:?}"
-        ));
-    }
-}
-
-#[test]
-fn ponteiro() {
-    if !is_disposable() || is_child() {
-        return;
-    }
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    see_real_pixels();
-    for (absolute, load) in [(false, 0), (true, 0), (false, 8), (true, 8)] {
-        let _load = Load::start(load);
-        let (mut refused, mut late, mut never) = (0, 0, 0);
-        let mut worst = Duration::ZERO;
-        for step in 0..4_000 {
-            let target = (300 + step % 200, 300 + step % 90);
-            let before = sys::cursor();
-            nudge(1, 0);
-            let moved = sys::cursor();
-            let ok = if absolute {
-                sys::send(&[sys::move_to_pixel(target.0, target.1, sys::OWN)]) as i32
-            } else {
-                // SAFETY: só move o ponteiro.
-                unsafe { SetCursorPos(target.0, target.1) }
-            };
-            let started = Instant::now();
-            let first = sys::cursor();
-            refused += u32::from(ok == 0);
-            if first == Some(target) {
-                continue;
-            }
-            late += 1;
-            while sys::cursor() != Some(target) && started.elapsed() < Duration::from_millis(50) {
-                std::hint::spin_loop();
-            }
-            if sys::cursor() == Some(target) {
-                worst = worst.max(started.elapsed());
-            } else {
-                never += 1;
-            }
-            if late <= 5 {
-                say(format_args!(
-                    "passo {step}: antes {before:?}, movido {moved:?}, pedido {target:?}, lido \
-                     {first:?}, ok {ok}, depois {:?}",
-                    sys::cursor()
-                ));
-            }
-        }
-        say(format_args!(
-            "PONTEIRO por SendInput absoluto: {absolute}, carga {load}: recusas {refused}, tardios \
-             {late}, nunca {never}, pior espera {worst:?}"
         ));
     }
 }

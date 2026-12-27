@@ -13,6 +13,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_LEFTDOWN;
 
 use super::aplicacao::injector;
 use super::captura::start;
@@ -306,6 +307,21 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     assert_eq!(other.ask("capturar"), "ok");
     nudge(1, 0);
     assert_eq!(other.ask("caiu"), "true", "no primeiro movimento");
+    assert_eq!(other.ask("capturar"), "ok");
+    strike(SCAN_A, false);
+    assert_eq!(other.ask("caiu"), "true", "na primeira tecla");
+    // Só escapa um clique que venha antes de tudo. Ele age aqui, mas traz a janela para a frente, e
+    // isso encerra.
+    assert_eq!(other.ask("capturar"), "ok");
+    for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+        sys::send(&[sys::mouse_input(0, 0, 0, flags, OTHER)]);
+    }
+    eventually("perda percebida", || other.ask("caiu") == "true");
+    assert_eq!(other.ask("vistos"), "0");
+    stage
+        .witness
+        .expect(&[(WM_LBUTTONDOWN, 0), (WM_LBUTTONUP, 0)]);
+    bring_to_front(window as HWND);
     assert_eq!(other.ask("clicar"), "Rejected");
     assert_eq!(pressed(), [0u32; 0]);
 
