@@ -120,4 +120,5 @@ A saída dele pode ser colada em um relato: só tem frases fixas e contagens.
 - execução do programa com uma vigia que o derruba se ele abrir soquete, chamar outro programa ou gravar;
 - saída feita só de frases fixas, com uma credencial fictícia em todos os inventários.
 
-Rodado em macOS, com Python 3.9 e 3.14. Nenhuma rota real foi criada com este roteiro até aqui.
+Rodado em macOS, com Python 3.9 e 3.14, e em runners do GitHub com Linux, Windows e macOS, por
+`apps/signal/tests/preflight.rs`. Nenhuma rota real foi criada com este roteiro até aqui.
