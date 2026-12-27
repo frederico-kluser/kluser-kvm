@@ -16,8 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1,
-    VK_XBUTTON2,
+    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
 
@@ -99,25 +98,23 @@ impl SendInputInjector {
         }
     }
 
-    /// Uma soltura é sempre tentada, mas só conta como feita se havia quem a recebesse.
+    /// Uma soltura é sempre tentada, mas só conta como feita se nada a descartou, nem uma janela que
+    /// chegou entre a conferência e a aplicação. Dada como feita por engano, ninguém a repetiria.
     fn apply_phase(&mut self, phase: Phase, input: INPUT) -> Result<(), InjectError> {
-        match phase {
-            Phase::Down => self.apply(&[input]),
-            Phase::Up => {
-                let blocked = self.is_blocked();
-                self.force(&[input])?;
-                if blocked {
-                    Err(InjectError::Rejected)
-                } else {
-                    Ok(())
-                }
-            }
+        if phase == Phase::Down {
+            return self.apply(&[input]);
         }
+        let blocked = self.is_blocked();
+        self.force(&[input])?;
+        if blocked || self.is_blocked() {
+            return Err(InjectError::Rejected);
+        }
+        Ok(())
     }
 }
 
-/// Evento de um botão físico: descida, subida, dado e código virtual.
-pub fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32, u16)> {
+/// Evento de um botão físico: descida, subida e dado.
+pub fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32)> {
     // `SendInput` fala do botão físico, e o Windows aplica depois a troca escolhida pela pessoa.
     let physical = match (button, swapped) {
         (button::LEFT, true) => button::RIGHT,
@@ -125,21 +122,11 @@ pub fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32, u16)> {
         (other, _) => other,
     };
     Some(match physical {
-        button::LEFT => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0, VK_LBUTTON),
-        button::RIGHT => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0, VK_RBUTTON),
-        button::MIDDLE => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0, VK_MBUTTON),
-        button::BACK => (
-            MOUSEEVENTF_XDOWN,
-            MOUSEEVENTF_XUP,
-            i32::from(XBUTTON1),
-            VK_XBUTTON1,
-        ),
-        button::FORWARD => (
-            MOUSEEVENTF_XDOWN,
-            MOUSEEVENTF_XUP,
-            i32::from(XBUTTON2),
-            VK_XBUTTON2,
-        ),
+        button::LEFT => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        button::RIGHT => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        button::MIDDLE => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        button::BACK => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON1)),
+        button::FORWARD => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON2)),
         _ => return None,
     })
 }
@@ -181,18 +168,14 @@ impl Injector for SendInputInjector {
     }
 
     fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
-        let (down, up, data, vk) =
+        let (down, up, data) =
             button_event(button, sys::buttons_swapped()).ok_or(InjectError::Unmapped)?;
         // O estado do botão não serve de prova: ele muda até quando a janela não recebe nada.
         if phase == Phase::Down && self.under.refuses(sys::under_cursor()) {
             return Err(InjectError::Rejected);
         }
         let flags = if phase == Phase::Down { down } else { up };
-        self.apply_phase(phase, sys::mouse_input(0, 0, data, flags, sys::OWN))?;
-        if phase == Phase::Up && sys::is_down(u32::from(vk)) {
-            return Err(InjectError::Rejected);
-        }
-        Ok(())
+        self.apply_phase(phase, sys::mouse_input(0, 0, data, flags, sys::OWN))
     }
 
     fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {

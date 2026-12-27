@@ -6,10 +6,17 @@ use std::fmt::Debug;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use kkvm_platform::{Cancel, DeviceError, InjectError, Injector, Limitation, Platform, Purpose};
+use kkvm_platform::{
+    Availability, Cancel, DeviceError, Function, InjectError, Injector, Limitation, Missing,
+    Platform, Purpose, SessionKind,
+};
+use windows_sys::Win32::Foundation::GENERIC_ALL;
 use windows_sys::Win32::Security::{
     CreateWellKnownSid, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel, WinMediumLabelSid,
+};
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CreateWindowStationW, SetProcessWindowStation,
 };
 use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -30,6 +37,8 @@ const ROLE: &str = "KKVM_PAPEL";
 const AGENT: &str = "agente";
 /// Rebaixa a si mesmo e abre um agente, que nasce com o privilégio de um programa comum.
 const LOWERED: &str = "rebaixado";
+/// Fica sem área de trabalho, como um serviço.
+const SERVICE: &str = "serviço";
 
 /// Este mesmo executável, em outro processo.
 fn myself(role: &str) -> Command {
@@ -66,6 +75,11 @@ impl Other {
     #[track_caller]
     fn ask(&mut self, order: &str) -> String {
         writeln!(self.orders.as_mut().unwrap(), "{order}").unwrap();
+        self.answer()
+    }
+
+    #[track_caller]
+    fn answer(&mut self) -> String {
         loop {
             let mut line = String::new();
             let read = self.answers.read_line(&mut line).unwrap();
@@ -100,6 +114,7 @@ fn outro_processo() {
             lower();
             assert!(myself(AGENT).status().unwrap().success());
         }
+        Ok(SERVICE) => have_no_desktop(),
         _ => {}
     }
 }
@@ -133,6 +148,33 @@ fn lower() {
             0
         );
     }
+}
+
+/// Troca a estação de janelas deste processo por uma sem tela, e confere que nada começa.
+fn have_no_desktop() {
+    // SAFETY: a estação não tem nome e some com este processo.
+    unsafe {
+        let station = CreateWindowStationW(null(), 0, GENERIC_ALL, null());
+        assert_ne!(SetProcessWindowStation(station), 0);
+    }
+    let refused = Some(DeviceError::Unsupported);
+    assert_eq!(Windows.capture().err(), refused);
+    assert_eq!(Windows.injector(&Cancel::default()).err(), refused);
+    assert_eq!(Windows.local_watch().err(), refused);
+    let diagnosis = Windows.diagnosis();
+    assert_eq!(diagnosis.session(), SessionKind::None);
+    let missing = Availability::Unavailable(Missing::GraphicalSession);
+    for function in [Function::Control, Function::Receive, Function::ShareScreen] {
+        assert_eq!(diagnosis.check(function).availability, missing);
+    }
+}
+
+/// Aplica só depois que uma janela de mais privilégio veio para a frente, como se ela chegasse entre
+/// a conferência e a aplicação.
+fn send_late(inputs: &[INPUT]) -> usize {
+    println!("\n= conferido");
+    eventually("janela na frente", || sys::outranks(sys::foreground()));
+    sys::send(inputs)
 }
 
 fn say(result: Result<(), impl Debug>) -> String {
@@ -216,6 +258,10 @@ fn serve() {
                 let button = it.button(5, Phase::Up);
                 key.and(button)
             }),
+            "soltar tarde" => {
+                let mut late = injector().with_sender(send_late);
+                say(late.key(SHIFT, Phase::Up, false))
+            }
             "clicar" => apply(&mut applier, |it| it.button(4, Phase::Down)),
             "limites" => {
                 let known = |list: Vec<Limitation>| list.contains(&Limitation::HigherPrivilege);
@@ -226,6 +272,11 @@ fn serve() {
         };
         println!("\n= {answer}");
     }
+}
+
+#[test]
+fn processo_sem_area_de_trabalho_nao_comeca_nada() {
+    assert!(myself(SERVICE).status().unwrap().success());
 }
 
 #[test]
@@ -274,27 +325,37 @@ fn o_que_o_processo_morto_segurava_outro_precisa_soltar() {
     assert_eq!(pressed(), [0u32; 0]);
 }
 
-#[test]
-fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
-    let Some(stage) = stage() else { return };
+/// Um ponto sobre a janela do palco e outro sobre a do agente.
+const HIGH: (i32, i32) = (500, 375);
+const COMMON: (i32, i32) = (915, 375);
+
+/// Um agente comum diante de uma janela com mais privilégio que ele: a do palco.
+fn ranks() -> Option<(Stage, Other)> {
+    let stage = stage()?;
     if !sys::is_elevated() {
         println!("pulado: só um administrador consegue montar a diferença de privilégio.");
-        return;
+        return None;
     }
-    let mut other = Other::open(LOWERED);
-    assert_eq!(other.ask("limites"), "true", "a pessoa é avisada antes");
-    // Com a janela de mais privilégio na frente, nada começa.
-    assert_eq!(other.ask("capturar"), "Partial");
-    assert_eq!(other.ask("digitar"), "não abriu: Partial");
+    Some((stage, Other::open(LOWERED)))
+}
 
-    // Com uma janela comum na frente, tudo funciona.
-    let window: isize = other.ask("janela").parse().unwrap();
-    bring_to_front(window as HWND);
-    let (high, common) = ((500, 375), (915, 375));
-    put_cursor(common.0, common.1);
+/// Abre a janela do agente, na frente e com o ponteiro em cima.
+fn show_common(other: &mut Other) -> HWND {
+    let window = other.ask("janela").parse::<isize>().unwrap() as HWND;
+    bring_to_front(window);
+    put_cursor(COMMON.0, COMMON.1);
+    window
+}
+
+#[test]
+fn janela_com_mais_privilegio_encerra_a_captura() {
+    let Some((stage, mut other)) = ranks() else {
+        return;
+    };
+    assert_eq!(other.ask("limites"), "true", "a pessoa é avisada antes");
+    assert_eq!(other.ask("capturar"), "Partial", "na frente, nem começa");
+    let common = show_common(&mut other);
     assert_eq!(other.ask("capturar"), "ok");
-    assert_eq!(other.ask("digitar"), "ok");
-    eventually("tecla recebida", || other.ask("recebidas") == "2");
     nudge(1, 0);
     assert_eq!(other.ask("vistos"), "1");
     sleep(Duration::from_millis(600));
@@ -302,7 +363,7 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
 
     // O clique vai para quem está sob o ponteiro. Se a janela ali tem mais privilégio, ele nem passa
     // pelo gancho: a captura não pode esperar por ele.
-    put_cursor(high.0, high.1);
+    put_cursor(HIGH.0, HIGH.1);
     eventually("perda percebida", || other.ask("caiu") == "true");
     assert_eq!(other.ask("capturar"), "ok");
     nudge(1, 0);
@@ -321,26 +382,47 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     stage
         .witness
         .expect(&[(WM_LBUTTONDOWN, 0), (WM_LBUTTONUP, 0)]);
-    bring_to_front(window as HWND);
+
+    // Ela vem para a frente no meio do uso, longe do ponteiro.
+    bring_to_front(common);
+    put_cursor(COMMON.0, COMMON.1);
+    assert_eq!(other.ask("capturar"), "ok");
+    nudge(1, 0);
+    bring_to_front(stage.witness.window as HWND);
+    eventually("perda percebida", || other.ask("caiu") == "true");
+    stage.witness.expect(&[]);
+}
+
+#[test]
+fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
+    let Some((stage, mut other)) = ranks() else {
+        return;
+    };
+    assert_eq!(other.ask("digitar"), "não abriu: Partial");
+    let common = show_common(&mut other);
+    assert_eq!(other.ask("digitar"), "ok");
+    eventually("tecla recebida", || other.ask("recebidas") == "2");
+    // Só sob o ponteiro, ela já descartaria o clique.
+    put_cursor(HIGH.0, HIGH.1);
     assert_eq!(other.ask("clicar"), "Rejected");
     assert_eq!(pressed(), [0u32; 0]);
 
     // Ela vem para a frente no meio do uso, com uma tecla e um botão mantidos.
-    put_cursor(common.0, common.1);
-    assert_eq!(other.ask("capturar"), "ok");
+    put_cursor(COMMON.0, COMMON.1);
     assert_eq!(other.ask("vigiar"), "ok");
     assert_eq!(other.ask("segurar"), "ok");
     assert_eq!(other.ask("trocas"), "0");
+    assert_eq!(other.ask("soltar tarde"), "conferido");
     bring_to_front(stage.witness.window as HWND);
-    eventually("perda percebida", || other.ask("caiu") == "true");
-    // Quem recebe também é avisado: sem ver o teclado físico, a sessão não pode continuar.
+    assert_eq!(other.answer(), "Rejected", "chegou no meio da soltura");
+    // Quem recebe é avisado: sem ver o teclado físico, a sessão não pode continuar.
     eventually("sessão encerrada", || other.ask("trocas") == "1");
     assert_eq!(other.ask("digitar"), "Rejected");
     assert_eq!(other.ask("soltar"), "Rejected");
     assert!(sys::is_down(VK_LSHIFT), "ninguém comum solta com ela ali");
     stage.witness.expect(&[]);
     // Quando ela sai da frente, uma nova tentativa solta.
-    bring_to_front(window as HWND);
+    bring_to_front(common);
     assert_eq!(other.ask("soltar"), "ok");
     assert_eq!(pressed(), [0u32; 0]);
 }

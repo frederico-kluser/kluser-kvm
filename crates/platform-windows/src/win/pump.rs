@@ -248,6 +248,12 @@ impl Pump {
         self.shared.unhook(which);
     }
 
+    /// Janela que recebe os avisos do sistema.
+    #[cfg(test)]
+    pub fn window(&self) -> HWND {
+        self.shared.window.load(Ordering::Acquire)
+    }
+
     /// Prende a thread por um tempo, como faria um computador sobrecarregado. Volta com ela já presa.
     #[cfg(test)]
     pub fn stall(&self, time: Duration) {

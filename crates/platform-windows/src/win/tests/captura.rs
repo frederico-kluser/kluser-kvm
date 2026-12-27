@@ -14,6 +14,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, RegisterHotKey, UnregisterHotKey,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
+    SendMessageW, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT,
+    WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
+    WTS_SESSION_UNLOCK,
+};
 
 use crate::win::capture::HookCapture;
 use crate::win::pump::{KEYBOARD, LATE, MOUSE};
@@ -128,17 +134,42 @@ fn o_que_o_destino_deixa_passar_chega_inteiro() {
     let tap = Recorder::new(false);
     let mut capture = control(&tap);
     strike(SCAN_A, false);
+    // A tecla de saída também passou pelo gancho: o segundo caminho dela não acusa uma perda.
+    strike(SCAN_F8, false);
+    capture.pump().stall(Duration::ZERO);
     click(MOUSEEVENTF_XDOWN, 2);
     click(MOUSEEVENTF_XUP, 2);
     click(MOUSEEVENTF_WHEEL, 120);
-    assert_eq!(tap.take().len(), 5);
+    assert_eq!(tap.take().len(), 7);
     capture.stop();
     stage.witness.expect(&[
         (WM_KEYDOWN, VK_A),
         (WM_KEYUP, VK_A),
+        (WM_KEYUP, VK_F8),
         (WM_XBUTTONDOWN, 2),
         (WM_XBUTTONUP, 2),
         (WM_MOUSEWHEEL, 120),
+    ]);
+}
+
+#[test]
+fn toque_e_caneta_na_tela_sao_uso_local() {
+    let Some(stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    let mut capture = control(&tap);
+    // As marcas que o Windows põe no mouse que ele cria a partir de uma caneta e de um toque.
+    for mark in [0xFF51_5700, 0xFF51_5780] {
+        for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+            sys::send(&[sys::mouse_input(0, 0, 0, flags, mark)]);
+        }
+    }
+    assert_eq!(tap.take(), NOTHING);
+    capture.stop();
+    stage.witness.expect(&[
+        (WM_LBUTTONDOWN, 0),
+        (WM_LBUTTONUP, 0),
+        (WM_LBUTTONDOWN, 0),
+        (WM_LBUTTONUP, 0),
     ]);
 }
 
@@ -506,22 +537,45 @@ fn tecla_de_saida_funciona_sem_o_gancho() {
     let Some(stage) = stage() else { return };
     let (gate, _reader) = proven_gate();
     let mut by_key = 0;
-    for _ in 0..5 {
+    // Sozinha, e com Shift, Ctrl, Alt e Ctrl+Alt.
+    for held in [&[][..], &[0x2A], &[0x1D], &[0x38], &[0x1D, 0x38]] {
         let mut capture = engaged(&gate);
         capture.pump().sabotage(KEYBOARD);
+        held.iter().copied().for_each(down);
         down(SCAN_F8);
         eventually("saída sem o gancho", || gate.exit_cause().is_some());
         // Se a conferência periódica cair no mesmo instante, ela encerra primeiro. Também serve.
         by_key += u32::from(gate.exit_cause() == Some(ExitCause::ExitKey));
         up(SCAN_F8);
+        held.iter().copied().for_each(up);
         capture.stop();
         assert!(gate.tail_finished());
     }
-    assert!(by_key >= 3, "pela tecla: {by_key} de 5");
+    assert!(by_key >= 4, "pela tecla: {by_key} de 5");
     if by_key == 5 {
         let seen = stage.witness.take();
-        assert!(!seen.contains(&(WM_KEYDOWN, VK_F8)), "{seen:x?}");
+        let is_exit = |(message, vk): &(u32, usize)| {
+            *vk == VK_F8 && matches!(*message, WM_KEYDOWN | WM_SYSKEYDOWN)
+        };
+        assert!(!seen.iter().any(is_exit), "{seen:x?}");
     }
+}
+
+#[test]
+fn ensaio_so_vale_pelo_gancho_e_nao_prende_o_mouse() {
+    let Some(_stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    let mut capture = start(Purpose::Rehearsal, F8, Arc::clone(&tap) as _).expect("ensaio");
+    let before = sys::cursor().unwrap();
+    nudge(20, 0);
+    assert!(sys::cursor().unwrap().0 > before.0);
+    assert_eq!(tap.take(), [Got::State(TapState::Engaged)]);
+    // O segundo caminho acusa que o gancho não viu a tecla, mas não prova que ela funciona.
+    capture.pump().sabotage(KEYBOARD);
+    strike(SCAN_F8, false);
+    eventually("perda percebida", || tap.has(lost(DeviceError::Lost)));
+    capture.stop();
+    assert_eq!(tap.take(), [lost(DeviceError::Lost)]);
 }
 
 #[test]
@@ -680,6 +734,39 @@ fn outra_area_de_trabalho_encerra() {
     );
     up(SCAN_A);
     assert_eq!(pressed(), [0u32; 0]);
+}
+
+#[test]
+fn bloqueio_troca_de_usuario_e_suspensao_encerram() {
+    let Some(_stage) = stage() else { return };
+    let tap = Recorder::new(true);
+    // Os avisos são os do Windows, mas aqui quem os manda é o ensaio.
+    let notify = |capture: &HookCapture, message, event: u32| {
+        // SAFETY: a janela é deste processo, e a mensagem não leva ponteiros.
+        unsafe { SendMessageW(capture.pump().window(), message, event as usize, 0) };
+    };
+    let mut capture = control(&tap);
+    // Desbloquear, voltar ao console ou mudar de bateria para tomada não encerra nada.
+    notify(&capture, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK);
+    notify(&capture, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT);
+    notify(&capture, WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE);
+    assert_eq!(tap.take(), NOTHING);
+    capture.stop();
+    for (message, event) in [
+        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK),
+        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOGOFF),
+        (WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT),
+        (WM_WTSSESSION_CHANGE, WTS_REMOTE_DISCONNECT),
+        (WM_POWERBROADCAST, PBT_APMSUSPEND),
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC),
+        (WM_POWERBROADCAST, PBT_APMRESUMESUSPEND),
+    ] {
+        let mut capture = control(&tap);
+        notify(&capture, message, event);
+        let told = tap.take();
+        assert_eq!(told, [lost(DeviceError::SessionChanged)], "aviso {event}");
+        capture.stop();
+    }
 }
 
 #[test]
