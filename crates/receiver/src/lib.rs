@@ -181,7 +181,7 @@ impl<I: Injector> Receiver<I> {
         self.released
     }
 
-    /// Assume o que um processo anterior deixou pressionado, para [`Receiver::close`] soltar.
+    /// Assume o que uma sessão anterior deixou pressionado, para [`Receiver::close`] soltar.
     pub fn adopt(&mut self, held: impl IntoIterator<Item = Held>) {
         for item in held {
             self.held.insert(item);
@@ -289,33 +289,46 @@ impl<I: Injector> Receiver<I> {
         Ok(())
     }
 
-    /// Encerra e solta, em ordem inversa, apenas o que este receptor pressionou. Chamar de novo não
-    /// tem efeito.
+    /// Encerra e solta, em ordem inversa, apenas o que este receptor pressionou. O que o sistema
+    /// recusar continua registrado: chamar de novo tenta outra vez, e só isso.
     pub fn close(&mut self, reason: StopReason) -> Released {
         if self.status == Status::Open {
             self.status = Status::Closed(reason);
         }
         self.repeating = None;
-        let mut released = Released::default();
+        let (mut done, mut stuck) = (HeldSet::default(), HeldSet::default());
+        let mut kept = 0;
         while let Some(held) = self.held.pop() {
             // Outra pessoa pode estar segurando a mesma tecla no teclado físico.
             if let Held::Key(key) = held
                 && self.injector.held_locally(key) == Some(true)
             {
-                released.kept += 1;
+                kept += 1;
                 continue;
             }
-            match self.injector.hold(held, Phase::Up) {
-                Ok(()) => released.released += 1,
-                Err(_) => released.failed += 1,
+            let pile = match self.injector.hold(held, Phase::Up) {
+                Ok(()) => &mut done,
+                Err(_) => &mut stuck,
+            };
+            pile.insert(held);
+        }
+        if done.len() > 0 && self.injector.flush().is_err() {
+            // Nada garante que as solturas chegaram.
+            while let Some(held) = done.pop() {
+                stuck.insert(held);
             }
         }
-        if released.released > 0 && self.injector.flush().is_err() {
-            released.failed += 1;
+        let released = Released {
+            released: done.len() as u32,
+            kept,
+            failed: stuck.len() as u32,
+        };
+        while let Some(held) = stuck.pop() {
+            self.held.insert(held);
         }
         self.released.released += released.released;
         self.released.kept += released.kept;
-        self.released.failed += released.failed;
+        self.released.failed = released.failed;
         released
     }
 

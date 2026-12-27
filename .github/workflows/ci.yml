@@ -64,6 +64,29 @@ jobs:
         run: cargo test --workspace --locked --no-run
       - name: Testar
         run: cargo test --workspace --locked --no-fail-fast
+      # O lint principal roda no Linux e não vê o código dos outros sistemas.
+      - name: Lint do código deste sistema
+        if: "!cancelled() && runner.os != 'Linux'"
+        run: >-
+          cargo clippy --locked --all-targets -p kkvm-agent-app -p kkvm-desktop -p kkvm-lab-window
+          -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
+      # Lado a lado, como instalados: o processo de entrada nasce, consulta o sistema e responde.
+      - name: Diagnóstico pelos programas de verdade
+        if: "!cancelled()"
+        shell: bash
+        run: |
+          cargo build --locked -p kkvm-desktop -p kkvm-agent-app
+          target/debug/kluser-kvm --version
+          target/debug/kluser-kvm diagnostico
+      # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
+      - name: Ensaio com o macOS
+        if: "!cancelled() && runner.os == 'macOS'"
+        env:
+          KKVM_ENSAIO_SEGUIDO: "1"
+        run: |
+          cargo build --locked -p kkvm-lab-window
+          cargo run --locked -p kkvm-platform-macos --example ensaio -- todos
+          cargo run --locked -p kkvm-platform-macos --example ensaio -- editor
       # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
       - name: Desenhar as telas
         if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"

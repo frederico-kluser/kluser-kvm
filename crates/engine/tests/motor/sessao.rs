@@ -10,7 +10,7 @@ use crate::bancada::{
 use kkvm_engine::{Command, Failure, Notice, Snapshot, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
 use kkvm_lan_signaling::LanError;
-use kkvm_platform::{DeviceError, Function, Held, Phase};
+use kkvm_platform::{DeviceError, Function, Held, InjectError, Phase};
 use kkvm_session::{Cause, Limits, Role};
 use kkvm_signaling_protocol::RefusalReason;
 use kkvm_wire::{PointerMode, StopReason};
@@ -232,6 +232,26 @@ fn o_processo_de_quem_recebe_morre_com_uma_tecla_pressionada() {
     a.desk.hold(Held::Key(SHIFT), Phase::Up);
     both_free(&a, &b);
     assert_eq!(b.view().notice, None);
+}
+
+#[test]
+fn soltura_recusada_e_refeita_quando_o_sistema_deixa() {
+    let [a, b] = controlling();
+    a.desk.hold(Held::Key(SHIFT), Phase::Down);
+    b.wait_seen(&[press(SHIFT)]);
+    // Uma janela de administrador passou para a frente.
+    b.desk.fail_injection(Some(InjectError::Rejected));
+    a.desk.tap(EXIT);
+    let there = b.wait_end();
+    assert!(there.is_expected(), "{there:?}");
+    b.wait("o aviso", |v| v.notice == Some(Notice::StuckKeys));
+    assert_eq!(b.desk.pressed(), [Held::Key(SHIFT)]);
+    b.desk.fail_injection(None);
+    b.wait_seen(&[release(SHIFT)]);
+    b.wait("o fim do aviso", |v| v.notice.is_none());
+    a.wait_end();
+    a.desk.hold(Held::Key(SHIFT), Phase::Up);
+    both_free(&a, &b);
 }
 
 #[test]

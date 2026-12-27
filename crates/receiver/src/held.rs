@@ -7,7 +7,8 @@ pub struct Released {
     pub released: u32,
     /// Teclas mantidas porque a pessoa daqui as está segurando.
     pub kept: u32,
-    /// Solturas que o sistema recusou. A interface avisa quando não é zero.
+    /// Teclas e botões que o sistema se recusou a soltar e que continuam registrados. A interface
+    /// avisa quando não é zero.
     pub failed: u32,
 }
 
