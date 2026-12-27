@@ -41,7 +41,10 @@ segundo plano.
 
 ## No sinalizador
 
-Só no modo online, e só em memória: identidades presentes, a lista de quem cada um aceita ver, as mensagens
+No computador de cada pessoa, o cookie da porta de entrada e o acesso ao servidor ficam só em memória. O código
+digitado não é guardado, e a semente que o gera nunca é pedida.
+
+No servidor, só no modo online e só em memória: identidades presentes, a lista de quem cada um aceita ver, as mensagens
 assinadas em trânsito, por até 120 s, e as credenciais temporárias de relay da sessão. Os registros do
 servidor contêm só contagens. Reiniciar o servidor apaga tudo, menos o que quem administra decidiu: as
 identidades admitidas, com o nome que ele deu a cada uma, os pares permitidos e a chave de ligar o relay.

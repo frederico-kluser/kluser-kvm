@@ -1,0 +1,38 @@
+[package]
+name = "kkvm-online"
+description = "Cliente do sinalizador: entrar, encontrar um par e trocar envelopes pela internet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# HTTP sem TLS, só em 127.0.0.1. Existe para testes e nunca deve ser ligada em um programa.
+loopback = []
+
+[dependencies]
+httpdate = "1"
+kkvm-identity.workspace = true
+kkvm-session.workspace = true
+kkvm-signal-api.workspace = true
+kkvm-signaling-protocol.workspace = true
+reqwest.workspace = true
+rustls = { version = "0.23", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+kkvm-online = { path = ".", features = ["loopback"] }
+kkvm-signal = { path = "../../apps/signal" }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["io-util", "macros", "net", "test-util"] }
+tokio-rustls = { version = "0.26", default-features = false }
+
+[lints]
+workspace = true

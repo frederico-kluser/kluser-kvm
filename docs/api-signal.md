@@ -112,6 +112,52 @@ participante recebe a sua credencial, e pedir de novo devolve a mesma.
 erro**: a rota direta continua valendo. A credencial dura 75 min e não prolonga a sessão. Quando a sessão acaba,
 o servidor pede ao provedor que a invalide.
 
+## A porta de entrada na borda
+
+Quem publica o serviço pode pôr na frente dele uma página que pede um código TOTP. O sinalizador não a conhece, e
+ela não substitui a prova da instalação: com o cookie da borda e nada mais, ninguém vê pares, escreve ou renova.
+
+O cliente (`crates/online`) só precisa saber como entregar o código. Isso é configuração, não segredo:
+
+```json
+{
+  "origin": "https://kvm.example.com",
+  "gate": {
+    "path": "/entrar",
+    "field": "codigo",
+    "reason": { "cookie": "motivo", "reused": "repetido", "limited": "limite" }
+  }
+}
+```
+
+`gate` fica de fora quando não há porta. `reason` é opcional: diz em que cookie de vida curta a porta conta por que
+recusou. Sem ele, todo código recusado aparece como errado.
+
+- **O código** vai uma vez só, em um formulário, para o caminho configurado. Não é guardado nem reenviado. A semente
+  que gera os códigos fica no aplicativo autenticador da pessoa e nunca é pedida.
+- **O cookie** fica só na memória, separado por servidor, e some com o programa.
+- **Dois computadores entram em janelas diferentes.** Uma porta costuma ter um só segredo e aceitar cada código uma
+  vez. O segundo computador é avisado de que o código já foi usado e espera o próximo.
+- **Nenhum desvio é seguido.** Para a própria origem, é a página de entrada. Para outra, é erro, e nada é enviado a ela.
+- **A entrada pode vencer durante o uso.** O cliente encerra a operação com um erro próprio, e recusa qualquer código
+  enquanto o modo online estiver ativo. É preciso voltar ao controle local antes de digitar.
+
+| O que chega da borda | Erro | O que a pessoa faz |
+|---|---|---|
+| 401, desvio para a própria origem ou uma página no lugar da resposta | `CodeNeeded`, ou `EdgeExpired` durante o uso | Digita um código. Durante o uso, só depois de voltar ao controle local |
+| Código recusado | `CodeRejected` | Digita o próximo. Se o relógio difere em 60 s ou mais, a mensagem diz quanto |
+| Código repetido | `CodeReused` | Espera o próximo |
+| Tentativas demais | `TooManyCodes` | Espera alguns minutos |
+| 429 em qualquer outro pedido | `TooMany` | Espera um pouco |
+| 403 | `EdgeRefused` | Espera, ou fala com quem administra |
+| 404 ou 410 | `NotPublished` | Confere o endereço e se o serviço foi publicado |
+| 5xx | `ServerDown` | Confere se o sinalizador está ligado |
+| Desvio para outra origem | `Elsewhere` | Confere o endereço |
+| Certificado recusado | `Certificate` | Confere o endereço, a data e a rede |
+
+Uma falha passageira (sem rede, 5xx ou pedidos demais) é tentada de novo, com pausas crescentes e sorteadas. As
+outras são devolvidas na hora.
+
 ## Recusas
 
 O corpo é `{"error": "<motivo>"}`, às vezes com `retry_after_ms`.
@@ -170,5 +216,9 @@ Se o registro ficar ilegível por mais de um segundo, ninguém mais é admitido 
 - O programa de verdade: `apps/signal/tests/programa.rs`. Inclui a escuta só em loopback, os comandos, o reinício
   e segredos-sentinela procurados em tudo o que ele escreve e grava.
 
+- O cliente, contra este servidor em loopback e uma réplica da porta de entrada: `crates/online/tests/borda.rs`
+  (códigos, vencimento durante o uso, desvios, falhas da borda, certificado desconhecido) e
+  `crates/online/tests/negociacao.rs` (do convite ao acordo, cancelamento em laço, quedas, reinício, revogação).
+
 Os testes rodam em runners do GitHub com Linux, Windows e macOS. **Não verificado**: o serviço atrás de um túnel
-real, o provedor de relay real e o início automático com o sistema.
+real, uma porta de entrada e um certificado reais, o provedor de relay real e o início automático com o sistema.
