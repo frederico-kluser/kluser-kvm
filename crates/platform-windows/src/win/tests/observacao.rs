@@ -202,7 +202,9 @@ fn outra_area_de_trabalho_encerra_quem_recebe() {
         assert_eq!(capability.availability, locked);
         assert!(capability.help.is_some() && capability.backend.is_none());
     }
-    assert!(diagnosis.check(Function::Discover).availability.is_ready());
+    let discovery = diagnosis.check(Function::Discover);
+    assert_eq!(discovery.availability, Availability::Unverified);
+    assert!(discovery.help.is_some(), "o firewall não é consultado");
     drop(elsewhere);
     assert!(diagnosis.check(Function::Receive).availability.is_ready());
     assert_eq!(pressed(), [0u32; 0]);

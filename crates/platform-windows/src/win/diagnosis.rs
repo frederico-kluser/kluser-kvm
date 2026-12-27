@@ -85,7 +85,12 @@ impl Diagnosis for WindowsDiagnosis {
             Function::ShareScreen => {
                 self.on_desktop(function, Backend::GraphicsCapture, Vec::new())
             }
-            Function::Discover => granted(function, Backend::Mdns, Vec::new()),
+            // O firewall pergunta à pessoa no primeiro uso, e a resposta não é consultada aqui.
+            Function::Discover => Capability {
+                availability: Availability::Unverified,
+                help: Some("Se o Windows perguntar, permita o programa em redes privadas."),
+                ..granted(function, Backend::Mdns, Vec::new())
+            },
         }
     }
 
