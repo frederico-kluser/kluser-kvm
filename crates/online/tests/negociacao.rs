@@ -202,6 +202,10 @@ async fn servidor_nao_pode_mais_do_que_o_contrato() {
     assert!(lease.until <= clock() + LEASE && lease.until >= asked + LEASE);
     assert!(first.hard_limit <= clock() + SESSION_LIMIT);
     assert_eq!(lease.hard_limit, first.hard_limit);
+    jump(RENEW_EVERY).await;
+    w.gate().mode = Mode::Forged(r#"{"valid_for_ms":45000,"session_ends_in_ms":10000}"#.into());
+    let lease = a.renew(S).await.unwrap();
+    assert_eq!(lease.until, lease.hard_limit);
     w.gate().mode = Mode::Forged(r#"{"visible_for_ms":99999999}"#.into());
     let until = a.announce(&[w.b.id()], true).await.unwrap().unwrap();
     assert!(until <= clock() + VISIBILITY);
@@ -289,15 +293,13 @@ async fn queda_curta_do_servidor_nao_perde_mensagem() {
     let sent = [2, 3].map(|n| letter(&w.a, &w.b, n));
     a.send(to_b, S, sent[0].clone()).await.unwrap();
     w.gate().mode = Mode::Broken(530);
-    let ((), received) = tokio::join!(
+    let ((), (), received) = tokio::join!(
         async {
             tokio::time::sleep(Duration::from_millis(600)).await;
             w.gate().mode = Mode::Gated;
         },
-        async {
-            a.send(to_b, S, sent[1].clone()).await.unwrap();
-            [receive(&b).await.envelope, receive(&b).await.envelope]
-        }
+        async { a.send(to_b, S, sent[1].clone()).await.unwrap() },
+        async { [b.next().await.unwrap(), b.next().await.unwrap()].map(|m| m.envelope) },
     );
     assert_eq!(received, sent);
     assert!(silent(&b).await);
@@ -316,6 +318,21 @@ async fn mensagem_sem_confirmacao_vai_antes_da_proxima() {
     a.send(to_b, S, sent[1].clone()).await.unwrap();
     let received = [receive(&b).await.envelope, receive(&b).await.envelope];
     assert_eq!(received, sent);
+    assert!(silent(&b).await);
+}
+
+/// Um convite recusado não fica na fila. Quando o par aparece, só chega o que foi enviado depois.
+#[tokio::test]
+async fn convite_recusado_nao_sai_mais_tarde() {
+    let w = World::start().await;
+    let (a, b, to_b) = w.meet().await;
+    b.announce(&[w.a.id()], false).await.unwrap();
+    let invites = [1, 2].map(|n| letter(&w.a, &w.b, n));
+    let refused = a.send(to_b, S, invites[0].clone()).await;
+    assert_eq!(failed(refused), OnlineError::NotAvailable);
+    b.announce(&[w.a.id()], true).await.unwrap();
+    a.send(to_b, S, invites[1].clone()).await.unwrap();
+    assert_eq!(receive(&b).await.envelope, invites[1]);
     assert!(silent(&b).await);
 }
 
