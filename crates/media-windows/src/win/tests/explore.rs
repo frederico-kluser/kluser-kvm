@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use kkvm_media::{Area, Quality};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::System::DispatcherQueueController;
@@ -68,7 +69,7 @@ fn explora_recriar() {
     canvas.show(1);
     let dxgi: IDXGIDevice = gpu.device.cast().expect("dxgi");
     // SAFETY: placa viva.
-    let device = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
+    let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
         .and_then(|d| d.cast())
         .expect("device");
     for (what, item, size) in [
