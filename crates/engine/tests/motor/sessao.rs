@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::bancada::{
     A, BOTH, EXIT, INPUT, SHIFT, Side, arm, ask, ask_with_image, begin, connect, controlling,
-    group, paired, press, rehearse, release, until,
+    group, paired, press, rehearse, release, steady, until,
 };
 use kkvm_engine::{Command, Failure, Notice, Snapshot, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
@@ -441,22 +441,24 @@ fn o_endereco_digitado_sai_da_lista_quando_o_outro_para_de_receber() {
 
 #[test]
 fn o_aviso_escondido_encerra_a_recepcao() {
-    let [a, b] = controlling();
-    let window = |visible| {
-        b.ask(Command::Window {
-            // Quem recebe usa outras janelas à vontade.
-            focused: false,
-            visible,
-        });
-    };
-    // “Mostrar a área de trabalho” minimiza, e o programa se restaura.
-    window(false);
-    std::thread::sleep(Duration::from_millis(500));
-    window(true);
-    std::thread::sleep(Duration::from_millis(3_500));
-    a.wait_stage(Stage::Active);
-    window(false);
-    assert_eq!(b.wait_end().failure, Some(Failure::WarningHidden));
-    assert_eq!(a.wait_end().cause, Cause::PeerStop);
-    both_free(&a, &b);
+    steady(|| {
+        let [a, b] = controlling();
+        let window = |visible| {
+            b.ask(Command::Window {
+                // Quem recebe usa outras janelas à vontade.
+                focused: false,
+                visible,
+            });
+        };
+        // “Mostrar a área de trabalho” minimiza, e o programa se restaura.
+        window(false);
+        std::thread::sleep(Duration::from_millis(500));
+        window(true);
+        std::thread::sleep(Duration::from_millis(3_500));
+        a.wait_stage(Stage::Active);
+        window(false);
+        assert_eq!(b.wait_end().failure, Some(Failure::WarningHidden));
+        assert_eq!(a.wait_end().cause, Cause::PeerStop);
+        both_free(&a, &b);
+    });
 }
