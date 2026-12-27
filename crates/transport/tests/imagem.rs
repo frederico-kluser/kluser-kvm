@@ -149,6 +149,39 @@ fn h264_leva_os_parametros_junto_do_quadro_que_comeca() {
     assert_eq!(parts, [(true, expected(start)), (false, expected(next))]);
 }
 
+/// É por esse tempo que quem assiste sabe se um quadro é de antes ou de depois de um aviso da via confiável.
+#[test]
+fn cada_quadro_chega_com_o_tempo_com_que_saiu() {
+    let mut pair = Pair::with_video(9, Conditions::default());
+    assert_eq!(pair.b.link.last_shown(), 0);
+    let mut before = 0;
+    for stream in [1, 2] {
+        open(&mut pair, stream, Format::Vp8);
+        assert_eq!(pair.b.link.last_shown(), 0);
+        let mut sent = Vec::new();
+        for n in 0..20 {
+            let mut frame = vp8(&pair, n, n == 0, 2_000);
+            if n == 7 {
+                // Uma captura que erra o próprio relógio não faz o tempo voltar.
+                frame.at -= SECOND;
+            }
+            pair.show(&frame);
+            let time = pair.b.link.last_shown();
+            assert!(time > sent.last().copied().unwrap_or(0));
+            sent.push(time);
+            pair.run(17 * MS);
+        }
+        pair.run(200 * MS);
+        let received = pair.a.timed_images();
+        let times: Vec<_> = received.iter().map(|(_, time, ..)| *time).collect();
+        assert_eq!(times, sent, "compartilhamento {stream}");
+        before = before.max(sent.len());
+        close(&mut pair);
+        assert_eq!(pair.b.link.last_shown(), 0);
+    }
+    assert_eq!(before, 20);
+}
+
 #[test]
 fn quem_assiste_pede_um_quadro_novo() {
     let mut pair = Pair::with_video(4, Conditions::default());

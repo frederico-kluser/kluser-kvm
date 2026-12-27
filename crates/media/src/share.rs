@@ -56,7 +56,8 @@ impl End {
 /// O que aconteceu com um compartilhamento.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shared {
-    /// A pessoa escolheu o monitor, ou ele mudou de lugar. O lugar é `None` se o sistema não o informa.
+    /// A pessoa escolheu o monitor, ou ele mudou de lugar ou de tamanho. O lugar é `None` se o sistema não o
+    /// informa. Nenhum quadro vem depois disto antes de [`Sharing::begin`].
     Chosen(Option<Area>),
     /// Um quadro para enviar, na ordem.
     Frame(Coded),
@@ -78,6 +79,7 @@ pub struct Turn {
     pub key: bool,
     /// Vale a partir deste quadro.
     pub quality: Quality,
+    place: u32,
     given: bool,
 }
 
@@ -90,7 +92,7 @@ struct Desk {
 }
 
 struct State {
-    /// Quem assiste está pronto.
+    /// Quem assiste está pronto, e sabe onde o monitor está.
     live: bool,
     over: bool,
     quality: Quality,
@@ -100,7 +102,12 @@ struct State {
     /// Quando o próximo quadro seria esperado, na cadência pedida.
     due: Option<Instant>,
     ready: VecDeque<Coded>,
-    chosen: Option<Option<Area>>,
+    /// Lugar do monitor, depois da escolha.
+    area: Option<Option<Area>>,
+    /// Quantos lugares ele já teve.
+    place: u32,
+    /// O motor ainda não soube do último.
+    moved: bool,
     end: Option<End>,
     waker: Option<Waker>,
 }
@@ -137,7 +144,9 @@ impl Sharing {
                 out: 0,
                 due: None,
                 ready: VecDeque::with_capacity(TURNS),
-                chosen: None,
+                area: None,
+                place: 0,
+                moved: false,
                 end: None,
                 waker: None,
             }),
@@ -146,9 +155,10 @@ impl Sharing {
         (Self(desk.clone()), Outlet(Arc::new(Adapter(desk))))
     }
 
-    /// Libera os quadros, a partir de um que se decodifica sozinho.
+    /// Quem assiste sabe onde o monitor está: libera os quadros, a partir de um que se decodifica sozinho.
+    /// Não faz nada se ele acaba de mudar outra vez, porque [`Shared::Chosen`] ainda vai dizer isso.
     pub fn begin(&self) {
-        self.0.change(|state| state.live = true);
+        self.0.change(|state| state.live = !state.moved);
     }
 
     /// Muda a qualidade dos próximos quadros.
@@ -169,7 +179,8 @@ impl Sharing {
 
     fn poll(&self, cx: &mut Context<'_>, room: bool) -> Poll<Shared> {
         let mut state = self.0.lock();
-        if let Some(area) = state.chosen.take() {
+        if let Some(area) = state.area.filter(|_| state.moved) {
+            state.moved = false;
             return Poll::Ready(Shared::Chosen(area));
         }
         if let Some(why) = state.end.take() {
@@ -196,10 +207,23 @@ impl Drop for Sharing {
 }
 
 impl Outlet {
-    /// A pessoa escolheu este monitor, ou ele mudou de lugar. O lugar usa as unidades do ponteiro deste
-    /// computador, as mesmas de [`kkvm_wire::Monitor`].
+    /// A pessoa escolheu este monitor, ou ele mudou de lugar ou de tamanho. O lugar usa as unidades do ponteiro
+    /// deste computador, as mesmas de [`kkvm_wire::Monitor`]. Repetir o mesmo lugar não faz nada.
+    ///
+    /// Chame antes de pedir a vez do primeiro quadro do lugar novo. Os do anterior que ainda não saíram são
+    /// descartados, inclusive o de uma vez já dada, e o próximo só sai quando quem assiste souber do lugar.
+    /// Assim ninguém clica em uma imagem que já não corresponde ao monitor.
     pub fn chosen(&self, area: Option<Area>) {
-        self.0.0.change(|state| state.chosen = Some(area));
+        self.0.0.change(|state| {
+            if state.area == Some(area) {
+                return;
+            }
+            state.area = Some(area);
+            state.place = state.place.wrapping_add(1);
+            (state.moved, state.live, state.key) = (true, false, true);
+            state.out -= state.ready.len();
+            state.ready.clear();
+        });
     }
 
     /// Espera a vez de comprimir um quadro. Devolve `None` quando o compartilhamento acabou.
@@ -242,6 +266,7 @@ impl Outlet {
                 desk: desk.clone(),
                 key: std::mem::take(&mut state.key),
                 quality: state.quality,
+                place: state.place,
                 given: false,
             });
         }
@@ -278,7 +303,9 @@ impl Turn {
         self.desk.clone().change(|state| {
             // O codificador não atendeu ao pedido: a próxima vez o repete.
             state.key |= self.key && !frame.key;
-            if !state.over {
+            if self.place != state.place {
+                state.out -= 1;
+            } else if !state.over {
                 state.ready.push_back(frame);
             }
         });

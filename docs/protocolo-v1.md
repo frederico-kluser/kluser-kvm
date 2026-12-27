@@ -87,7 +87,7 @@ Os quadros não passam por estas vias. Aqui só se combina quando eles existem, 
 | Passo | Quem envia | Corpo depois do passo |
 |---|---|---|
 | `1` Ask | quem controla | decodifica H.264 `u8`, decodifica VP8 `u8` |
-| `2` Show | quem recebe | número `u16`, formato `u8` (1 H.264, 2 VP8), tem lugar `u8` e, se tiver, X `i32`, Y `i32`, largura `u32` e altura `u32` |
+| `2` Show | quem recebe | número `u16`, formato `u8` (1 H.264, 2 VP8), depois de `u32`, tem lugar `u8` e, se tiver, X `i32`, Y `i32`, largura `u32` e altura `u32` |
 | `3` Ready | quem controla | número `u16` |
 | `4` End | os dois | número `u16`, motivo `u8`: 1 desligada, 2 permissão retirada, 3 nenhum formato em comum, 4 falha |
 
@@ -102,8 +102,13 @@ Os quadros não passam por estas vias. Aqui só se combina quando eles existem, 
   3, e o controle segue sem imagem.
 - Sem a permissão da imagem, ou depois de retirada, a resposta a um `Ask` é `End` com motivo 2.
 - Nenhum quadro sai antes de `Ready`, e o primeiro pode ser decodificado sozinho.
-- `Show` repetido com o mesmo número diz que só o lugar mudou. O lugar usa as unidades de `Geometry`. Sem ele, o ponteiro
-  continua relativo, porque não dá para saber onde um clique na imagem cairia.
+- O lugar usa as unidades de `Geometry`. Sem ele, o ponteiro continua relativo, porque não dá para saber onde um clique
+  na imagem cairia.
+- `Show` repetido com o mesmo número diz que o monitor mudou de lugar ou de tamanho. Os quadros param até a resposta, um
+  novo `Ready` para cada `Show`, e recomeçam por um que se decodifica sozinho. Assim nenhuma imagem do lugar novo aparece
+  antes de quem controla saber dele.
+- “Depois de” é o tempo RTP do último quadro enviado antes daquele `Show`, em 32 bits que dão a volta. Os quadros viajam
+  por outro caminho e podem atrasar: um com tempo até este ainda mostra o lugar anterior, e nenhum clique vale sobre ele.
 
 ## Prazos
 

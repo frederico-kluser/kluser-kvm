@@ -305,6 +305,9 @@ pub struct Showing {
     pub stream: u16,
     /// Formato dos quadros.
     pub format: Format,
+    /// Tempo do último quadro enviado antes deste lugar, na unidade do RTP. Só um quadro posterior o mostra.
+    /// Zero se nenhum saiu.
+    pub after: u32,
     /// Onde fica o monitor mostrado. Sem isto não há clique na posição da imagem.
     pub area: Option<Area>,
 }
@@ -314,9 +317,9 @@ pub struct Showing {
 pub enum VideoStep {
     /// Quem controla pede a imagem, e diz o que sabe decodificar. O primeiro pedido é o número 1.
     Ask(Formats),
-    /// Quem recebe escolheu o que mostrar. Repetido com o mesmo número, só o lugar mudou.
+    /// Quem recebe escolheu o que mostrar. Repetido com o mesmo número, o monitor mudou de lugar ou de tamanho.
     Show(Showing),
-    /// Quem controla está pronto. Nenhum quadro sai antes disto.
+    /// Quem controla já sabe onde a imagem fica. Entre um [`Self::Show`] e a resposta a ele, nenhum quadro sai.
     Ready { stream: u16 },
     /// A imagem acabou, ou nem começou. Qualquer um dos dois decide.
     End { stream: u16, why: VideoEnd },
@@ -859,6 +862,7 @@ fn write_video(w: &mut Writer, step: VideoStep) -> Result<(), WireError> {
             w.u8(2);
             w.u16(showing.stream);
             w.u8(showing.format as u8);
+            w.u32(showing.after);
             w.u8(u8::from(showing.area.is_some()));
             if let Some(area) = showing.area {
                 check_area(area)?;
@@ -900,6 +904,7 @@ fn read_video(r: &mut Reader<'_>) -> Result<VideoStep, WireError> {
                 2 => Format::Vp8,
                 _ => return Err(WireError::Value),
             };
+            let after = r.u32()?;
             let area = if read_flag(r)? {
                 let area = Area {
                     x: r.i32()?,
@@ -915,6 +920,7 @@ fn read_video(r: &mut Reader<'_>) -> Result<VideoStep, WireError> {
             VideoStep::Show(Showing {
                 stream,
                 format,
+                after,
                 area,
             })
         }

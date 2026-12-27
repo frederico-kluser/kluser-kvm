@@ -116,7 +116,9 @@ async fn a_imagem_e_as_teclas_dividem_a_conexao() {
                 other => panic!("{other:?}"),
             },
             event = a.next() => match event {
-                LinkEvent::Image(frame, contiguous) => {
+                LinkEvent::Image {
+                    frame, contiguous, ..
+                } => {
                     let n = u32::from_be_bytes(frame.bytes[1..5].try_into().expect("número"));
                     assert!(n >= seen, "{n} depois de {seen}");
                     assert_eq!(frame.bytes.len(), 25_000);

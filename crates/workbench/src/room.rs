@@ -1,24 +1,28 @@
-//! Duas janelas do aplicativo, sem monitor, cada uma em um computador simulado.
+//! Duas janelas do aplicativo, sem monitor, cada uma em um computador simulado, e o que duas pessoas fazem nelas.
 
 use std::ops::{Deref, Index};
 use std::time::{Duration, Instant};
 
-use egui::Key;
+use egui::{Key, Rect};
 use kkvm_engine::Config;
 use kkvm_platform::SessionKind;
 use kkvm_session::Limits;
-use kkvm_workbench::studio::Projector;
-use kkvm_workbench::window::Window;
-use kkvm_workbench::{Computer, PATIENCE};
+
+use crate::window::Window;
+use crate::{Computer, EXIT, PATIENCE, group, press, release};
 
 /// Quem começa controlando.
 pub const A: usize = 0;
 /// Quem começa recebendo.
 pub const B: usize = 1;
 
+/// Nomes dos dois computadores.
+const NAMES: [&str; 2] = ["Mesa", "Sala"];
+
 /// Um computador com o aplicativo aberto.
 pub struct Seat {
     window: Window,
+    /// O que há em volta da janela.
     pub computer: Computer,
 }
 
@@ -69,29 +73,31 @@ impl Room {
         Self::limited(Limits::default())
     }
 
+    /// Dois computadores já pareados, com outros prazos.
     pub fn limited(limits: Limits) -> Self {
-        Self(kkvm_workbench::group(["Mesa", "Sala"], limits).map(Seat::from))
+        Self(group(NAMES, limits).map(Seat::from))
     }
 
-    /// Dois computadores já pareados, com outra captura e outro decodificador.
-    pub fn with(change: impl FnOnce([&Projector; 2])) -> Self {
-        let computers = kkvm_workbench::group(["Mesa", "Sala"], Limits::default());
-        change([&computers[A].0.projector, &computers[B].0.projector]);
+    /// Dois computadores já pareados, depois de mudar algo neles.
+    pub fn with(change: impl FnOnce([&Computer; 2])) -> Self {
+        let computers = group(NAMES, Limits::default());
+        change([&computers[A].0, &computers[B].0]);
         Self(computers.map(Seat::from))
     }
 
-    /// Dois computadores já pareados, com o primeiro em outro sistema.
+    /// Dois computadores já pareados, com quem controla em outro sistema.
     pub fn on(session: SessionKind) -> Self {
-        let computers = kkvm_workbench::group(["Mesa", "Sala"], Limits::default());
-        computers[A].0.desk.pretend(session);
-        Self(computers.map(Seat::from))
+        Self::with(|[a, _]| a.desk.pretend(session))
     }
 
     /// Dois computadores que nunca se viram.
     pub fn strangers() -> Self {
-        Self(["Mesa", "Sala"].map(|name| Computer::new(name).into()))
+        Self(NAMES.map(|name| Computer::new(name).into()))
     }
+}
 
+/// O que se faz em uma janela de cada vez.
+impl Room {
     /// Uma volta em cada janela. Uma janela parada encerraria a sessão.
     pub fn turn(&mut self) {
         for seat in &mut self.0 {
@@ -99,7 +105,8 @@ impl Room {
         }
     }
 
-    pub fn until(&mut self, what: &str, test: impl Fn(&Self) -> bool) {
+    /// Dá voltas até algo acontecer.
+    pub fn until(&mut self, what: &str, mut test: impl FnMut(&Self) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         loop {
             self.turn();
@@ -149,6 +156,14 @@ impl Room {
         self.0[who].window.focus(focused);
     }
 
+    /// A janela muda de tamanho ou vai para um monitor com outra escala.
+    pub fn resize(&mut self, who: usize, size: [f32; 2], scale: f32) {
+        self.0[who].window.resize(size, scale);
+    }
+}
+
+/// O que duas pessoas fazem para usar um computador pelo outro.
+impl Room {
     /// `b` fica visível, e `a` o encontra pelo endereço que aparece lá. Devolve o endereço.
     pub fn meet(&mut self, a: usize, b: usize) -> String {
         self.click(b, "Receber");
@@ -166,5 +181,74 @@ impl Room {
         );
         self.click(a, "Procurar endereço");
         address
+    }
+
+    /// `a` pede, e `b` vê o pedido.
+    pub fn ask(&mut self, a: usize, b: usize) {
+        self.meet(a, b);
+        self.sees(a, "Pronto para receber");
+        self.click(a, &format!("Controlar: {}", NAMES[b]));
+        self.sees(b, &format!("{} quer usar este computador", NAMES[a]));
+    }
+
+    /// Do pedido até os dois conectados.
+    pub fn connect(&mut self, a: usize, b: usize) {
+        self.ask(a, b);
+        self.click(b, "Permitir");
+        self.sees(a, &format!("Conectado com {}", NAMES[b]));
+        self.sees(b, &format!("{} vai usar este computador", NAMES[a]));
+    }
+
+    /// Do pedido até o seletor do sistema abrir em `b`, que permitiu também a imagem da tela.
+    pub fn connect_with_image(&mut self, a: usize, b: usize) {
+        self.click(a, "Pedir também a imagem da tela");
+        self.ask(a, b);
+        self.click(b, "Imagem da tela");
+        self.click(b, "Permitir");
+        self.sees(a, "Teclado, mouse e imagem da tela permitidos.");
+        self.chooses(b);
+    }
+
+    /// O seletor do sistema abre em `who`.
+    pub fn chooses(&mut self, who: usize) {
+        self.until("o seletor", |room| room[who].computer.projector.is_asking());
+    }
+
+    /// Testa a tecla de saída.
+    pub fn rehearse(&mut self, who: usize) {
+        self.click(who, "Testar a tecla");
+        self.sees(who, "Aperte e solte F8.");
+        self[who].computer.desk.tap(EXIT);
+        self.sees(who, "F8 funciona neste teclado.");
+    }
+
+    /// Começa, com a tecla já testada.
+    pub fn start(&mut self, a: usize, b: usize) {
+        self.click(a, "Começar a controlar");
+        self.sees(a, &format!("Controlando {}", NAMES[b]));
+        self.sees(b, &format!("{} está usando este computador", NAMES[a]));
+    }
+
+    /// Testa a tecla de saída e começa.
+    pub fn begin(&mut self, a: usize, b: usize) {
+        self.rehearse(a);
+        self.start(a, b);
+    }
+
+    /// Uma tecla de `a` chega aos aplicativos de `b`, e só a eles.
+    pub fn types(&mut self, a: usize, b: usize) {
+        self[a].computer.desk.tap(crate::A);
+        let mut seen = Vec::new();
+        self.until("a tecla chegar", |room| {
+            seen.extend(room[b].computer.desk.seen());
+            seen.len() == 2
+        });
+        assert_eq!(seen, [press(crate::A), release(crate::A)]);
+        assert_eq!(self[a].computer.desk.seen(), []);
+    }
+
+    /// Onde a tela de `b` aparece na janela de `a`, em pontos.
+    pub fn picture(&self, a: usize, b: usize) -> Option<Rect> {
+        self[a].place(&format!("Tela de {}", NAMES[b]))
     }
 }

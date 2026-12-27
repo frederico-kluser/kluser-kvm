@@ -53,10 +53,23 @@ pub struct View {
     pub geometry: u16,
     /// Monitor mostrado.
     pub monitor: u8,
-    /// Largura ocupada pela imagem, em pixels deste computador. Zero suspende o ponteiro.
+    /// Largura ocupada pela imagem, em 1/256 da unidade do mouse deste computador. Nunca é zero.
     pub width: u32,
     /// Altura ocupada pela imagem.
     pub height: u32,
+}
+
+/// O que quem controla vê do outro computador. Ninguém clica nem rola às cegas em uma imagem.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sight {
+    /// Nada que diga onde o ponteiro está: sem imagem, ou com uma que não corresponde a um monitor
+    /// conhecido. Só o ponteiro relativo funciona.
+    #[default]
+    Free,
+    /// Uma imagem em dia, neste lugar.
+    Over(View),
+    /// Uma imagem que parou. Nenhum modo clica até ela voltar.
+    Frozen,
 }
 
 /// Sinais de vida do painel.
@@ -92,8 +105,8 @@ pub enum Order {
     Packet(Lane, Bytes),
     /// Mensagem de controle a enviar na ordem da via confiável.
     Say(Body),
-    /// Posição da imagem na tela.
-    View(View),
+    /// O que a pessoa vê da tela do outro computador mudou.
+    Sight(Sight),
     /// Sinais de vida.
     Alive(Beat),
     /// Encerrar.
@@ -258,7 +271,7 @@ message!(Order {
     7 => Arm(mode),
     8 => Packet(lane, bytes),
     9 => Say(body),
-    10 => View(view),
+    10 => Sight(sight),
     11 => Alive(beat),
     12 => Stop(reason),
     13 => Admit,
@@ -277,6 +290,7 @@ message!(Event {
     11 => Ended(ending),
     12 => Asked,
 });
+message!(Sight { 1 => Free, 2 => Over(view), 3 => Frozen });
 message!(Held { 1 => Key(key), 2 => Button(button) });
 message!(Rehearsal {
     1 => Listening,

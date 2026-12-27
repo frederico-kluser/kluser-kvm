@@ -41,7 +41,7 @@ fn show(a: &Side, b: &Side) {
 
 /// Dá à imagem metade do tamanho do monitor e começa com o ponteiro sobre ela.
 fn begin_over_image(a: &Side, b: &Side) {
-    let (width, height) = (SCREEN.width / 2, SCREEN.height / 2);
+    let [width, height] = [SCREEN.width, SCREEN.height].map(|side| side / 2 * 256);
     a.ask(Command::Canvas { width, height });
     let absolute = PointerMode::Absolute;
     a.wait("ponteiro sobre a imagem", |v| {
@@ -52,6 +52,13 @@ fn begin_over_image(a: &Side, b: &Side) {
     for side in [a, b] {
         side.wait_stage(Stage::Active);
     }
+}
+
+/// Espera a imagem mostrar o monitor como ele está agora.
+fn wait_current(side: &Side) {
+    side.wait("imagem do lugar novo", |v| {
+        v.session.as_ref().is_some_and(|s| !s.image.held)
+    });
 }
 
 fn screen(side: &Side) -> Option<Screen> {
@@ -191,9 +198,102 @@ fn o_ponteiro_anda_sobre_a_imagem_enquanto_ela_esta_em_dia() {
         let session = v.session.as_ref().expect("sessão");
         session.image.monitor == Some(0)
     });
+    wait_current(&a);
     click(&a, &b, true);
     a.desk.tap(EXIT);
     ends(&a, &b);
+}
+
+/// Dois monitores iguais, e o mostrado passa a ser o outro. Nada na imagem antiga denuncia a troca.
+#[test]
+fn a_imagem_do_lugar_antigo_nao_recebe_clique_do_novo() {
+    let [a, b] = paired();
+    let monitor = |index: u8| Monitor {
+        index,
+        x: 1_920 * i32::from(index),
+        y: 0,
+        width: 1_920,
+        height: 1_080,
+        scale_milli: 1_000,
+        primary: index == 0,
+    };
+    b.desk.set_monitors(vec![monitor(0), monitor(1)]);
+    connect(&a, &b);
+    show(&a, &b);
+    begin_over_image(&a, &b);
+    click(&a, &b, true);
+    let cursor = b.desk.cursor();
+    assert!(cursor.0 < 1_920 * 256);
+
+    // A captura já disse o lugar novo, mas nenhum quadro dele chegou.
+    b.projector.freeze(true);
+    let x = 1_920;
+    b.projector.choose(Some(Area { x, ..SCREEN }));
+    let view = a.wait("o lugar novo", |v| {
+        let session = v.session.as_ref().expect("sessão");
+        session.image.monitor == Some(1)
+    });
+    assert!(view.session.as_ref().expect("sessão").image.held);
+    click(&a, &b, false);
+    assert_eq!(b.desk.cursor(), cursor);
+    b.projector.freeze(false);
+    wait_current(&a);
+    click(&a, &b, true);
+    assert!(b.desk.cursor().0 > 1_920 * 256);
+    // O mesmo lugar outra vez não interrompe nada.
+    b.projector.choose(Some(Area { x, ..SCREEN }));
+    click(&a, &b, true);
+}
+
+/// Com o ponteiro relativo, quem controla também pode estar olhando para a imagem.
+#[test]
+fn com_a_imagem_parada_ninguem_clica() {
+    let [a, b] = paired();
+    connect(&a, &b);
+    show(&a, &b);
+    rehearse(&a);
+    arm(&a, &b);
+    click(&a, &b, true);
+    b.projector.freeze(true);
+    let view = a.wait_image(ImageStage::Stalled);
+    assert!(view.session.as_ref().expect("sessão").image.held);
+    click(&a, &b, false);
+    b.projector.freeze(false);
+    a.wait_image(ImageStage::Live);
+    click(&a, &b, true);
+}
+
+/// Uma imagem deitada de um monitor em pé, ou o contrário, não diz onde um clique cairia.
+#[test]
+fn a_imagem_precisa_ter_a_forma_do_monitor() {
+    let [a, b] = paired();
+    let standing = Area {
+        width: 1_080,
+        height: 1_920,
+        ..SCREEN
+    };
+    let monitor = |area: Area| Monitor {
+        index: 0,
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height,
+        scale_milli: 1_000,
+        primary: true,
+    };
+    b.desk.set_monitors(vec![monitor(standing)]);
+    connect(&a, &b);
+    b.projector.choose(Some(standing));
+    a.wait_image(ImageStage::Live);
+    let (width, height) = (270 * 256, 480 * 256);
+    a.ask(Command::Canvas { width, height });
+    let mode = |mode| move |v: &Snapshot| v.session.as_ref().is_some_and(|s| s.mode == mode);
+    a.wait("ponteiro sobre a imagem", mode(PointerMode::Absolute));
+    // A captura que não acompanha a rotação continua mandando a imagem em pé.
+    b.projector.distort(true);
+    a.wait("ponteiro solto", mode(PointerMode::Relative));
+    b.projector.distort(false);
+    a.wait("ponteiro sobre a imagem", mode(PointerMode::Absolute));
 }
 
 #[test]

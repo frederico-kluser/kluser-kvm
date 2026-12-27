@@ -230,6 +230,11 @@ impl Wire {
         room
     }
 
+    /// Tempo do último quadro enviado. Veja [`Link::last_shown`].
+    pub fn last_shown(&self) -> u32 {
+        self.link.last_shown()
+    }
+
     /// Pede a quem mostra um quadro que se decodifique sozinho.
     pub fn refresh(&mut self) {
         self.link.refresh(Instant::now());

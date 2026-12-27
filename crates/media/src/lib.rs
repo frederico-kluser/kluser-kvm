@@ -21,7 +21,7 @@ pub use frame::{Coded, Quality, fit};
 pub use kkvm_wire::{Area, Format, Formats};
 pub use picture::{Colors, Layout, Matrix, Picture, Plane, Planes};
 pub use share::{End, Outlet, STILL, Shared, Sharing, Turn};
-pub use watch::{Reel, Screen, Watched, Watching};
+pub use watch::{Reel, Screen, Shown, Watched, Watching};
 
 /// Captura, codificador e decodificador de um sistema.
 pub trait Studio: Send + Sync {

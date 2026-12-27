@@ -138,6 +138,8 @@ fn vetores_tem_o_significado_documentado() {
             VideoStep::Show(Showing {
                 stream: 1,
                 format: Format::H264,
+                // Vinte segundos depois de a trilha abrir.
+                after: 1_800_000,
                 area: Some(left),
             }),
         ),
@@ -146,6 +148,7 @@ fn vetores_tem_o_significado_documentado() {
             VideoStep::Show(Showing {
                 stream: 2,
                 format: Format::Vp8,
+                after: 0,
                 area: None,
             }),
         ),
@@ -227,6 +230,7 @@ fn valor_fora_do_contrato_nao_e_codificado() {
         Body::Video(VideoStep::Show(Showing {
             stream: 1,
             format: Format::H264,
+            after: 0,
             area: Some(Area {
                 x: 0,
                 y: 0,
@@ -322,13 +326,16 @@ fn video() -> impl Strategy<Value = VideoStep> {
     });
     prop_oneof![
         any::<(bool, bool)>().prop_map(|(h264, vp8)| VideoStep::Ask(Formats { h264, vp8 })),
-        (stream.clone(), format, prop::option::of(area)).prop_map(|(stream, format, area)| {
-            VideoStep::Show(Showing {
-                stream,
-                format,
-                area,
-            })
-        }),
+        (stream.clone(), format, any::<u32>(), prop::option::of(area)).prop_map(
+            |(stream, format, after, area)| {
+                VideoStep::Show(Showing {
+                    stream,
+                    format,
+                    after,
+                    area,
+                })
+            }
+        ),
         stream
             .clone()
             .prop_map(|stream| VideoStep::Ready { stream }),

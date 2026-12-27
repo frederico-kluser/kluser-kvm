@@ -88,7 +88,8 @@ pub enum Command {
     AskImage,
     /// Desligar a imagem, ou deixar de mostrar a tela. Em quem recebe, vale até o fim da sessão.
     StopImage,
-    /// A imagem ocupa este espaço na janela, na unidade do mouse deste computador. Zero quando não aparece.
+    /// A imagem ocupa este espaço na janela, em 1/256 da unidade do mouse deste computador. Zero quando não
+    /// aparece.
     Canvas {
         /// Largura.
         width: u32,
