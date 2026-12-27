@@ -48,8 +48,7 @@ fn service(name: &str) -> Option<String> {
     Some(line?.to_owned())
 }
 
-/// Nada vem de quem roda o teste, fora o caminho dos programas. Dizer que o desktop é o KDE derruba
-/// os programas em Qt quando falta o tema dele, e o portal já sabe qual usar pela configuração.
+/// Nada vem de quem roda o teste, fora o caminho dos programas.
 fn vars(home: &Path, bus: &Bus) -> Vec<(&'static str, String)> {
     let mut vars = vec![
         ("PATH", std::env::var("PATH").unwrap_or_default()),
@@ -71,6 +70,9 @@ fn vars(home: &Path, bus: &Bus) -> Vec<(&'static str, String)> {
     let fixed = [
         ("WAYLAND_DISPLAY", SOCKET),
         ("XDG_SESSION_TYPE", "wayland"),
+        // Só neste desktop o portal do KDE oferece a entrada. Com `KDE_SESSION_VERSION`, o Qt
+        // também procuraria o tema do KDE, e cai quando ele não está instalado.
+        ("XDG_CURRENT_DESKTOP", "KDE"),
         ("LANG", "C.UTF-8"),
         // Sem um terminal, o Qt escreveria no registro do sistema.
         ("QT_FORCE_STDERR_LOGGING", "1"),
@@ -144,8 +146,7 @@ impl Plasma {
         );
         plasma.spawn("portal-kde", &kde, &[]);
         plasma.serves(PORTAL_KDE);
-        // Ele assume o nome antes de publicar as interfaces. O portal que as lesse nesse instante
-        // passaria a vida anunciando que não há dispositivo nenhum.
+        // Ele assume o nome antes de publicar as interfaces, e o portal as lê uma vez só.
         plasma.offers(
             PORTAL_KDE,
             "/org/freedesktop/portal/desktop",
