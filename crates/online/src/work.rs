@@ -3,13 +3,15 @@
 //! Todo pedido roda em tarefa própria. Assim, uma espera abandonada pela metade nunca segura uma trava
 //! de que outra precisa, e cancelar não interrompe um pedido no meio.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
+use tokio::sync::watch;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Instant, sleep};
 
 use crate::error::OnlineError;
+use crate::lock;
 
 /// Por quanto tempo um resultado que ninguém buscou ainda responde à mesma pergunta.
 const FRESH: Duration = Duration::from_secs(3);
@@ -28,11 +30,7 @@ impl<T: Send + 'static> Work<T> {
 
     /// Espera o resultado. Cancelar esta espera não cancela a tarefa.
     pub async fn done(&mut self) -> T {
-        match (&mut self.0).await {
-            Ok(value) => value,
-            // A tarefa só é cancelada junto com `self`: aqui só chega um erro de programação.
-            Err(failure) => std::panic::resume_unwind(failure.into_panic()),
-        }
+        finished((&mut self.0).await)
     }
 }
 
@@ -42,12 +40,20 @@ impl<T> Drop for Work<T> {
     }
 }
 
+/// Resultado de uma tarefa que ninguém cancelou: só falta se ela falhou por erro de programação, e então a
+/// falha segue adiante.
+pub fn finished<T>(result: Result<T, JoinError>) -> T {
+    result.unwrap_or_else(|failure| std::panic::resume_unwind(failure.into_panic()))
+}
+
 /// Pedido que pode ser retomado.
 ///
 /// Quem cancela só para de esperar. A próxima chamada com a mesma pergunta encontra o pedido em andamento
 /// ou recém-terminado; com outra pergunta, espera o anterior terminar, para que os dois cheguem em ordem.
 /// Sem isso, uma chamada refeita a cada evento de teclado recomeçaria do zero e nunca terminaria.
-pub struct Slot<T, K = ()>(Mutex<Option<(K, Work<(T, Instant)>)>>);
+///
+/// Nenhuma espera segura trava alguma: uma que ficou guardada, sem ser consultada, não para as outras.
+pub struct Slot<T, K = ()>(Mutex<Option<Arc<Run<T, K>>>>);
 
 impl<T, K> Default for Slot<T, K> {
     fn default() -> Self {
@@ -55,26 +61,66 @@ impl<T, K> Default for Slot<T, K> {
     }
 }
 
-impl<T: Send + 'static, K: PartialEq> Slot<T, K> {
+impl<T: Clone + Send + Sync + 'static, K: PartialEq> Slot<T, K> {
     pub async fn run<F>(&self, question: K, start: impl FnOnce() -> F) -> T
     where
         F: Future<Output = T> + Send + 'static,
     {
-        let mut slot = self.0.lock().await;
-        if let Some((asked, work)) = slot.as_mut() {
-            let (value, at) = work.done().await;
-            let same = *asked == question;
+        let run = loop {
+            let other = {
+                let mut slot = lock(&self.0);
+                match slot.as_ref() {
+                    Some(run) if run.question == question && run.is_fresh() => break run.clone(),
+                    Some(run) if run.finished_at().is_none() => run.clone(),
+                    _ => break slot.insert(Arc::new(Run::start(question, start()))).clone(),
+                }
+            };
+            other.done().await;
+        };
+        let value = run.done().await;
+        let mut slot = lock(&self.0);
+        // Resposta entregue. A mesma pergunta, da próxima vez, é um pedido novo.
+        if slot.as_ref().is_some_and(|now| Arc::ptr_eq(now, &run)) {
             *slot = None;
-            if same && at.elapsed() < FRESH {
-                return value;
-            }
         }
-        let work = start();
-        let work = Work::start(async move { (work.await, Instant::now()) });
-        let (_, work) = slot.insert((question, work));
-        let (value, _) = work.done().await;
-        *slot = None;
         value
+    }
+}
+
+/// Um pedido em andamento ou terminado, e a hora em que terminou.
+struct Run<T, K> {
+    question: K,
+    result: watch::Receiver<Option<(T, Instant)>>,
+    _work: Work<()>,
+}
+
+impl<T: Clone + Send + Sync + 'static, K> Run<T, K> {
+    fn start(question: K, work: impl Future<Output = T> + Send + 'static) -> Self {
+        let (tell, result) = watch::channel(None);
+        let work = Work::start(async move {
+            let value = work.await;
+            tell.send_replace(Some((value, Instant::now())));
+        });
+        Self {
+            question,
+            result,
+            _work: work,
+        }
+    }
+
+    async fn done(&self) -> T {
+        let mut result = self.result.clone();
+        let done = result.wait_for(Option::is_some).await;
+        let value = done.ok().and_then(|done| Some(done.as_ref()?.0.clone()));
+        value.expect("o pedido só fica sem resultado por um erro de programação")
+    }
+
+    fn finished_at(&self) -> Option<Instant> {
+        self.result.borrow().as_ref().map(|(_, at)| *at)
+    }
+
+    fn is_fresh(&self) -> bool {
+        self.finished_at().is_none_or(|at| at.elapsed() < FRESH)
     }
 }
 
@@ -169,6 +215,22 @@ mod tests {
         assert!(timeout(S, ask("abre")).await.is_err());
         ask("fecha").await;
         assert_eq!(*crate::lock(&log), ["abre", "fecha"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn espera_guardada_sem_ser_consultada_nao_para_as_outras() {
+        let slot = Slot::default();
+        let ask = |n: u32| {
+            slot.run(n, move || async move {
+                sleep(S).await;
+                n
+            })
+        };
+        let mut kept = std::pin::pin!(ask(1));
+        assert!(timeout(S / 2, kept.as_mut()).await.is_err());
+        // Daqui em diante ninguém olha para `kept`, que continua viva.
+        assert_eq!(timeout(10 * S, ask(2)).await, Ok(2));
+        assert_eq!(kept.await, 1);
     }
 
     #[tokio::test(start_paused = true)]

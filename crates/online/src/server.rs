@@ -22,7 +22,7 @@ use crate::installation::Installation;
 use crate::jar::Jar;
 use crate::lock;
 use crate::profile::ServerProfile;
-use crate::work::{Work, persist};
+use crate::work::{Work, finished, persist};
 
 /// Tempo para conectar, com o TLS.
 const CONNECT: Duration = Duration::from_secs(5);
@@ -108,10 +108,7 @@ impl Server {
         let line = self.0.clone();
         // Fora de `Work`, para terminar mesmo que ninguém espere.
         let submitted = tokio::spawn(async move { line.submit(&code).await });
-        match submitted.await {
-            Ok(result) => result.map(|()| OpenEdge(self.0.clone())),
-            Err(failure) => std::panic::resume_unwind(failure.into_panic()),
-        }
+        finished(submitted.await).map(|()| OpenEdge(self.0.clone()))
     }
 
     /// Diferença entre o relógio deste computador e o do servidor, medida na última resposta, se for grande

@@ -11,7 +11,7 @@ use crate::error::OnlineError;
 /// de entrada.
 pub fn explain(status: u16, location: Option<&str>, origin: &str, gated: bool) -> OnlineError {
     match status {
-        300..400 => match location.map(|to| same_origin(origin, to)) {
+        300..=399 => match location.map(|to| same_origin(origin, to)) {
             // Um desvio para a própria origem leva à página de entrada.
             Some(true) => OnlineError::CodeNeeded,
             Some(false) => OnlineError::Elsewhere,

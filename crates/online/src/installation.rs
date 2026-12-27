@@ -218,13 +218,17 @@ impl Installation {
     /// é tentada de novo por 20 s antes de ser devolvida, e chamar outra vez continua do mesmo ponto.
     pub async fn next(&self) -> Result<Incoming, OnlineError> {
         loop {
-            if let Some(message) = lock(&self.core.letters).ready.pop_front() {
-                return Ok(message);
+            let first = lock(&self.core.letters).ready.pop_front();
+            match first {
+                // Quem deixou de ser aceito depois de escrever também não é ouvido.
+                Some(message) if self.core.known(message.from.0).is_some() => return Ok(message),
+                Some(_) => {}
+                None => {
+                    let core = self.core.clone();
+                    let fetch = || async move { core.fetch().await };
+                    self.fetching.run((), fetch).await?;
+                }
             }
-            let core = self.core.clone();
-            self.fetching
-                .run((), || async move { core.fetch().await })
-                .await?;
         }
     }
 

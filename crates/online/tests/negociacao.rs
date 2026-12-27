@@ -366,6 +366,20 @@ async fn revogado_ou_substituido_perde_o_acesso() {
     assert_eq!(failed(again), OnlineError::NotRegistered);
 }
 
+/// Tirar alguém da lista vale na hora, até para o que ele já tinha escrito.
+#[tokio::test]
+async fn quem_deixa_de_ser_aceito_nao_e_mais_ouvido() {
+    let w = World::start().await;
+    let (a, b, _, to_a) = w.talk().await;
+    assert!(timeout(Duration::ZERO, a.next()).await.is_err());
+    b.send(to_a, S, letter(&w.b, &w.a, 2)).await.unwrap();
+    // Espera a mensagem chegar aqui, sem lê-la.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.announce(&[], false).await.unwrap();
+    assert!(silent(&a).await);
+    assert_eq!(failed(b.renew(S).await), OnlineError::NotAvailable);
+}
+
 /// Quem não é permitido não encontra ninguém e não é encontrado, mesmo que todos se aceitem.
 #[tokio::test]
 async fn terceiro_nao_ve_nem_e_visto() {
@@ -441,8 +455,12 @@ async fn serve_a_um_motor_de_uma_thread_e_a_varias() {
     let w = World::start().await;
     let a = w.join(&w.a).await;
     movable(&a);
+    fn sendable<T: Send>(_: T) {}
+    sendable(a.next());
+    sendable(a.renew(S));
     let server: Server = w.server();
     movable(&server);
+    sendable(server.enter("123456"));
     let not_send = std::rc::Rc::new(());
     let shared = Arc::new(a);
     let local = tokio::task::LocalSet::new();
