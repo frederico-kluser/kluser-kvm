@@ -142,7 +142,6 @@ async fn presence(State(service): Shared, request: Request) -> Response {
     let result = async {
         let (me, Presence { accepts, visible }) = identified(&service, request).await?;
         let lasts = service.hub(|hub, now| hub.announce(&me, &accepts, visible, now))?;
-        service.wake();
         Ok(Visibility {
             visible_for_ms: millis(lasts),
         })

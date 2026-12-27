@@ -2,12 +2,16 @@
 
 mod comum;
 
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{Method, Request};
 use comum::{S, World, login, session_body};
+use hyper::body::Frame;
 use kkvm_signal::relay::Mode;
 use kkvm_signal_api::{
     Blob, Challenge, Inbox, Lease, LoginRequest, MAX_BODY, MAX_ENVELOPE, MEDIA_TYPE, Outgoing,
@@ -149,6 +153,30 @@ async fn corpo_errado_e_recusado_sem_ser_repetido() {
         .headers_mut()
         .insert(CONTENT_TYPE, "text/plain".parse().unwrap());
     assert_eq!(w.send(plain).await.refusal(), Refusal::WrongMediaType);
+}
+
+/// Corpo que nunca acaba de chegar.
+struct Endless;
+
+impl hyper::body::Body for Endless {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Poll::Pending
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn corpo_que_nao_chega_nao_segura_o_pedido() {
+    let w = World::new();
+    let start = Instant::now();
+    let request = World::request(Method::POST, route::LOGIN, None, Body::new(Endless));
+    assert_eq!(w.send(request).await.refusal(), Refusal::Malformed);
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
 }
 
 #[tokio::test]
@@ -321,13 +349,17 @@ async fn registro_mudado_vale_sem_reiniciar_e_danificado_fecha() {
             .is_empty()
     );
 
-    // Uma leitura ruim é tolerada. Se continua, ninguém mais é admitido.
+    // Uma leitura ruim é tolerada, e uma boa recomeça a conta. Se continua, ninguém mais é admitido.
     let file = w.path.path().join("registro.json");
     let good = std::fs::read(&file).unwrap();
-    std::fs::write(&file, "{").unwrap();
-    w.service.tick();
-    w.service.tick();
-    assert_eq!(w.get(route::PEERS, &a).await.status, 200);
+    for _ in 0..2 {
+        std::fs::write(&file, &good).unwrap();
+        w.service.tick();
+        std::fs::write(&file, "{").unwrap();
+        w.service.tick();
+        w.service.tick();
+        assert_eq!(w.get(route::PEERS, &a).await.status, 200);
+    }
     w.service.tick();
     assert_eq!(
         w.get(route::PEERS, &a).await.refusal(),
@@ -378,6 +410,15 @@ async fn relay_por_participante_com_validade_e_teto() {
     let mut revoked = w.relay.revoked();
     revoked.sort();
     assert_eq!(revoked, ["usuario-1", "usuario-2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ao_sair_o_servidor_revoga_as_credenciais() {
+    let w = World::new();
+    let (a, _) = w.negotiate().await;
+    servers(&w, &a).await;
+    w.service.close().await;
+    assert_eq!(w.relay.revoked(), ["usuario-1"]);
 }
 
 #[tokio::test(start_paused = true)]
