@@ -180,7 +180,8 @@ fn abrir_e_fechar_o_seletor_nao_deixa_nada() {
     report(format_args!("seletor, depois de 5 vezes: {before}"));
     report(format_args!("seletor, depois de 20 vezes: {after}"));
     assert!(after.threads <= before.threads + 2);
-    assert!(after.handles <= before.handles + 20);
+    // Cada seletor é outro programa, e o Windows só recolhe a conversa com ele minutos depois.
+    assert!(after.handles <= before.handles + 2 * 15 + 10);
     assert!(after.user <= before.user && after.gdi <= before.gdi + 2);
 }
 
@@ -248,16 +249,21 @@ fn medir_o_compartilhamento() {
         rate: 30,
         pixels: 1_280 * 720,
     };
-    for (what, (width, height), quality) in [
-        ("1080p60", full, Quality::FULL),
-        ("720p30", full, small),
-        ("360p60", (640, 360), Quality::FULL),
-        ("360p60 com relógio fino", (640, 360), Quality::FULL),
+    for (what, (width, height), quality, fine) in [
+        ("1080p60", full, Quality::FULL, false),
+        ("1080p60 fino", full, Quality::FULL, true),
+        ("720p30", full, small, false),
+        ("720p30 fino", full, small, true),
+        ("360p60", (640, 360), Quality::FULL, false),
+        ("360p60 fino", (640, 360), Quality::FULL, true),
     ] {
-        if what.ends_with("fino") {
-            // SAFETY: só muda o relógio deste processo.
-            unsafe { windows::Win32::Media::timeBeginPeriod(1) };
-        }
+        // SAFETY: só muda o relógio deste processo.
+        unsafe {
+            match fine {
+                true => windows::Win32::Media::timeBeginPeriod(1),
+                false => windows::Win32::Media::timeEndPeriod(1),
+            }
+        };
         let place = Area {
             x: 0,
             y: 0,
@@ -277,7 +283,7 @@ fn medir_o_compartilhamento() {
         let (started, cpu, painted) = (Instant::now(), work(), moving.shown());
         let (mut ages, mut opens, mut gaps, mut behind) = (vec![], vec![], vec![], 0);
         let mut last: Option<Instant> = None;
-        while started.elapsed() < Duration::from_secs(10) {
+        while started.elapsed() < Duration::from_secs(8) {
             let frame = show.frame();
             let now = Instant::now();
             ages.push(now - frame.at);

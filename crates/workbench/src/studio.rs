@@ -9,10 +9,12 @@ use std::time::Instant;
 
 use kkvm_media::{
     Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Reel, STILL, Studio,
+    fit,
 };
 
-/// Tamanho das imagens, em pixels.
-pub const SIZE: (u32, u32) = (320, 180);
+/// Tamanho da imagem de um monitor sem lugar conhecido, em pixels. As outras têm a forma do monitor e a mesma
+/// área.
+const SIZE: (u32, u32) = (320, 180);
 /// Bytes de um quadro, para ele ocupar mais de um pacote.
 const WEIGHT: usize = 3_000;
 
@@ -35,6 +37,8 @@ struct State {
     shade: u8,
     version: u64,
     frozen: bool,
+    /// As imagens saem deitadas quando o monitor está em pé, e o contrário.
+    distorted: bool,
     broken: bool,
     encoding: usize,
     decoding: usize,
@@ -46,6 +50,7 @@ struct Share {
     format: Format,
     outlet: Outlet,
     chosen: bool,
+    size: (u32, u32),
 }
 
 impl Default for Projector {
@@ -58,6 +63,7 @@ impl Default for Projector {
             shade: 128,
             version: 0,
             frozen: false,
+            distorted: false,
             broken: false,
             encoding: 0,
             decoding: 0,
@@ -86,15 +92,18 @@ impl Projector {
         self.0.lock().opened
     }
 
-    /// A pessoa escolhe o monitor que ocupa este lugar. De novo, o monitor mudou de lugar.
+    /// A pessoa escolhe o monitor que ocupa este lugar. De novo, o monitor mudou de lugar ou de tamanho.
     pub fn choose(&self, area: Option<Area>) {
         let mut state = self.0.lock();
         let share = state.shares.last_mut().expect("seletor aberto");
         let first = !std::mem::replace(&mut share.chosen, true);
+        share.size = area.map_or(SIZE, |a| fit(a.width, a.height, SIZE.0 * SIZE.1));
         let (number, format, outlet) = (share.number, share.format, share.outlet.clone());
         state.encoding += usize::from(first);
         drop(state);
         outlet.chosen(area);
+        // Quem comprime larga a vez antiga e pede outra.
+        self.0.change(|state| state.version += 1);
         if first {
             let booth = Arc::clone(&self.0);
             std::thread::spawn(move || booth.encode(number, format, &outlet));
@@ -120,6 +129,15 @@ impl Projector {
     /// Trava a captura sem que ela perceba, ou destrava.
     pub fn freeze(&self, frozen: bool) {
         self.0.change(|state| state.frozen = frozen);
+    }
+
+    /// Mostra as imagens deitadas em vez de em pé, como uma captura que não acompanha a rotação, ou volta ao
+    /// certo.
+    pub fn distort(&self, distorted: bool) {
+        self.0.change(|state| {
+            state.distorted = distorted;
+            state.version += 1;
+        });
     }
 
     /// Faz o decodificador parar no próximo quadro.
@@ -152,6 +170,7 @@ impl Studio for Projector {
             format,
             outlet,
             chosen: false,
+            size: SIZE,
         });
         drop(state);
         let booth = Arc::clone(&self.0);
@@ -197,11 +216,13 @@ impl Booth {
                 state = next;
             }
             last = Some(state.version);
-            let shade = state.shade;
+            let share = state.shares.iter().find(|s| s.number == number);
+            let (shade, (w, h)) = (state.shade, share.map_or(SIZE, |s| s.size));
+            let size = if state.distorted { (h, w) } else { (w, h) };
             drop(state);
             let key = turn.key;
             count += 1;
-            turn.give(coded(format, key, count, shade));
+            turn.give(coded(format, key, count, shade, size));
         }
         self.lock().encoding -= 1;
     }
@@ -212,10 +233,10 @@ impl Booth {
             if self.lock().broken {
                 break;
             }
-            let (count, shade) = open(&frame);
+            let (count, shade, size) = open(&frame);
             if frame.key || last.is_some_and(|last| last + 1 == count) {
                 last = Some(count);
-                reel.show(picture(shade));
+                reel.show(picture(shade, size));
             } else {
                 last = None;
                 reel.reject();
@@ -227,11 +248,13 @@ impl Booth {
     }
 }
 
-/// Um quadro com a cor e o número dele, e recheio até o peso de um quadro pequeno.
-fn coded(format: Format, key: bool, count: u32, shade: u8) -> Coded {
+/// Um quadro com a cor, o número e o tamanho dele, e recheio até o peso de um quadro pequeno.
+fn coded(format: Format, key: bool, count: u32, shade: u8, size: (u32, u32)) -> Coded {
     // Nada aqui se parece com o código que separa as partes do H.264.
     let mut content = vec![shade];
-    content.extend((0..4).map(|n| (count >> (7 * n)) as u8 | 0x80));
+    for value in [count, size.0, size.1] {
+        content.extend((0..4).map(|n| (value >> (7 * n)) as u8 | 0x80));
+    }
     content.resize(WEIGHT, 0xFF);
     let bytes = match (format, key) {
         // O primeiro bit de um quadro VP8 diz se ele depende do anterior.
@@ -252,17 +275,18 @@ fn coded(format: Format, key: bool, count: u32, shade: u8) -> Coded {
     }
 }
 
-/// O número e a cor de um quadro, que vêm antes do recheio.
-fn open(frame: &Coded) -> (u32, u8) {
+/// O número, a cor e o tamanho de um quadro, que vêm antes do recheio.
+fn open(frame: &Coded) -> (u32, u8, (u32, u32)) {
     let start = frame.bytes.len() - WEIGHT;
     let content = &frame.bytes[start..];
-    let digits = content[1..5].iter().rev();
-    let count = digits.fold(0, |all, digit| (all << 7) | u32::from(digit & 0x7F));
-    (count, content[0])
+    let [count, width, height] = [1, 5, 9].map(|at| {
+        let digits = content[at..at + 4].iter().rev();
+        digits.fold(0, |all, digit| (all << 7) | u32::from(digit & 0x7F))
+    });
+    (count, content[0], (width, height))
 }
 
-fn picture(shade: u8) -> Picture {
-    let (width, height) = SIZE;
+fn picture(shade: u8, (width, height): (u32, u32)) -> Picture {
     let plane = |index, value: u8| {
         let (stride, rows) = Layout::I420.size(index, width, height);
         (vec![value; stride * rows], stride)

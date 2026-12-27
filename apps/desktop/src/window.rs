@@ -9,7 +9,7 @@ use eframe::egui::{CentralPanel, Context, Ui, ViewportBuilder};
 use eframe::wgpu::PresentMode;
 use eframe::{CreationContext, Frame, NativeOptions, SurfaceConfig};
 use kkvm_engine::{Config, Engine};
-use kkvm_ui::{App, MIN_SIZE, SIZE, apply_theme};
+use kkvm_ui::{App, MIN_SIZE, SIZE, apply_theme, install_viewer};
 
 use crate::folder::Folder;
 use crate::start;
@@ -82,6 +82,9 @@ struct Desktop(App);
 
 impl Desktop {
     fn new(cc: &CreationContext<'_>, config: Config) -> Result<Self, Problem> {
+        if let Some(state) = &cc.wgpu_render_state {
+            install_viewer(state);
+        }
         let ctx = cc.egui_ctx.clone();
         let engine = Engine::start(Config {
             notify: Arc::new(move || ctx.request_repaint()),

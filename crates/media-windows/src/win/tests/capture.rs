@@ -6,7 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_MINIMIZE, SW_SHOWNORMA
 
 use super::canvas::{Canvas, Pointer, monitor};
 use super::*;
-use crate::win::capture::{Capture, News, Shot, is_gone};
+use crate::win::capture::{Capture, News, Shot, Source};
 use crate::win::monitors;
 
 const PLACE: Area = Area {
@@ -138,21 +138,21 @@ fn a_janela_que_some_e_notada() {
     let gpu = Gpu::open().expect("placa");
     let canvas = Canvas::open("Ensaio da captura", PLACE);
     canvas.show(4);
-    let item = canvas.item();
-    let capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
+    let source = Source::new(canvas.item()).expect("aviso");
+    let capture = Capture::open(&gpu, &source.item, SIZE, false).expect("captura");
     wait_for(&gpu, &capture, 4);
-    assert!(!is_gone(&item));
+    assert!(!source.is_gone());
     for how in [SW_MINIMIZE, SW_HIDE] {
         canvas.change(how);
         sleep(Duration::from_millis(500));
-        assert!(!is_gone(&item), "{how:?}");
+        assert!(!source.is_gone(), "{how:?}");
         canvas.change(SW_SHOWNORMAL);
         canvas.show(5);
         wait_for(&gpu, &capture, 5);
         canvas.show(4);
     }
     drop(canvas);
-    let took = eventually("fim da janela", || is_gone(&item));
+    let took = eventually("fim da janela", || source.is_gone());
     report(format_args!("captura: a janela sumiu, e soube em {took:?}"));
 }
 
@@ -166,7 +166,7 @@ fn a_janela_muda_de_tamanho() {
     let item = canvas.item();
     let capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
     next(&capture);
-    for (n, (width, height)) in (4..).zip([(800, 450), (400, 300), (1000, 200), (333, 222)]) {
+    for (n, (width, height)) in (4..).zip([(800, 450), (400, 300), (900, 200), (333, 222)]) {
         canvas.place(Area {
             width,
             height,
@@ -219,6 +219,35 @@ fn uma_captura_da_lugar_a_outra() {
         assert!(took < Duration::from_secs(1), "{took:?}");
         canvas.show(n);
         held = wait_for(&gpu, &capture, n);
+    }
+}
+
+/// Com a luz linear, como em uma tela em HDR, a cena é a mesma.
+#[test]
+fn a_luz_linear_da_a_mesma_cena() {
+    let Some(_turn) = screen() else { return };
+    let gpu = Gpu::open().expect("placa");
+    let canvas = Canvas::open("Ensaio da captura", PLACE);
+    canvas.show(1);
+    let capture = Capture::open(&gpu, &canvas.item(), SIZE, true).expect("captura");
+    for n in 1..6 {
+        canvas.show(n);
+        let started = Instant::now();
+        loop {
+            let shot = next(&capture);
+            assert!(shot.is_hdr);
+            let plan = Plan {
+                white: Some(1.0),
+                ..plain(SIZE)
+            };
+            let mut converter = Converter::new(&gpu, plan).expect("conversor");
+            converter.draw(&gpu, &shot.texture).expect("desenho");
+            let seen = number(&seen(&gpu, converter.image()));
+            if seen == Ok(n) {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "{seen:?}");
+        }
     }
 }
 

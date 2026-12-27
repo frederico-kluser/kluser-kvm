@@ -48,15 +48,30 @@ nenhum em comum, o controle segue sem imagem.
 
 A taxa de bits acompanha o que a rede aguenta, até 12 Mbit/s. Mudar também o tamanho e a cadência ainda não está pronto.
 
+## Na janela de quem controla
+
+A imagem aparece inteira e sem deformar, com faixas neutras quando a janela tem outra forma. Os planos de luz e cor vão do
+decodificador para a placa de vídeo, que converte as cores e ajusta o tamanho. Quase do tamanho original, a imagem fica
+nele, para o texto não borrar.
+
+O nome do outro computador, a tecla de saída e o botão de encerrar ficam em cima da imagem, e nunca somem. A tecla não
+passa pela janela: quem a trata é o processo de entrada, mesmo se a janela travar enquanto desenha.
+
+“Começar a controlar” primeiro aumenta a janela, a menos que a pessoa não queira, e só depois prende o teclado e o mouse.
+No fim ela volta ao tamanho que tinha.
+
 ## Ponteiro sobre a imagem
 
-Com a imagem, o ponteiro pode ir direto ao lugar apontado, em vez de andar por deslocamentos. Isso só vale enquanto:
+Com a imagem, o ponteiro pode ir direto ao lugar apontado, em vez de andar por deslocamentos. O mouse de quem controla
+continua preso: cada movimento anda dentro da imagem, na velocidade que teria nesta tela, e por isso não existe clique
+fora dela. O único ponteiro à vista é o do outro computador, que já vem na imagem. Isso só vale enquanto:
 
 - o sistema de quem recebe diz qual monitor aparece, e ele é um dos que o processo de entrada conhece;
 - a imagem chegou há menos de um segundo;
 - nenhum dos dois mudou de tamanho ou de lugar desde a última imagem.
 
-Fora disso o ponteiro para: não anda nem clica até a imagem voltar. O teclado continua.
+Fora disso o ponteiro para: não anda nem clica até a imagem voltar, e a janela diz por quê. O teclado continua. Mudar o
+tamanho da janela, ou levá-la para um monitor com outra escala, não tira o ponteiro do lugar.
 
 ## Quando acaba
 
@@ -67,7 +82,8 @@ Fora disso o ponteiro para: não anda nem clica até a imagem voltar. O teclado 
 | Nada chega há mais de um segundo | a janela avisa | a janela avisa | a janela avisa, e o ponteiro para |
 
 Uma falha termina o controle mesmo com o ponteiro solto porque ninguém a pediu, e a pessoa pode estar olhando só para
-aquela janela. Quem quiser continua sem imagem, com uma nova sessão.
+aquela janela. Quem quiser continua sem imagem, com uma nova sessão: a janela oferece “Controlar sem a imagem”, e o outro
+computador precisa permitir de novo.
 
 Ao acabar, a última imagem é apagada em quem assistia, e quadros atrasados são descartados. Uma imagem nova tem outro
 número, então nada da anterior aparece nela.
@@ -83,6 +99,10 @@ Com captura, codificador e decodificador simulados:
 | Imagem e teclas na mesma conexão, por soquetes reais | `crates/net/tests/loopback.rs` |
 | Pedido, escolha, recusa, retirada, falha, ponteiro sobre a imagem e cinquenta vezes sem sobrar nada | `crates/engine/tests/motor/imagem.rs` |
 | As telas, do pedido ao fim | `crates/ui/tests` |
+| Cor e posição da imagem, desenhada em vários tamanhos e lida de volta, e nada dela depois do fim | `crates/ui/src/viewer.rs` |
+| Nove pontos em cada monitor, um deitado e um em pé com origem negativa, em 100, 125, 150 e 200%: no máximo um pixel de erro | `tests/coordinates` |
 | Sessões seguidas com e sem imagem, em processos separados | `reports/lan-sim.md` |
 
-Pendente: captura e codificadores de cada sistema, a janela que mostra a imagem e qualquer medida de tempo.
+O desenho foi conferido no CI: por software no Linux e no Windows, e na placa de uma máquina virtual no macOS.
+
+Pendente: captura e codificadores de cada sistema, a janela em um monitor de verdade e qualquer medida de tempo.

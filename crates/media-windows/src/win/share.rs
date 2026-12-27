@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{E_ACCESSDENIED, E_UNEXPECTED, HWND};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::core::Error;
 
-use super::capture::{Capture, Handle, News, Shot, is_gone};
+use super::capture::{Capture, Handle, News, Shot, Source};
 use super::converter::{Converter, Plan, extent};
 use super::encoder::{Encoder, system_encoder};
 use super::gpu::{Gpu, Size};
@@ -116,25 +116,25 @@ pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
     if monitors::list().is_empty() {
         return Err(End::NoMonitor);
     }
-    let item = picker::pick(line)?;
-    present(&item, outlet, line)
+    present(picker::pick(line)?, outlet, line)
 }
 
 /// Captura, comprime e entrega o que foi escolhido.
-pub fn present(item: &GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Result<(), End> {
-    let mut place = Place::of(item)?;
+pub fn present(item: GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Result<(), End> {
+    let source = Source::new(item).map_err(|e| end_of(&e))?;
+    let mut place = Place::of(&source.item)?;
     outlet.chosen(place.area);
     // Sem quem veja, nada é capturado: a primeira vez só vem quando o outro lado está pronto.
     let mut next = outlet.turn();
     if next.is_none() {
         return Ok(());
     }
-    let mut stage = Stage::open(item, line, &place)?;
+    let mut stage = Stage::open(&source, line, &place)?;
     while let Some(turn) = next.take().or_else(|| outlet.turn()) {
         let content = stage.look(turn.key)?;
         // Uma imagem do lugar antigo nunca sai depois de o novo ser dito. A vez é largada: o quadro dela seria
         // descartado.
-        if place.moves(item, content)? {
+        if place.moves(&source.item, content)? {
             drop(turn);
             outlet.chosen(place.area);
             stage.forget();
@@ -158,7 +158,7 @@ pub fn present(item: &GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Resu
 
 /// A captura e o que transforma as imagens dela em quadros.
 struct Stage<'a> {
-    item: &'a GraphicsCaptureItem,
+    source: &'a Source,
     line: &'a Line,
     gpu: Gpu,
     light: Light,
@@ -176,13 +176,13 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    fn open(item: &'a GraphicsCaptureItem, line: &'a Line, place: &Place) -> Result<Self, End> {
+    fn open(source: &'a Source, line: &'a Line, place: &Place) -> Result<Self, End> {
         let gpu = Gpu::open().map_err(|e| end_of(&e))?;
         let light = Light::of(place).map_err(|e| end_of(&e))?;
         Ok(Self {
-            capture: capture(&gpu, item, line, place.size, &light)?,
+            capture: capture(&gpu, source, line, place.size, light.white.is_some())?,
             room: place.size,
-            item,
+            source,
             line,
             gpu,
             light,
@@ -213,7 +213,7 @@ impl<'a> Stage<'a> {
                     return Ok(content);
                 }
                 (News::Closed, _) => return Err(End::Cancelled),
-                (News::Nothing, _) if is_gone(self.item) => return Err(End::SourceGone),
+                (News::Nothing, _) if self.source.is_gone() => return Err(End::SourceGone),
                 (News::Nothing, Some((shot, _))) => return Ok(shot.content),
                 // Nenhuma imagem em tanto tempo é uma captura que não funciona.
                 (News::Nothing, None) if since.elapsed() > FIRST => return Err(End::Failed),
@@ -230,7 +230,8 @@ impl<'a> Stage<'a> {
     /// Troca a captura por outra do mesmo item, com lugar para imagens de até `room`. A última imagem ainda serve até
     /// a nova trazer uma.
     fn renew(&mut self, room: Size) -> Result<(), End> {
-        self.capture = capture(&self.gpu, self.item, self.line, room, &self.light)?;
+        let is_hdr = self.light.white.is_some();
+        self.capture = capture(&self.gpu, self.source, self.line, room, is_hdr)?;
         self.room = room;
         Ok(())
     }
@@ -277,15 +278,15 @@ impl<'a> Stage<'a> {
 }
 
 /// Abre uma captura que `line` alcança. A anterior ainda está aberta: a borda do sistema não pisca.
-fn capture(
+pub fn capture(
     gpu: &Gpu,
-    item: &GraphicsCaptureItem,
+    source: &Source,
     line: &Line,
     room: Size,
-    light: &Light,
+    is_hdr: bool,
 ) -> Result<Capture, End> {
-    let new = Capture::open(gpu, item, room, light.white.is_some());
-    let new = new.map_err(|e| match is_gone(item) {
+    let new = Capture::open(gpu, &source.item, room, is_hdr);
+    let new = new.map_err(|e| match source.is_gone() {
         true => End::SourceGone,
         false => end_of(&e),
     })?;

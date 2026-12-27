@@ -1,7 +1,7 @@
 //! O aplicativo sem monitor, operado pelos nomes que um leitor de tela diria.
 
 use egui::accesskit::Role;
-use egui::{Key, Modifiers};
+use egui::{Key, Modifiers, Rect};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 use kkvm_engine::{Config, Engine};
@@ -105,6 +105,20 @@ impl Window {
     /// A janela ganha ou perde o foco.
     pub fn focus(&mut self, focused: bool) {
         self.0.input_mut().focused = focused;
+        self.turn();
+    }
+
+    /// Onde algo com este nome aparece, em pontos.
+    pub fn place(&self, name: &str) -> Option<Rect> {
+        control(&self.0, name).map(|node| node.rect())
+    }
+
+    /// A janela muda de tamanho, em pontos, ou vai para um monitor com outra escala.
+    pub fn resize(&mut self, size: [f32; 2], scale: f32) {
+        let input = self.0.input_mut();
+        let window = input.viewports.entry(input.viewport_id).or_default();
+        window.native_pixels_per_point = Some(scale);
+        self.0.set_size(size.into());
         self.turn();
     }
 }

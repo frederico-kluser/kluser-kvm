@@ -3,15 +3,19 @@
 use std::collections::BTreeMap;
 
 use kkvm_media::Area;
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::GraphicsCaptureItem;
 use windows::Win32::System::Diagnostics::ProcessSnapshotting::*;
 use windows::Win32::System::Threading::GetCurrentProcess;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_MINIMIZE, SW_SHOWNORMAL};
-use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
+use windows::core::{IInspectable, PCWSTR};
 
 use super::canvas::Canvas;
+use super::picker::{Kind, Picker};
 use super::*;
-use crate::win::capture::{Capture, News};
+use crate::win::capture::Capture;
 use crate::win::picker::frames;
+use crate::win::share::Line;
 
 const PLACE: Area = Area {
     x: 100,
@@ -20,42 +24,116 @@ const PLACE: Area = Area {
     height: 360,
 };
 
-#[test]
-fn explora_a_escondida() {
-    let Some(_turn) = screen() else { return };
+/// Fecha a janela e conta quando o item percebe, sem ninguém por perto ou com alguém.
+fn closes(what: &str, item: GraphicsCaptureItem, canvas: Canvas, how: How) {
     let gpu = Gpu::open().expect("placa");
-    let canvas = Canvas::open("Exploração", PLACE);
-    canvas.show(1);
-    let item = canvas.item();
-    let capture = Capture::open(&gpu, &item, (640, 360), false).expect("captura");
-    let mut look = |what: &str| {
-        let until = Instant::now() + Duration::from_millis(700);
-        let mut seen = Vec::new();
-        while let Ok(news) = capture.next(until) {
-            match news {
-                News::Shot(shot) => seen.push((shot.size, shot.content)),
-                _ => break,
+    let capture = how
+        .captures
+        .then(|| Capture::open(&gpu, &item, (640, 360), false).expect("captura"));
+    if let Some(capture) = &capture {
+        let _ = capture.next(Instant::now() + Duration::from_secs(3));
+    }
+    let told: Arc<Mutex<Option<Instant>>> = Arc::default();
+    if how.listens {
+        let to = Arc::clone(&told);
+        item.Closed(
+            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                *to.lock().expect("hora") = Some(Instant::now());
+                Ok(())
+            }),
+        )
+        .expect("assinar");
+    }
+    let closing = Instant::now();
+    drop(canvas);
+    let (mut size, mut name) = (None, None);
+    while closing.elapsed() < Duration::from_millis(2_500) {
+        if how.pumps {
+            let mut message = MSG::default();
+            // SAFETY: a fila é desta thread.
+            unsafe {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
             }
         }
-        report(format_args!(
-            "{what}: imagens {seen:?}, tamanho {:?}, nome {:?}",
-            item.Size().map(|s| (s.Width, s.Height)),
-            item.DisplayName().map(|n| n.to_string_lossy())
-        ));
-    };
-    look("aberta");
-    canvas.change(SW_MINIMIZE);
-    look("minimizada");
-    canvas.show(2);
-    look("minimizada e pintada");
-    canvas.change(SW_SHOWNORMAL);
-    look("de volta");
-    canvas.change(SW_HIDE);
-    look("escondida");
-    canvas.change(SW_SHOWNORMAL);
-    look("de volta");
-    canvas.show(3);
-    look("pintada");
+        if size.is_none() && item.Size().is_ok_and(|size| size.Width == 0) {
+            size = Some(closing.elapsed());
+        }
+        if name.is_none() && item.DisplayName().is_ok_and(|name| name.is_empty()) {
+            name = Some(closing.elapsed());
+        }
+        sleep(Duration::from_millis(5));
+    }
+    let told = told.lock().expect("hora").map(|at| at - closing);
+    let session = Capture::open(&gpu, &item, (640, 360), false).map(|_| ());
+    report(format_args!(
+        "fim: {what}: tamanho em {size:?}, nome em {name:?}, aviso em {told:?}; outra captura {session:?}"
+    ));
+}
+
+#[derive(Clone, Copy)]
+struct How {
+    captures: bool,
+    listens: bool,
+    pumps: bool,
+}
+
+/// Escolhe a janela no seletor de verdade.
+fn picked(canvas: &Canvas) -> GraphicsCaptureItem {
+    canvas.come_forward();
+    let (tell, item) = std::sync::mpsc::channel();
+    spawn(move || {
+        let _ = tell.send(crate::win::picker::pick(&Line::default()));
+    });
+    Picker::appears().choose(Kind::Window, "Exploração");
+    item.recv().expect("resposta").expect("janela")
+}
+
+#[test]
+fn explora_o_fim() {
+    let Some(_turn) = screen() else { return };
+    for (what, captures, listens, pumps) in [
+        ("item", false, false, false),
+        ("item capturado", true, false, false),
+        ("item com mensagens", true, false, true),
+        ("item com inscrição", false, true, false),
+        ("item capturado com inscrição", true, true, false),
+        ("item com inscrição e mensagens", true, true, true),
+    ] {
+        let how = How {
+            captures,
+            listens,
+            pumps,
+        };
+        spawn(move || {
+            let canvas = Canvas::open("Exploração", PLACE);
+            closes(what, canvas.item(), canvas, how);
+        })
+        .join()
+        .expect("caso");
+    }
+}
+
+#[test]
+fn explora_o_fim_da_escolhida() {
+    let Some(_turn) = screen() else { return };
+    for (what, listens, pumps) in [
+        ("escolhida", false, false),
+        ("escolhida com inscrição", true, false),
+        ("escolhida com inscrição e mensagens", true, true),
+    ] {
+        let canvas = Canvas::open("Exploração", PLACE);
+        let item = picked(&canvas);
+        let how = How {
+            captures: true,
+            listens,
+            pumps,
+        };
+        spawn(move || closes(what, item, canvas, how))
+            .join()
+            .expect("caso");
+    }
 }
 
 fn handles() -> BTreeMap<(String, String), usize> {
@@ -148,7 +226,7 @@ static BEFORE: Mutex<BTreeMap<(String, String), usize>> = Mutex::new(BTreeMap::n
 #[test]
 fn zz_explora_as_sobras_depois() {
     let before = BEFORE.lock().expect("antes").clone();
-    for wait in 0..5 {
+    for wait in 0..11 {
         let after = handles();
         let ports = |all: &BTreeMap<(String, String), usize>| {
             all.iter()

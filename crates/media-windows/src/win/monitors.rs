@@ -54,7 +54,25 @@ pub fn list() -> Vec<Monitor> {
         let to = LPARAM((&raw mut all) as isize);
         let _ = EnumDisplayMonitors(None, None, Some(add), to);
     }
+    #[cfg(test)]
+    if let Some(edit) = &mut *pretend::MONITORS.lock().expect("monitores") {
+        edit(&mut all);
+    }
     all
+}
+
+/// Para os ensaios: o que mudaria se alguém mexesse nos monitores.
+#[cfg(test)]
+pub mod pretend {
+    use std::sync::Mutex;
+
+    use super::Monitor;
+
+    pub type Edit = Box<dyn FnMut(&mut Vec<Monitor>) + Send>;
+
+    pub static MONITORS: Mutex<Option<Edit>> = Mutex::new(None);
+    /// O branco de uma tela em HDR.
+    pub static WHITE: Mutex<Option<f32>> = Mutex::new(None);
 }
 
 fn area(rect: RECT) -> Area {
@@ -122,6 +140,10 @@ fn titles() -> Vec<String> {
 /// Se só alguns dos monitores possíveis estão em HDR, ou se eles têm brancos diferentes, a conversão fica com o
 /// sistema.
 pub fn white(monitors: &[Monitor], place: Option<Area>) -> Option<f32> {
+    #[cfg(test)]
+    if let Some(white) = *pretend::WHITE.lock().expect("branco") {
+        return Some(white);
+    }
     let possible = |m: &&Monitor| place.is_none_or(|place| m.area == place);
     let mut whites = monitors
         .iter()

@@ -12,9 +12,11 @@ use super::canvas::{Canvas, monitor};
 use super::capture::on_screen;
 use super::*;
 use crate::annexb;
-use crate::win::capture::Capture;
+use crate::place::Monitor;
+use crate::win::capture::{Capture, Source};
 use crate::win::decoder::Decoder;
-use crate::win::share::present;
+use crate::win::monitors::pretend;
+use crate::win::share::{Line, capture, present};
 use crate::win::{System, start};
 
 const PLACE: Area = Area {
@@ -57,7 +59,7 @@ pub struct Show {
 impl Show {
     /// Mostra algo já escolhido.
     pub fn of(item: GraphicsCaptureItem) -> Self {
-        Self::with(|outlet| start(outlet, move |outlet, line| present(&item, outlet, line)))
+        Self::with(|outlet| start(outlet, move |outlet, line| present(item, outlet, line)))
     }
 
     pub fn with(open: impl FnOnce(kkvm_media::Outlet) -> Closer) -> Self {
@@ -87,6 +89,19 @@ impl Show {
     pub fn open(&mut self, frame: &Coded) -> Picture {
         let picture = self.decoder.open(&frame.bytes).expect("decodificador vivo");
         picture.expect("abre na hora")
+    }
+
+    /// Recebe quadros até vir outra coisa.
+    #[track_caller]
+    pub fn after_frames(&mut self) -> Shared {
+        let started = Instant::now();
+        loop {
+            match self.next() {
+                Shared::Frame(frame) => drop(self.open(&frame)),
+                other => return other,
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "só quadros");
+        }
     }
 
     /// Recebe quadros até a cena `wanted` aparecer. Devolve o primeiro que a mostra.
@@ -264,7 +279,7 @@ fn a_janela_esticada_continua_a_vista() {
     assert_eq!(show.next(), Shared::Chosen(None));
     show.sharing.begin();
     show.wait_for(1);
-    for (n, (width, height)) in (2..).zip([(800, 600), (321, 201), (1280, 720), (640, 360)]) {
+    for (n, (width, height)) in (2..).zip([(800, 600), (321, 201), (900, 640), (640, 360)]) {
         canvas.place(Area {
             width,
             height,
@@ -280,6 +295,21 @@ fn a_janela_esticada_continua_a_vista() {
             "a partir de {:?}",
             frame.at
         );
+    }
+    // Maior que o monitor, a imagem ainda tem o tamanho da janela.
+    canvas.place(Area {
+        width: 1_280,
+        height: 800,
+        ..PLACE
+    });
+    let started = Instant::now();
+    loop {
+        let frame = show.frame();
+        let picture = show.open(&frame);
+        if (picture.width, picture.height) == (1_280, 800) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
     // Esticada sem parar, ela ainda aparece.
     let mut seen = 0;
@@ -312,6 +342,119 @@ fn o_monitor_diz_o_lugar() {
     assert_eq!(show.next(), Shared::Chosen(Some(area)));
     show.sharing.begin();
     show.wait_for(5);
+}
+
+/// Outros monitores, ou outro branco, até ser descartado. A captura continua a do monitor de verdade.
+struct Pretend;
+
+impl Pretend {
+    fn monitors(&self, edit: impl FnMut(&mut Vec<Monitor>) + Send + 'static) {
+        *pretend::MONITORS.lock().expect("monitores") = Some(Box::new(edit));
+    }
+
+    fn white(&self, white: f32) {
+        *pretend::WHITE.lock().expect("branco") = Some(white);
+    }
+}
+
+impl Drop for Pretend {
+    fn drop(&mut self) {
+        *pretend::MONITORS.lock().expect("monitores") = None;
+        *pretend::WHITE.lock().expect("branco") = None;
+    }
+}
+
+/// O monitor muda: o lugar novo é dito antes, e nenhuma imagem do antigo sai depois.
+#[test]
+fn o_monitor_muda_de_lugar() {
+    let Some(_turn) = screen() else { return };
+    let (item, area) = monitor();
+    let canvas = Arc::new(Canvas::open("Ensaio do compartilhamento", area));
+    canvas.show(1);
+    let pretend = Pretend;
+    let mut show = Show::of(item);
+    assert_eq!(show.next(), Shared::Chosen(Some(area)));
+    show.sharing.begin();
+    show.wait_for(1);
+    let moved = Some(Area {
+        x: area.x - 500,
+        ..area
+    });
+    // Outro número é outro monitor na mesma saída: a imagem segue, mas ninguém pode clicar nela.
+    let steps = [
+        (-500, 0, moved),
+        (0, 0, Some(area)),
+        (-500, 0, moved),
+        (0, 1, None),
+    ];
+    for (n, (shift, other, expected)) in (2..).zip(steps) {
+        let mut is_painted = false;
+        pretend.monitors({
+            let canvas = Arc::clone(&canvas);
+            move |all| {
+                // A tela muda bem na hora em que a captura nota o lugar novo. O que ela já tem é do antigo.
+                if !std::mem::replace(&mut is_painted, true) {
+                    canvas.show(n);
+                    Canvas::settle();
+                }
+                all[0].area.x += shift;
+                all[0].handle += other;
+            }
+        });
+        assert_eq!(show.after_frames(), Shared::Chosen(expected));
+        show.sharing.begin();
+        let first = show.frame();
+        assert!(first.key);
+        assert_eq!(
+            number(&show.open(&first)),
+            Ok(n),
+            "uma imagem do lugar antigo"
+        );
+    }
+    pretend.monitors(Vec::clear);
+    let end = show.after_frames();
+    assert_eq!(end, Shared::Ended(End::SourceGone), "desligado");
+}
+
+/// A tela sai do HDR sem que nada mude nela: a captura troca de formato, e a imagem se acerta.
+#[test]
+fn a_tela_sai_do_hdr() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(7);
+    // Em um monitor comum o branco é 1. Com o dobro, a imagem sai escura.
+    let hdr = Pretend;
+    hdr.white(2.0);
+    let mut show = Show::of(canvas.item());
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    for _ in 0..3 {
+        let frame = show.frame();
+        assert!(number(&show.open(&frame)).is_err(), "sem o branco dito");
+    }
+    drop(hdr);
+    assert!(!show.wait_for(7).key, "o vídeo não recomeça");
+}
+
+/// Uma captura que abre depois de mandarem parar se fecha sozinha.
+#[test]
+fn a_captura_que_abre_tarde_nao_fica() {
+    let Some(_turn) = screen() else { return };
+    let (item, area) = monitor();
+    let canvas = Canvas::open("Ensaio do compartilhamento", area);
+    canvas.show(5);
+    let edge = || on_screen(area.x + 1, area.y + area.height as i32 / 2);
+    eventually("cena na tela", || edge()[0] == edge()[1]);
+    let before = edge();
+    let gpu = Gpu::open().expect("placa");
+    let line = Line::default();
+    line.finish();
+    line.stop();
+    let source = Source::new(item).expect("aviso");
+    let late = capture(&gpu, &source, &line, (area.width, area.height), false);
+    assert_eq!(late.err(), Some(End::Cancelled));
+    sleep(Duration::from_millis(300));
+    assert_eq!(edge(), before, "sobrou a borda do sistema");
 }
 
 /// Sem quem veja, nada é capturado: a borda do sistema nem aparece.
@@ -348,14 +491,13 @@ fn a_janela_que_some_encerra() {
     assert_eq!(show.next(), Shared::Chosen(None));
     show.sharing.begin();
     show.wait_for(5);
+    let closing = Instant::now();
     drop(canvas);
-    let end = loop {
-        match show.next() {
-            Shared::Frame(_) => {}
-            other => break other,
-        }
-    };
-    assert_eq!(end, Shared::Ended(End::SourceGone));
+    assert_eq!(show.after_frames(), Shared::Ended(End::SourceGone));
+    report(format_args!(
+        "a janela sumiu, e a imagem acabou em {:?}",
+        closing.elapsed()
+    ));
 }
 
 /// Encerrar fecha a captura na hora, mesmo que a thread dela esteja presa em outra coisa.

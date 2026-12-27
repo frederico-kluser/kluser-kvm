@@ -183,12 +183,35 @@ impl Handle {
     }
 }
 
-/// Se o que foi escolhido deixou de existir. Uma janela fechada perde o nome e o tamanho.
+/// O que a pessoa escolheu.
 ///
-/// O sistema também avisa (`Closed`), mas só a uma thread que atende mensagens de janela. A da captura não atende:
-/// ela dorme até ter a vez ou uma imagem.
-pub fn is_gone(item: &GraphicsCaptureItem) -> bool {
-    monitors::size(item).is_none() && item.DisplayName().map_or(true, |name| name.is_empty())
+/// O sistema avisa quando ele deixa de existir (`Closed`), mas só a uma thread que atende mensagens de janela. A da
+/// captura não atende: ela dorme até ter a vez ou uma imagem. Ainda assim é preciso pedir o aviso: sem ninguém à
+/// espera dele, uma janela fechada continua com nome e tamanho.
+pub struct Source {
+    pub item: GraphicsCaptureItem,
+    notice: i64,
+}
+
+impl Source {
+    pub fn new(item: GraphicsCaptureItem) -> Result<Self> {
+        type Item = GraphicsCaptureItem;
+        let ignore = TypedEventHandler::<Item, IInspectable>::new(|_, _| Ok(()));
+        let notice = item.Closed(&ignore)?;
+        Ok(Self { item, notice })
+    }
+
+    /// Se deixou de existir. Uma janela minimizada ou escondida ainda existe.
+    pub fn is_gone(&self) -> bool {
+        let name = self.item.DisplayName();
+        monitors::size(&self.item).is_none() && name.map_or(true, |name| name.is_empty())
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        let _ = self.item.RemoveClosed(self.notice);
+    }
 }
 
 impl Shot {

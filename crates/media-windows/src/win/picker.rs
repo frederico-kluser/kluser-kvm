@@ -15,7 +15,6 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use kkvm_media::End;
-use windows::Foundation::IAsyncOperation;
 use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCapturePicker};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -65,7 +64,6 @@ struct Owner {
 
 /// Um seletor pedido ao sistema.
 struct Open {
-    operation: IAsyncOperation<GraphicsCaptureItem>,
     /// Janela deste programa que estava na frente.
     front: HWND,
     /// Molduras que já existiam, de outra cópia deste programa.
@@ -124,12 +122,8 @@ impl Owner {
                 && let Some(front) = self.come_forward()
             {
                 let others = frames();
-                let operation = self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
-                open = Some(Open {
-                    operation,
-                    front,
-                    others,
-                });
+                self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
+                open = Some(Open { front, others });
             }
             // SAFETY: a mensagem é nossa, e a fila é a desta thread.
             unsafe {
@@ -143,8 +137,6 @@ impl Owner {
             }
         };
         if let Some(open) = open {
-            // Sem isto o Windows guarda a conversa com o seletor.
-            let _ = open.operation.Close();
             // Quem encerrou só volta quando não há mais nada à vista.
             while stopping.is_some_and(|since| since.elapsed() < PATIENCE) && open.is_shown() {
                 sleep(Duration::from_millis(5));
@@ -162,10 +154,7 @@ impl Owner {
         }
     }
 
-    fn open_picker(
-        &self,
-        tell: Sender<Result<GraphicsCaptureItem>>,
-    ) -> Result<IAsyncOperation<GraphicsCaptureItem>> {
+    fn open_picker(&self, tell: Sender<Result<GraphicsCaptureItem>>) -> Result<()> {
         let picker = GraphicsCapturePicker::new()?;
         // SAFETY: a janela é desta thread e vive mais que o seletor.
         unsafe {
@@ -175,12 +164,10 @@ impl Owner {
         }?;
         // Um número, porque o tipo não muda de thread.
         let window = self.window.0 as isize;
-        let operation = picker.PickSingleItemAsync()?;
-        operation.when(move |answer| {
+        picker.PickSingleItemAsync()?.when(move |answer| {
             let _ = tell.send(answer);
             wake(HWND(window as *mut _));
-        })?;
-        Ok(operation)
+        })
     }
 
     /// Põe a dona na frente, no meio da janela que a pessoa está usando, e devolve essa janela. `None` enquanto

@@ -35,7 +35,7 @@ fn cada_quadro_das_amostras_abre_assim_que_entra() {
         for (n, (key, bytes)) in (1..).zip(clip.0) {
             let at = Instant::now();
             let bytes = bytes.into();
-            watching.push(Coded { key, at, bytes }, true);
+            watching.push(Coded { key, at, bytes }, n * 1_500, true);
             let waited = news.recv_timeout(Duration::from_secs(10));
             waited.unwrap_or_else(|_| panic!("{name}: o quadro {n} não abriu sozinho"));
             let (count, picture) = screen.latest().expect("imagem");

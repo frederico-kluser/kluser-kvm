@@ -10,9 +10,11 @@ publish.workspace = true
 
 [dependencies]
 egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
 kkvm-engine.workspace = true
 kkvm-ipc.workspace = true
 kkvm-lan-signaling.workspace = true
+kkvm-media.workspace = true
 kkvm-net.workspace = true
 kkvm-platform.workspace = true
 kkvm-session.workspace = true

@@ -97,7 +97,7 @@ pub(crate) struct Session {
     held: Vec<Held>,
     rehearsal: Option<Rehearsal>,
     waiting: Option<Waiting>,
-    mode: PointerMode,
+    pub mode: PointerMode,
     limitations: Vec<Limitation>,
     pub monitors: (u16, Vec<Monitor>),
     pub image: Image,
@@ -593,9 +593,11 @@ impl Core {
             Incoming::Wire(event) => {
                 if let Some(session) = &mut self.session {
                     match event {
-                        LinkEvent::Image(frame, contiguous) => {
-                            session.image.push(frame, contiguous);
-                        }
+                        LinkEvent::Image {
+                            frame,
+                            time,
+                            contiguous,
+                        } => session.image.push(frame, time, contiguous),
                         LinkEvent::Refresh => session.image.refresh(),
                         LinkEvent::Room => session.image.make_room(),
                         LinkEvent::Budget(budget) => session.image.spend(budget),
@@ -717,11 +719,14 @@ impl Core {
             }) => {
                 let (current, monitors) = &mut session.monitors;
                 if *current != geometry || monitors.len() >= count.into() {
+                    if !monitors.is_empty() {
+                        session.image.unsettle();
+                    }
                     *current = geometry;
                     monitors.clear();
                 }
                 monitors.push(monitor);
-                session.place_pointer();
+                session.look();
             }
             Event::Heard(Body::Video(step)) => self.image_step(step),
             Event::Heard(_) | Event::Cursor(..) | Event::Capabilities(..) => return,
@@ -1003,6 +1008,7 @@ impl Core {
         }
         self.outcome = Some(Outcome {
             role: session.role,
+            peer: session.peer,
             nickname: session.nickname,
             started: session.since.is_some(),
             cause,

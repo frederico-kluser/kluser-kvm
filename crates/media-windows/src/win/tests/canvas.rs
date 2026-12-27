@@ -97,6 +97,14 @@ impl Canvas {
         unsafe { SendMessageW(self.window(), SHOW, Some(WPARAM(number as usize)), None) };
     }
 
+    /// Espera o que já foi pintado aparecer na tela.
+    pub fn settle() {
+        for _ in 0..2 {
+            // SAFETY: só espera a próxima imagem.
+            unsafe { DwmFlush() }.expect("composição");
+        }
+    }
+
     pub fn place(&self, place: Area) {
         // SAFETY: só muda a nossa janela.
         unsafe {

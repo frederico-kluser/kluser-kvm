@@ -188,6 +188,11 @@ impl Link {
         !full
     }
 
+    /// Tempo do último quadro enviado, como quem assiste o recebe. Zero se nenhum saiu.
+    pub fn last_shown(&self) -> u32 {
+        self.images.track.as_ref().map_or(0, |t| on_wire(t.ticks))
+    }
+
     /// Se ainda há pacotes de imagem por sair.
     fn is_sending(&mut self) -> bool {
         let Some(track) = &self.images.track else {
@@ -232,8 +237,7 @@ impl Link {
         };
         let event = match event {
             Event::MediaData(data) if data.mid == track.mid && data.pt == track.pt => {
-                let contiguous = data.contiguous;
-                LinkEvent::Image(received(data), contiguous)
+                received(data)
             }
             Event::KeyframeRequest(request) if request.mid == track.mid => LinkEvent::Refresh,
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
@@ -245,12 +249,21 @@ impl Link {
     }
 }
 
-fn received(data: MediaData) -> Coded {
-    Coded {
-        key: data.is_keyframe(),
-        at: data.network_time,
-        bytes: data.data,
+fn received(data: MediaData) -> LinkEvent {
+    LinkEvent::Image {
+        time: on_wire(data.time.rebase(Frequency::NINETY_KHZ).numer()),
+        contiguous: data.contiguous,
+        frame: Coded {
+            key: data.is_keyframe(),
+            at: data.network_time,
+            bytes: data.data,
+        },
     }
+}
+
+/// O tempo de um quadro no cabeçalho RTP, que tem 32 bits.
+const fn on_wire(ticks: u64) -> u32 {
+    ticks as u32
 }
 
 /// Identificadores dos pacotes de um compartilhamento e das repetições deles, diferentes a cada número.
