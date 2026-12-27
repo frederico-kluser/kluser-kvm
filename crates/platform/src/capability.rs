@@ -87,21 +87,27 @@ pub enum Availability {
     Denied,
     /// Já esteve concedida e foi retirada.
     Revoked,
+    /// O sistema não informa se está completa. Dá para tentar, e só o uso confirma.
+    Unverified,
     /// Pronta para uso.
     Granted,
 }
 
 impl Availability {
-    /// `true` quando a função pode ser usada já.
+    /// `true` quando a função pode ser usada já. Inclui [`Availability::Unverified`], em que só o uso
+    /// responde: mostre [`Capability::help`] junto.
     pub const fn is_ready(self) -> bool {
-        matches!(self, Availability::Granted)
+        matches!(self, Availability::Granted | Availability::Unverified)
     }
 
     /// `true` quando pedir de novo faz sentido.
     pub const fn can_request(self) -> bool {
         matches!(
             self,
-            Availability::NotRequested | Availability::Denied | Availability::Revoked
+            Availability::NotRequested
+                | Availability::Denied
+                | Availability::Revoked
+                | Availability::Unverified
         )
     }
 }
@@ -172,7 +178,7 @@ pub struct Capability {
     pub backend: Option<Backend>,
     /// Exceções conhecidas.
     pub limitations: Vec<Limitation>,
-    /// Como resolver, em uma frase, quando a função não está pronta.
+    /// Como resolver, quando a função não está pronta ou não dá para confirmar.
     pub help: Option<&'static str>,
 }
 
@@ -184,4 +190,23 @@ pub trait Diagnosis {
     fn check(&self, function: Function) -> Capability;
     /// Pede a permissão desta função. Só pode ser chamada por ação explícita da pessoa.
     fn request(&self, function: Function) -> Capability;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nao_sei_deixa_tentar_sem_dizer_que_esta_concedida() {
+        assert!(Availability::Unverified.is_ready() && Availability::Unverified.can_request());
+        assert!(Availability::Granted.is_ready() && !Availability::Granted.can_request());
+        for missing in [
+            Availability::NotRequested,
+            Availability::Denied,
+            Availability::Revoked,
+        ] {
+            assert!(!missing.is_ready() && missing.can_request());
+        }
+        assert!(!Availability::Unavailable(Missing::NotBuilt).can_request());
+    }
 }
