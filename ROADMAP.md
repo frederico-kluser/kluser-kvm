@@ -15,16 +15,34 @@ Esse é o primeiro passo ao retomar, antes de qualquer função nova.
 
 ## Trabalho começado, fora da `main`
 
-Está tudo publicado, um ramo por assunto.
+Está tudo em commit e publicado no GitHub, um ramo por assunto. **Não apague estes ramos antes de juntá-los:** o
+código deles não está na `main`.
 
-| Ramo | O que tem | O que falta para entrar |
-|---|---|---|
-| `feat/adaptador-linux` (#6) | Teclado e mouse em X11 e Wayland | CI verde no último commit, e corrigir a descrição do PR: `LocalSink` ganhou `stop` |
-| `feat/imagem-macos` (#17) | Captura, compressão e decodificação da tela no macOS | CI verde no último commit |
-| `feat/internet` (#20) | Conexão direta ou por relay entre redes diferentes | CI verde, que o macOS nunca teve neste ramo, e `reports/wan-sim.md` |
-| `feat/adaptacao` (#21) | A imagem piora ou para quando a rede encolhe, e o teclado passa na frente | CI verde, `reports/congestionamento.md` e as páginas `docs/video.md` e `docs/adr/rtc.md` |
-| `feat/imagem-windows` (#22) | Captura, compressão e decodificação da tela no Windows | CI verde, um teste que trava em `--release` e as lacunas marcadas com `§` em `reports/video-win.md` |
-| `feat/imagem-linux` | Esboço da captura de tela no Linux | **Não compila.** Faltam o portal, a abertura, a exibição e os testes |
+| Ramo | Commit | O que tem | O que falta para entrar |
+|---|---|---|---|
+| `feat/adaptador-linux` (#6) | `2e64a2b` | Teclado e mouse em X11 e Wayland | CI verde no último commit, e corrigir a descrição do PR: `LocalSink` ganhou `stop` |
+| `feat/imagem-macos` (#17) | `2fa220e` | Captura, compressão e decodificação da tela no macOS | CI verde no último commit |
+| `feat/internet` (#20) | `3639455` | Conexão direta ou por relay entre redes diferentes | CI verde, que o macOS nunca teve neste ramo, e `reports/wan-sim.md` |
+| `feat/adaptacao` (#21) | `93169bd` | A imagem piora ou para quando a rede encolhe, e o teclado passa na frente | CI verde, `reports/congestionamento.md` e as páginas `docs/video.md` e `docs/adr/rtc.md` |
+| `feat/imagem-windows` (#22) | `907df22` | Captura, compressão e decodificação da tela no Windows | CI verde, um teste que trava em `--release` e as lacunas marcadas com `§` em `reports/video-win.md` |
+| `feat/imagem-linux` | `b207ca2` | Esboço da captura de tela no Linux | **Não compila.** Faltam o portal, a abertura, a exibição e os testes |
+
+Para abrir um deles:
+
+```bash
+git fetch origin
+git switch feat/adaptador-linux
+```
+
+Se um ramo com PR for apagado por engano, `git fetch origin pull/6/head`, com o número do PR, traz o código de
+volta. O `feat/imagem-linux` não tem PR, então o ramo é a única cópia publicada.
+
+Os ramos de ensaio não entram na `main`, mas cinco guardam código que só existe neles:
+
+- `test/ensaio-imagem-macos` (`5489e60`): o programa que aperta o seletor do sistema sozinho e a tela virtual, em
+  `crates/media-macos/tests/sonda`.
+- `test/ensaio-imagem-windows` (`56d3029`), `-b` (`87d8e5f`), `-c` (`11766a5`) e `-d` (`70d7e4d`): ensaios extras do
+  Windows e a lista de defeitos postos de propósito.
 
 ## O que falta
 
@@ -93,13 +111,11 @@ Antes de mexer no código, leia [`CLAUDE.md`](CLAUDE.md): ele lista o que nunca 
   contra 18,7 ms. Compare os dois em um Mac de verdade antes de fixar a escolha.
 - `crates/platform-macos/src/diagnosis.rs` exige Gravação de Tela para compartilhar, mas o seletor do sistema
   funcionou sem ela no macOS 26.7.3.
-- O programa que aperta o seletor sozinho só existe no ramo `test/ensaio-imagem-macos`.
 
 **Tela no Windows**
 - `a_janela_que_some_e_notada` trava em `--release` até o prazo de 90 s. A causa não foi encontrada.
 - De 60 defeitos postos de propósito, 37 foram testados e 4 passaram sem ser notados: `textura-presa`,
-  `lugar-devolvido-cedo`, `chave-sem-pps` e `sem-paciencia-com-mudo`. A lista está nos ramos
-  `test/ensaio-imagem-windows-b`, `-c` e `-d`.
+  `lugar-devolvido-cedo`, `chave-sem-pps` e `sem-paciencia-com-mudo`.
 - Um seletor aberto cerca de 1 s depois de outro fechar às vezes volta vazio, e a pessoa precisa pedir de novo.
 
 **Tela no Linux**
