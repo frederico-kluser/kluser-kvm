@@ -50,6 +50,7 @@ pub(crate) struct Image {
 }
 
 #[derive(Default)]
+#[expect(clippy::large_enum_variant, reason = "só existe um por sessão")]
 enum Work {
     #[default]
     Nothing,
