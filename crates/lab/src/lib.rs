@@ -11,6 +11,7 @@ mod desk;
 mod load;
 mod net;
 mod report;
+pub mod scene;
 mod stats;
 
 pub use clock::{Calibration, Exchange, Verdict};

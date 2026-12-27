@@ -366,7 +366,8 @@ codes!(StopReason {
     SessionChanged = 9,
     Incompatible = 10,
     LocalConflict = 11,
-    ProcessLost = 12
+    ProcessLost = 12,
+    ImageLost = 13
 });
 
 impl Field for Backend {

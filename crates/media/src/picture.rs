@@ -15,6 +15,27 @@ pub struct Picture {
     pub planes: Arc<dyn Planes>,
 }
 
+impl Picture {
+    /// Cor de um pixel. É para conferir uma imagem: desenhá-la inteira assim seria lento.
+    pub fn rgb(&self, x: u32, y: u32) -> [u8; 3] {
+        let (x, y) = (x as usize, y as usize);
+        let sample = |plane, x, y| {
+            let Plane { bytes, stride } = self.planes.plane(plane);
+            f32::from(bytes[y * stride + x]) / 255.0
+        };
+        let (half, row) = (x / 2, y / 2);
+        let (u, v) = match self.layout {
+            Layout::Nv12 => (sample(1, half * 2, row), sample(1, half * 2 + 1, row)),
+            Layout::I420 => (sample(1, half, row), sample(2, half, row)),
+        };
+        let yuv = [sample(0, x, y), u, v];
+        self.colors.to_rgb().map(|[a, b, c, constant]| {
+            let value = a * yuv[0] + b * yuv[1] + c * yuv[2] + constant;
+            (value.clamp(0.0, 1.0) * 255.0).round() as u8
+        })
+    }
+}
+
 /// Sem o conteúdo: um registro nunca leva pedaços da tela.
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -60,6 +81,28 @@ pub struct Colors {
     pub matrix: Matrix,
     /// Se o preto é 0 e o branco é 255. O comum em vídeo é de 16 a 235.
     pub full: bool,
+}
+
+impl Colors {
+    /// Linhas de R, G e B: os pesos de Y, U e V, e uma constante. Todos os valores vão de 0 a 1.
+    pub fn to_rgb(self) -> [[f32; 4]; 3] {
+        let (red, blue) = match self.matrix {
+            Matrix::Bt601 => (0.299, 0.114),
+            Matrix::Bt709 => (0.212_6, 0.072_2),
+        };
+        let green = 1.0 - red - blue;
+        // Quanto esticar a luz e a cor, e onde o preto começa.
+        let (light, color, black) = match self.full {
+            true => (1.0, 1.0, 0.0),
+            false => (255.0 / 219.0, 255.0 / 224.0, 16.0 / 255.0),
+        };
+        let u = 2.0 * (1.0 - blue) * color;
+        let v = 2.0 * (1.0 - red) * color;
+        [[0.0, v], [-u * blue / green, -v * red / green], [u, 0.0]].map(|[u, v]| {
+            let middle = 128.0 / 255.0;
+            [light, u, v, -light * black - middle * (u + v)]
+        })
+    }
 }
 
 /// Pesos entre luz e cor.

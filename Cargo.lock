@@ -2737,6 +2737,7 @@ dependencies = [
 name = "kkvm-lab"
 version = "0.0.0"
 dependencies = [
+ "kkvm-media",
  "kkvm-platform",
  "kkvm-wire",
  "serde",
