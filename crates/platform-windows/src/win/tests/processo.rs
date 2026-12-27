@@ -252,6 +252,9 @@ fn serve() {
                 it.key(A, Phase::Down, false)?;
                 it.key(A, Phase::Up, false)
             }),
+            // Separado da soltura, que também é recusada e esconderia uma descida aceita por engano.
+            "descer" => apply(&mut applier, |it| it.key(A, Phase::Down, false)),
+            "mover" => apply(&mut applier, |it| it.move_by(1, 0)),
             "segurar" => apply(&mut applier, |it| {
                 it.key(SHIFT, Phase::Down, false)?;
                 it.button(5, Phase::Down)
@@ -421,8 +424,9 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     assert_eq!(other.answer(), "Rejected", "ela chegou");
     // Quem recebe é avisado: sem ver o teclado físico, a sessão não pode continuar.
     eventually("sessão encerrada", || other.ask("trocas") == "1");
-    assert_eq!(other.ask("digitar"), "Rejected");
-    assert_eq!(other.ask("soltar"), "Rejected");
+    for order in ["descer", "mover", "soltar"] {
+        assert_eq!(other.ask(order), "Rejected", "{order}");
+    }
     stage.witness.expect(&[]);
     // E sai no meio de outra.
     assert_eq!(other.ask("soltar no meio"), "no meio");
