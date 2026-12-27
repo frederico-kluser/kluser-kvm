@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod compositor;
+pub mod desktop;
 pub mod janela;
 pub mod x;
 
@@ -31,6 +33,12 @@ pub fn missing(tool: &str) -> bool {
     );
     eprintln!("teste pulado: {tool} não está instalado");
     true
+}
+
+/// Agora, em microssegundos do relógio que o compositor usa.
+pub fn monotonic() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    now.tv_sec as u64 * 1_000_000 + now.tv_nsec as u64 / 1_000
 }
 
 pub fn until(what: &str, mut done: impl FnMut() -> bool) {

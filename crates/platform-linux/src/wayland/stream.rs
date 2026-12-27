@@ -1,6 +1,7 @@
 //! Fluxo de eventos do compositor, pelo protocolo EIS.
 
 use std::cell::Cell;
+use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
@@ -10,9 +11,8 @@ use kkvm_platform::DeviceError;
 use reis::PendingRequestResult;
 use reis::ei::{self, handshake::ContextType};
 use reis::event::{Connection, Device, DeviceCapability, EiEvent, EiEventConverter};
-use reis::handshake::EiHandshaker;
+use reis::handshake::{EiHandshaker, HandshakeResp};
 use tokio::io::Interest;
-use tokio::io::unix::AsyncFd;
 
 /// Versão de `ei_device` a partir da qual quem aplica entrada confirma cada dispositivo.
 const DEVICE_WITH_READY: u32 = 3;
@@ -21,7 +21,7 @@ const DEVICE_WITH_READY: u32 = 3;
 pub(super) const SETUP_LIMIT: Duration = Duration::from_secs(5);
 
 pub(super) struct Stream {
-    socket: AsyncFd<ei::Context>,
+    socket: Socket,
     events: EiEventConverter,
     role: ContextType,
     wanted: &'static [DeviceCapability],
@@ -39,24 +39,12 @@ impl Stream {
         if std::env::var_os("REIS_DEBUG").is_some_and(|value| !value.is_empty()) {
             return Err(DeviceError::Unsupported);
         }
-        let lost = |_| DeviceError::Lost;
-        let context = ei::Context::new(UnixStream::from(socket)).map_err(lost)?;
-        let socket = AsyncFd::with_interest(context, Interest::READABLE).map_err(lost)?;
-        let mut hello = EiHandshaker::new("Kluser KVM", role);
-        let greeting = async {
-            loop {
-                let event = receive(&socket).await?;
-                let answer = hello.handle_event(event).map_err(|_| DeviceError::Lost)?;
-                if let Some(answer) = answer {
-                    return Ok(answer);
-                }
-            }
-        };
-        let answer = tokio::time::timeout(SETUP_LIMIT, greeting)
+        let socket = Socket::open(socket.into()).map_err(|_| DeviceError::Lost)?;
+        let answer = tokio::time::timeout(SETUP_LIMIT, socket.greet(role))
             .await
             .map_err(|_| DeviceError::Lost)??;
         Ok(Self {
-            events: EiEventConverter::new(socket.get_ref(), answer),
+            events: EiEventConverter::new(&socket.context, answer),
             socket,
             role,
             wanted,
@@ -77,7 +65,7 @@ impl Stream {
     pub(super) async fn next(&mut self) -> Result<EiEvent, DeviceError> {
         loop {
             let Some(event) = self.events.next_event() else {
-                let event = receive(&self.socket).await?;
+                let event = self.socket.receive().await?;
                 self.events
                     .handle_event(event)
                     .map_err(|_| DeviceError::Lost)?;
@@ -117,17 +105,54 @@ pub(super) fn does(device: &Device, needs: &[DeviceCapability]) -> bool {
     needs.iter().all(|need| device.has_capability(*need))
 }
 
-async fn receive(socket: &AsyncFd<ei::Context>) -> Result<ei::Event, DeviceError> {
-    loop {
-        match socket.get_ref().pending_event() {
-            Some(PendingRequestResult::Request(event)) => return Ok(event),
-            // Fala de um objeto que já acabou.
-            Some(PendingRequestResult::InvalidObject(_)) => continue,
-            Some(PendingRequestResult::ParseError(_)) => return Err(DeviceError::Lost),
-            None => {}
+/// O soquete, visto por quem interpreta e por quem espera.
+struct Socket {
+    context: ei::Context,
+    ready: tokio::net::UnixStream,
+}
+
+impl Socket {
+    fn open(socket: UnixStream) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self {
+            ready: tokio::net::UnixStream::from_std(socket.try_clone()?)?,
+            context: ei::Context::new(socket)?,
+        })
+    }
+
+    async fn greet(&self, role: ContextType) -> Result<HandshakeResp, DeviceError> {
+        let mut hello = EiHandshaker::new("Kluser KVM", role);
+        loop {
+            let event = self.receive().await?;
+            let answer = hello.handle_event(event).map_err(|_| DeviceError::Lost)?;
+            if let Some(answer) = answer {
+                return Ok(answer);
+            }
         }
-        let mut ready = socket.readable().await.map_err(|_| DeviceError::Lost)?;
-        socket.get_ref().read().map_err(|_| DeviceError::Lost)?;
-        ready.clear_ready();
+    }
+
+    async fn receive(&self) -> Result<ei::Event, DeviceError> {
+        loop {
+            match self.context.pending_event() {
+                Some(PendingRequestResult::Request(event)) => return Ok(event),
+                // Fala de um objeto que já acabou.
+                Some(PendingRequestResult::InvalidObject(_)) => continue,
+                Some(PendingRequestResult::ParseError(_)) => return Err(DeviceError::Lost),
+                None => {}
+            }
+            self.read().await.map_err(|_| DeviceError::Lost)?;
+        }
+    }
+
+    /// Espera chegar algo e lê tudo.
+    async fn read(&self) -> io::Result<()> {
+        self.ready.readable().await?;
+        let mut read = Ok(0);
+        let _ = self.ready.try_io(Interest::READABLE, || {
+            read = self.context.read();
+            // A leitura só para quando não há mais nada, e é isso que o tokio precisa saber.
+            Err::<(), _>(io::ErrorKind::WouldBlock.into())
+        });
+        read.map(drop)
     }
 }

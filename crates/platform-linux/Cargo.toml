@@ -32,6 +32,8 @@ zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] 
 kkvm-guard.workspace = true
 kkvm-input-flow.workspace = true
 kkvm-receiver.workspace = true
+serde = { version = "1", default-features = false }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 zbus = { version = "6", default-features = false, features = ["service"] }
 
 [lints]
