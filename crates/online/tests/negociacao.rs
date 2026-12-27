@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::Method;
-use comum::{Mode, World, answered, clock, failed, ids, jump, receive, silent};
+use comum::{Mode, World, answered, clock, failed, hurry, ids, jump, receive, silent};
 use kkvm_identity::{Identity, Moment, PeerId};
 use kkvm_online::{Installation, KnownPeer, OnlineError, RENEW_EVERY, RelayStatus, Server};
 use kkvm_signal::files::Registry;
@@ -179,15 +179,7 @@ async fn renovacao_desiste_quando_a_validade_vence() {
     let (a, _b, ..) = w.talk().await;
     let first = a.renew(S).await.unwrap();
     w.gate().mode = Mode::Broken(502);
-    let mut renewing = pin!(a.renew(S));
-    let error = loop {
-        jump(Duration::from_secs(1)).await;
-        let step = Duration::from_millis(20);
-        if let Ok(result) = timeout(step, renewing.as_mut()).await {
-            break failed(result);
-        }
-    };
-    assert!(error.is_temporary());
+    assert!(failed(hurry(a.renew(S)).await).is_temporary());
     assert!(w.gate().count(route::LEASE) > 3);
     // A maior pausa entre duas tentativas é de 5 s, e uma que passaria do prazo não é feita.
     let margin = Duration::from_secs(2);
@@ -293,7 +285,7 @@ async fn queda_curta_do_servidor_nao_perde_mensagem() {
     let waiting = timeout(Duration::from_millis(50), b.next()).await;
     assert!(waiting.is_err());
     // A resposta se perde depois de o servidor já ter aceitado a mensagem. A repetição não a duplica.
-    w.gate().lose = Some((Method::POST, route::MESSAGES));
+    w.gate().lose = Some((Method::POST, route::MESSAGES, Mode::Gated));
     let sent = [2, 3].map(|n| letter(&w.a, &w.b, n));
     a.send(to_b, S, sent[0].clone()).await.unwrap();
     w.gate().mode = Mode::Broken(530);
@@ -307,6 +299,22 @@ async fn queda_curta_do_servidor_nao_perde_mensagem() {
             [receive(&b).await.envelope, receive(&b).await.envelope]
         }
     );
+    assert_eq!(received, sent);
+    assert!(silent(&b).await);
+}
+
+/// O servidor aceitou a mensagem, e quem a enviou não soube nem depois de insistir. Ela vai de novo antes da
+/// próxima, com o mesmo número, e chega uma vez só.
+#[tokio::test]
+async fn mensagem_sem_confirmacao_vai_antes_da_proxima() {
+    let w = World::start().await;
+    let (a, b, to_b, _) = w.talk().await;
+    let sent = [2, 3].map(|n| letter(&w.a, &w.b, n));
+    w.gate().lose = Some((Method::POST, route::MESSAGES, Mode::Broken(502)));
+    assert!(failed(hurry(a.send(to_b, S, sent[0].clone())).await).is_temporary());
+    w.gate().mode = Mode::Gated;
+    a.send(to_b, S, sent[1].clone()).await.unwrap();
+    let received = [receive(&b).await.envelope, receive(&b).await.envelope];
     assert_eq!(received, sent);
     assert!(silent(&b).await);
 }
@@ -350,7 +358,7 @@ async fn acesso_e_renovado_em_uso() {
     let (a, b, to_b, _) = w.talk().await;
     let (mut lease_a, mut lease_b) = (a.renew(S).await.unwrap(), b.renew(S).await.unwrap());
     let logins = w.gate().count(route::LOGIN);
-    w.gate().lose = Some((Method::POST, route::LOGIN));
+    w.gate().lose = Some((Method::POST, route::LOGIN, Mode::Gated));
     let mut spent = Duration::ZERO;
     while spent < ACCESS_LIFETIME * 3 / 2 {
         jump(RENEW_EVERY).await;
@@ -363,6 +371,24 @@ async fn acesso_e_renovado_em_uso() {
     assert_eq!(w.gate().count(route::LOGIN), logins + 3);
     a.send(to_b, S, letter(&w.a, &w.b, 2)).await.unwrap();
     assert_eq!(receive(&b).await.session, S);
+}
+
+/// Um pedido que saiu com o acesso antigo e chegou depois da troca é refeito com o novo.
+#[tokio::test]
+async fn pedido_em_voo_sobrevive_a_troca_de_acesso() {
+    let w = World::start().await;
+    let a = w.join(&w.a).await;
+    let second = Duration::from_secs(1);
+    jump(ACCESS_LIFETIME * 4 / 5 - 5 * second).await;
+    w.gate().hold = Some((Method::GET, route::PEERS));
+    while w.gate().hold.is_some() {
+        assert!(timeout(second / 100, a.peers()).await.is_err());
+    }
+    jump(6 * second).await;
+    a.announce(&[w.b.id()], false).await.unwrap();
+    assert_eq!(w.gate().count(route::LOGIN), 2);
+    assert!(a.peers().await.unwrap().is_empty());
+    assert_eq!(w.gate().count(route::PEERS), 2);
 }
 
 #[tokio::test]
@@ -404,7 +430,7 @@ async fn revogado_ou_substituido_perde_o_acesso() {
     assert_eq!(failed(again), OnlineError::NotRegistered);
 }
 
-/// Tirar alguém da lista vale na hora, até para o que ele já tinha escrito.
+/// Tirar alguém da lista vale na hora, até para o que ele já tinha escrito e com o servidor fora do ar.
 #[tokio::test]
 async fn quem_deixa_de_ser_aceito_nao_e_mais_ouvido() {
     let w = World::start().await;
@@ -413,8 +439,12 @@ async fn quem_deixa_de_ser_aceito_nao_e_mais_ouvido() {
     b.send(to_a, S, letter(&w.b, &w.a, 2)).await.unwrap();
     // Espera a mensagem chegar aqui, sem lê-la.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    a.announce(&[], false).await.unwrap();
+    w.gate().mode = Mode::Broken(502);
+    let telling = timeout(Duration::from_millis(50), a.announce(&[], false)).await;
+    assert!(telling.is_err());
     assert!(silent(&a).await);
+    w.gate().mode = Mode::Gated;
+    a.announce(&[], false).await.unwrap();
     assert_eq!(failed(b.renew(S).await), OnlineError::NotAvailable);
 }
 

@@ -302,8 +302,6 @@ struct Pass {
     token: String,
     renew_at: Instant,
     expires_at: Instant,
-    /// Se o servidor ainda o reconhece, pelo que se sabe.
-    sure: bool,
 }
 
 impl From<Access> for Pass {
@@ -313,7 +311,6 @@ impl From<Access> for Pass {
             token: access.token,
             renew_at: now + valid.min(api::ACCESS_LIFETIME) * 4 / 5,
             expires_at: now + valid.min(api::ACCESS_LIFETIME),
-            sure: true,
         }
     }
 }
@@ -332,9 +329,8 @@ impl Core {
         if now >= pass.expires_at {
             return Err(OnlineError::AccessEnded);
         }
-        if !pass.sure || now >= pass.renew_at {
-            // A resposta pode se perder depois de o servidor já ter trocado o acesso.
-            pass.sure = false;
+        if now >= pass.renew_at {
+            // Se a resposta se perder, a próxima chamada passa por aqui outra vez.
             let access = self
                 .line
                 .login(&self.me)

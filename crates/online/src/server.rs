@@ -275,9 +275,6 @@ impl Line {
     async fn submit(&self, code: &str) -> Result<(), OnlineError> {
         let gate = self.profile.gate.as_ref();
         let gate = gate.ok_or(OnlineError::GateUnknown)?;
-        if let Some(reason) = &gate.reason {
-            lock(&self.jar).take(&reason.cookie);
-        }
         let request = self
             .http
             .post(format!("{}{}", self.profile.origin, gate.path))

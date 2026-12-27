@@ -25,7 +25,7 @@ use kkvm_signal::files::Folder;
 use kkvm_signal::relay::FakeRelay;
 use kkvm_signal::service::{RelaySetup, Service, Settings};
 use kkvm_signal::{Listener, serve};
-use kkvm_signal_api::MEDIA_TYPE;
+use kkvm_signal_api::{MEDIA_TYPE, route};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -76,12 +76,17 @@ pub struct Gate {
     pub mode: Mode,
     /// Hora que a borda informa, se não for a certa.
     pub date: Option<String>,
-    /// Perde a próxima resposta a este pedido, depois de o servidor já a ter dado.
-    pub lose: Option<(Method, &'static str)>,
+    /// Perde a próxima resposta a este pedido, depois de o servidor já a ter dado, e então muda de
+    /// comportamento.
+    pub lose: Option<(Method, &'static str, Mode)>,
+    /// Responde uma vez a este pedido no lugar do sinalizador, com este código e este corpo.
+    pub once: Option<(Method, &'static str, u16, &'static str)>,
+    /// Segura o próximo destes pedidos até alguém entrar no sinalizador depois dele.
+    pub hold: Option<(Method, &'static str)>,
     /// Pedidos recebidos, sem o conteúdo.
     pub log: Vec<(Method, String)>,
     /// Caminhos dos pedidos a que o sinalizador já respondeu.
-    pub answered: Vec<String>,
+    answered: Vec<String>,
     upstream: u16,
     window: u64,
     last_used: Option<u64>,
@@ -135,8 +140,14 @@ impl Gate {
         self.passes.clear();
     }
 
+    /// Pedidos recebidos em `path`.
     pub fn count(&self, path: &str) -> usize {
-        self.log.iter().filter(|(_, p)| p.starts_with(path)).count()
+        self.log.iter().filter(|(_, p)| p == path).count()
+    }
+
+    /// Pedidos a `path` a que o sinalizador já respondeu.
+    pub fn answered(&self, path: &str) -> usize {
+        self.answered.iter().filter(|p| *p == path).count()
     }
 
     fn form(&mut self, body: &str) -> Response {
@@ -182,7 +193,9 @@ impl Gate {
             }
         }
         if cookie(headers, PASS).is_some_and(|pass| self.passes.contains(&pass)) {
-            return None;
+            let same = |(m, p, ..): &mut (Method, &str, u16, &str)| m == method && *p == path;
+            let (.., status, body) = self.once.take_if(same)?;
+            return Some(page(status, MEDIA_TYPE, body));
         }
         Some(if method == Method::POST && path == FORM {
             self.form(body)
@@ -205,7 +218,7 @@ async fn attend(
         return page(400, "text/plain", "pedido incompleto");
     };
     let path = parts.uri.path().to_owned();
-    let (upstream, date) = {
+    let (upstream, date, held) = {
         let mut gate = gate.lock().unwrap();
         gate.log.push((parts.method.clone(), path.clone()));
         let text = String::from_utf8_lossy(&body);
@@ -215,8 +228,15 @@ async fn attend(
             }
             return response;
         }
-        (gate.upstream, gate.date.clone())
+        let same = |(m, p): &mut (Method, &str)| *m == parts.method && *p == path;
+        let held = gate.hold.take_if(same).map(|_| gate.answered(route::LOGIN));
+        (gate.upstream, gate.date.clone(), held)
     };
+    if let Some(before) = held {
+        while gate.lock().unwrap().answered(route::LOGIN) == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
     let target = parts.uri.path_and_query().unwrap();
     let mut request = http
         .request(
@@ -245,12 +265,9 @@ async fn attend(
         return page(502, "text/plain", "sinalizador desligado");
     };
     let mut gate = gate.lock().unwrap();
-    if gate
-        .lose
-        .as_ref()
-        .is_some_and(|(m, p)| *m == parts.method && *p == path)
-    {
-        gate.lose = None;
+    let same = |(m, p, _): &mut (Method, &str, Mode)| *m == parts.method && *p == path;
+    if let Some((.., then)) = gate.lose.take_if(same) {
+        gate.mode = then;
         return page(502, "text/plain", "resposta perdida");
     }
     gate.answered.push(path);
@@ -306,6 +323,8 @@ impl World {
             mode: Mode::Gated,
             date: None,
             lose: None,
+            once: None,
+            hold: None,
             log: Vec::new(),
             answered: Vec::new(),
             upstream,
@@ -408,6 +427,18 @@ pub fn clock() -> Instant {
     tokio::time::Instant::now().into_std()
 }
 
+/// Adianta o relógio aos poucos, até a operação terminar.
+pub async fn hurry<T>(operation: impl Future<Output = T>) -> T {
+    let mut operation = std::pin::pin!(operation);
+    loop {
+        jump(Duration::from_secs(1)).await;
+        let step = Duration::from_millis(20);
+        if let Ok(result) = tokio::time::timeout(step, operation.as_mut()).await {
+            return result;
+        }
+    }
+}
+
 /// Próximo envelope, atravessando falhas passageiras.
 pub async fn receive(here: &Installation) -> Incoming {
     loop {
@@ -421,7 +452,7 @@ pub async fn receive(here: &Installation) -> Incoming {
 
 /// Espera o sinalizador responder a um pedido a `path`.
 pub async fn answered(w: &World, path: &str) {
-    while !w.gate().answered.iter().any(|p| p == path) {
+    while w.gate().answered(path) == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }

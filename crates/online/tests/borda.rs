@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
+use axum::http::Method;
 use comum::{Mode, World, code_at, failed, gate_profile, ids, receive};
 use kkvm_online::{OnlineError, Server, ServerProfile};
 use kkvm_signal_api::{MEDIA_TYPE, route};
@@ -270,8 +271,9 @@ async fn cada_falha_da_borda_tem_nome() {
         w.gate().mode = Mode::Broken(status);
         assert_eq!(failed(server.knock().await), meaning, "{status}");
     }
-    // Algo que se diz sinalizador e não fala a língua dele.
-    for body in ["", "<form>", "{}", r#"{"challenge":1}"#] {
+    // Algo que se diz sinalizador e não fala a língua dele, ou pede uma assinatura grande demais.
+    let long = format!(r#"{{"challenge":"{}"}}"#, "A".repeat(100));
+    for body in ["", "<form>", "{}", r#"{"challenge":1}"#, &long] {
         w.gate().mode = Mode::Forged(body.into());
         assert_eq!(
             failed(server.knock().await),
@@ -346,6 +348,17 @@ async fn desistir_de_entrar_nao_desperdica_o_codigo() {
     }
     assert!(server.knock().await.is_ok());
     assert_eq!(w.gate().count("/entrar"), 1);
+}
+
+/// O servidor pode reiniciar, ou o desafio vencer, entre as duas metades da entrada.
+#[tokio::test]
+async fn desafio_perdido_no_caminho_e_trocado() {
+    let w = World::start().await;
+    let edge = w.open(&w.server()).await;
+    let refusal = r#"{"error":"bad-challenge"}"#;
+    w.gate().once = Some((Method::POST, route::LOGIN, 401, refusal));
+    assert!(edge.authenticate(w.a.clone()).await.is_ok());
+    assert_eq!(w.gate().count(route::LOGIN), 2);
 }
 
 #[tokio::test]
