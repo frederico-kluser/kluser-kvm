@@ -1,6 +1,6 @@
 //! Quem mostra: do seletor ao último quadro, em uma thread só.
 
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use kkvm_media::{Area, Coded, End, Outlet, STILL, Turn};
@@ -97,8 +97,12 @@ impl Line {
 
 /// Se este computador pode mostrar a tela. Não abre nada.
 pub fn is_possible() -> bool {
+    // No Windows Server 2025 cada chamada a IsSupported deixa um handle
+    // no processo. Guardar só a disponibilidade da API, nunca a autorização.
+    // O seletor e a captura consultam o sistema de novo para cada pedido.
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
     Media::open().is_some()
-        && GraphicsCaptureSession::IsSupported() == Ok(true)
+        && *SUPPORTED.get_or_init(|| GraphicsCaptureSession::IsSupported() == Ok(true))
         && system_encoder().is_ok()
 }
 
