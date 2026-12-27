@@ -126,6 +126,7 @@ jobs:
         shell: bash
         timeout-minutes: 12
         run: |
+          cargo build --locked --release -p kkvm-media-windows --bin kluser-kvm-captura
           for i in 1 2 3; do
             cargo test --locked --release -p kkvm-media-windows --lib -- a_janela_que_some um_decodificador_ abrir_e_fechar_o_seletor --test-threads=1
           done

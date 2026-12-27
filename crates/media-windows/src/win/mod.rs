@@ -10,11 +10,13 @@ mod media;
 mod monitors;
 mod pace;
 mod picker;
+pub(super) mod process;
 mod share;
 #[cfg(test)]
 mod tests;
 mod watch;
 
+#[cfg(test)]
 use std::sync::Arc;
 use std::thread::Builder;
 
@@ -23,6 +25,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 
+#[cfg(test)]
 use share::Line;
 
 /// A captura, o codificador e o decodificador deste Windows.
@@ -38,10 +41,11 @@ impl Studio for System {
     }
 
     fn share(&self, format: Format, outlet: Outlet) -> Closer {
-        start(outlet, move |outlet, line| match format {
-            Format::H264 => share::show(outlet, line),
-            Format::Vp8 => Err(End::Unsupported),
-        })
+        if format != Format::H264 {
+            outlet.end(End::Unsupported);
+            return Closer::new(|| {});
+        }
+        process::start(outlet)
     }
 
     fn watch(&self, format: Format, reel: Reel) {
@@ -54,6 +58,7 @@ impl Studio for System {
 }
 
 /// Faz `work` em outra thread, que acaba quando o que volta é descartado.
+#[cfg(test)]
 fn start(
     outlet: Outlet,
     work: impl FnOnce(&Outlet, &Line) -> Result<(), End> + Send + 'static,
@@ -78,11 +83,13 @@ fn start(
 }
 
 /// O fim de quem mostra, também se a thread entra em pânico.
+#[cfg(test)]
 struct Ending {
     outlet: Outlet,
     line: Arc<Line>,
 }
 
+#[cfg(test)]
 impl Drop for Ending {
     fn drop(&mut self) {
         // Só o primeiro motivo vale: isto não faz nada depois de um fim normal.

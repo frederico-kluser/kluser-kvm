@@ -293,7 +293,7 @@ fn whole((width, height): Size) -> SizeInt32 {
 }
 
 /// O relógio do sistema, em unidades de 100 ns, como o das imagens.
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     let (mut count, mut second) = (0, 0);
     // SAFETY: as chamadas só escrevem os números, e nunca falham desde o Windows XP.
     unsafe {
@@ -304,7 +304,7 @@ fn now() -> i64 {
 }
 
 /// Quando algo aconteceu, dado o relógio do sistema naquela hora.
-fn instant(at: i64) -> Instant {
+pub(super) fn instant(at: i64) -> Instant {
     let age = Duration::from_nanos((now() - at).max(0) as u64 * 100);
     let now = Instant::now();
     now.checked_sub(age).unwrap_or(now)

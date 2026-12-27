@@ -21,7 +21,6 @@ use windows::Foundation::IAsyncOperation;
 use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCapturePicker};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::IInitializeWithWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
@@ -44,10 +43,10 @@ const AGAIN_MS: u32 = 50;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Abre o seletor e espera a pessoa.
-pub fn pick(line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
+pub fn pick(line: &Line, parent: u32) -> std::result::Result<GraphicsCaptureItem, End> {
     let owner = Owner::new().map_err(|e| end_of(&e))?;
     line.opens_picker(Some(owner.window));
-    let answer = owner.ask(line);
+    let answer = owner.ask(line, parent);
     line.opens_picker(None);
     answer
 }
@@ -59,9 +58,8 @@ pub fn wake(owner: HWND) {
 }
 
 /// Janela-dona do seletor.
-pub(super) struct Owner {
+struct Owner {
     window: HWND,
-    picker: GraphicsCapturePicker,
 }
 
 /// Um seletor pedido ao sistema.
@@ -75,10 +73,9 @@ struct Open {
 }
 
 impl Owner {
-    pub(super) fn new() -> Result<Self> {
+    fn new() -> Result<Self> {
         static CLASS: Once = Once::new();
         let class = w!("KluserKvmSeletor");
-        let picker = GraphicsCapturePicker::new()?;
         // SAFETY: a classe e a janela são deste módulo, com textos que vivem até o fim das chamadas.
         unsafe {
             let module = GetModuleHandleW(None)?.into();
@@ -105,17 +102,12 @@ impl Owner {
                 None,
             )?;
             SetTimer(Some(window), 1, AGAIN_MS, None);
-            let owner = Self { window, picker };
-            owner
-                .picker
-                .cast::<IInitializeWithWindow>()?
-                .Initialize(window)?;
-            Ok(owner)
+            Ok(Self { window })
         }
     }
 
     /// Atende a janela até a pessoa responder ou alguém mandar parar.
-    pub(super) fn ask(&self, line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
+    fn ask(&self, line: &Line, parent: u32) -> std::result::Result<GraphicsCaptureItem, End> {
         let (tell, answers) = channel();
         let mut open: Option<Open> = None;
         let mut stopping: Option<Instant> = None;
@@ -129,7 +121,7 @@ impl Owner {
                     _ => return Err(End::Cancelled),
                 }
             } else if open.is_none()
-                && let Some(front) = self.come_forward()
+                && let Some(front) = self.come_forward(parent)
             {
                 let others = frames();
                 let asked = self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
@@ -174,9 +166,16 @@ impl Owner {
         &self,
         tell: Sender<Result<GraphicsCaptureItem>>,
     ) -> Result<IAsyncOperation<GraphicsCaptureItem>> {
+        let picker = GraphicsCapturePicker::new()?;
+        // SAFETY: a janela é desta thread e vive mais que o seletor.
+        unsafe {
+            picker
+                .cast::<IInitializeWithWindow>()?
+                .Initialize(self.window)
+        }?;
         // Um número, porque o tipo não muda de thread.
         let window = self.window.0 as isize;
-        let asked = self.picker.PickSingleItemAsync()?;
+        let asked = picker.PickSingleItemAsync()?;
         asked.when(move |answer| {
             let _ = tell.send(answer);
             wake(HWND(window as *mut _));
@@ -186,13 +185,13 @@ impl Owner {
 
     /// Põe a dona na frente, no meio da janela que a pessoa está usando, e devolve essa janela. `None` enquanto
     /// ela não é deste programa: o Windows não deixa tomar a frente de outro, e o seletor espera a pessoa voltar.
-    fn come_forward(&self) -> Option<HWND> {
+    fn come_forward(&self, parent: u32) -> Option<HWND> {
         // SAFETY: chamadas sobre a nossa janela, e perguntas sobre a que está na frente.
         unsafe {
             let front = GetForegroundWindow();
             let (mut process, mut place) = (0, RECT::default());
             GetWindowThreadProcessId(front, Some(&mut process));
-            if process != GetCurrentProcessId() {
+            if process != parent {
                 return None;
             }
             GetWindowRect(front, &mut place).ok()?;

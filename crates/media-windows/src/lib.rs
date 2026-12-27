@@ -3,8 +3,8 @@
 //! Tudo é do próprio sistema: o seletor e a captura são do `Windows.Graphics.Capture`, e o H.264 é da Media
 //! Foundation, na placa de vídeo quando ela prova que funciona e no processador quando não.
 //!
-//! Este crate roda no processo da **interface**, porque o seletor só abre se uma janela do programa está na
-//! frente. Se outro programa está, ele espera a pessoa voltar a este.
+//! A imagem recebida abre no painel. Cada escolha e captura usa um auxiliar novo.
+//! O seletor espera a pessoa voltar à janela do painel antes de aparecer.
 //!
 //! O que o Windows não garante, e quem usa precisa saber:
 //!
@@ -22,6 +22,7 @@
 mod absent;
 mod annexb;
 mod bits;
+mod pipe;
 mod place;
 mod proof;
 mod size;
@@ -40,4 +41,10 @@ use win::System;
 /// A captura, o codificador e o decodificador deste computador.
 pub fn studio() -> Arc<dyn Studio> {
     Arc::new(System)
+}
+
+/// Entrada do executável de captura. Só atua após a abertura de um canal pelo painel.
+#[cfg(windows)]
+pub fn capture_process() -> bool {
+    win::process::run()
 }

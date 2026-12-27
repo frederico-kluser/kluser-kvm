@@ -3,7 +3,10 @@
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use kkvm_media::{Area, Coded, End, Outlet, STILL, Turn};
+use crate::pipe::Request;
+use kkvm_media::{Area, Coded, End, STILL};
+#[cfg(test)]
+use kkvm_media::{Outlet, Turn};
 use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_UNEXPECTED, HWND};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
@@ -114,8 +117,40 @@ pub fn end_of(error: &Error) -> End {
     }
 }
 
+/// O auxiliar recebe cada pedido pelo pipe. Nos testes de captura isolada
+/// a própria bancada entrega a vez em memória.
+pub(super) trait Feed {
+    type Slot;
+    fn chosen(&self, area: Option<Area>) -> Result<(), End>;
+    fn turn(&self) -> Option<(Self::Slot, Request)>;
+    fn give(&self, slot: Self::Slot, frame: Coded) -> Result<(), End>;
+}
+
+#[cfg(test)]
+impl Feed for Outlet {
+    type Slot = Turn;
+    fn chosen(&self, area: Option<Area>) -> Result<(), End> {
+        self.chosen(area);
+        Ok(())
+    }
+
+    fn turn(&self) -> Option<(Turn, Request)> {
+        let slot = self.turn()?;
+        let request = Request {
+            key: slot.key,
+            quality: slot.quality,
+        };
+        Some((slot, request))
+    }
+
+    fn give(&self, slot: Turn, frame: Coded) -> Result<(), End> {
+        slot.give(frame);
+        Ok(())
+    }
+}
+
 /// Mostra o que a pessoa escolher, até alguém encerrar.
-pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
+pub(super) fn show(outlet: &impl Feed, line: &Line, parent: u32) -> Result<(), End> {
     if !is_possible() {
         return Err(End::Unsupported);
     }
@@ -124,19 +159,19 @@ pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
     }
     // O item pertence à fila do seletor. Não a destruir entre a escolha e o último quadro.
     let _com = Apartment::enter().map_err(|e| end_of(&e))?;
-    present(picker::pick(line)?, Gpu::open, outlet, line)
+    present(picker::pick(line, parent)?, Gpu::open, outlet, line)
 }
 
 /// Captura, comprime e entrega o que foi escolhido, com a placa que `card` abrir.
-pub fn present(
+pub(super) fn present(
     item: GraphicsCaptureItem,
     card: impl FnOnce() -> windows::core::Result<Gpu>,
-    outlet: &Outlet,
+    outlet: &impl Feed,
     line: &Line,
 ) -> Result<(), End> {
     let source = Source::new(item).map_err(|e| end_of(&e))?;
     let mut place = Place::of(&source.item)?;
-    outlet.chosen(place.area);
+    outlet.chosen(place.area)?;
     // Sem quem veja, nada é capturado: a primeira vez só vem quando o outro lado está pronto.
     let mut next = outlet.turn();
     if next.is_none() {
@@ -145,19 +180,19 @@ pub fn present(
     let _pace = Pace::keep();
     let gpu = card().map_err(|e| end_of(&e))?;
     let mut stage = Stage::open(gpu, &source, line, &place)?;
-    while let Some(turn) = next.take().or_else(|| outlet.turn()) {
+    while let Some((slot, turn)) = next.take().or_else(|| outlet.turn()) {
         let content = stage.look(turn.key)?;
         // Uma imagem do lugar antigo nunca sai depois de o novo ser dito. A vez é largada: o quadro dela seria
         // descartado.
         if place.moves(&source.item, content)? {
-            drop(turn);
-            outlet.chosen(place.area);
+            drop(slot);
+            outlet.chosen(place.area)?;
             stage.forget();
             stage.renew(place.size)?;
             continue;
         }
         let coded = stage.press(&turn).map_err(|e| end_of(&e))?;
-        turn.give(coded);
+        outlet.give(slot, coded)?;
         let (width, height) = stage.room;
         if content.0 > width || content.1 > height {
             // Uma janela cresceu, e a imagem veio cortada. Com lugar para uma tela inteira, isso não se repete a cada
@@ -250,7 +285,7 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
-    fn press(&mut self, turn: &Turn) -> windows::core::Result<Coded> {
+    fn press(&mut self, turn: &Request) -> windows::core::Result<Coded> {
         let (shot, white) = self.shot.as_ref().ok_or(E_UNEXPECTED)?;
         let plan = Plan {
             from: shot.size,
