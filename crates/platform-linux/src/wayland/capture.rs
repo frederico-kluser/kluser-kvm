@@ -5,6 +5,7 @@
 //! captura. Uma thread cuida de uma captura e termina com ela, então nada rearma sozinho e uma
 //! ativação atrasada não encontra ninguém.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -72,7 +73,8 @@ pub(crate) struct PortalCapture {
 
 impl PortalCapture {
     pub(crate) fn open(environment: &Environment) -> Result<Self, DeviceError> {
-        if check(environment, Function::Control).backend.is_none() {
+        let answer = check(environment, Function::Control, &Cell::default());
+        if answer.backend.is_none() {
             return Err(DeviceError::Unsupported);
         }
         Ok(Self {
