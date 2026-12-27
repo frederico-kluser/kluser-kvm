@@ -230,9 +230,8 @@ pub fn serve(
     };
     loop {
         poll(&mut [PollFd::new(&context.as_fd(), PollFlags::IN)], None).unwrap();
-        if context.read().is_err() {
-            return note(Did::Gone);
-        }
+        // O que chegou antes do fim ainda vale. A leitura falha mesmo tendo lido algo.
+        let gone = context.read().is_err();
         while let Some(request) = context.pending_request() {
             let request = match request {
                 PendingRequestResult::Request(request) => request,
@@ -255,7 +254,6 @@ pub fn serve(
                         .into_iter()
                         .fold(BitFlags::empty(), |all, some| all | some),
                 );
-                connection.flush().unwrap();
                 let stream = Stream {
                     role: connection.context_type(),
                     connection,
@@ -263,6 +261,7 @@ pub fn serve(
                     regions: Arc::new(regions.clone()),
                     devices: Arc::default(),
                 };
+                stream.flush();
                 client = Some((converter, stream));
                 continue;
             };
@@ -310,6 +309,9 @@ pub fn serve(
                     other => panic!("pedido inesperado: {other:?}"),
                 }
             }
+        }
+        if gone {
+            return note(Did::Gone);
         }
     }
 }
