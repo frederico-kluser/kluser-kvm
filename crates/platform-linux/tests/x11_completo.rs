@@ -10,61 +10,15 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use apoio::janela::LabWindow;
+use apoio::pipe::Pipe;
 use apoio::x::{App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, Hands, Server};
-use apoio::{A, Boxed, F8, SHIFT, recorder, report, until};
-use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Totals};
-use kkvm_input_flow::{Edge, Outbound, SendPolicy};
+use apoio::{A, F8, SHIFT, recorder, report, until};
+use kkvm_guard::{ExitCause, Gate};
 use kkvm_platform::{Cancel, CaptureOptions, Phase, Purpose, ScrollUnit};
 use kkvm_platform_linux::detect::Environment;
-use kkvm_receiver::{Limits, Receiver, Status};
-use kkvm_wire::{Packet, PointerMode, StopReason};
+use kkvm_receiver::Status;
+use kkvm_wire::StopReason;
 use x11rb::protocol::xproto::{ConnectionExt as _, GrabStatus, InputFocus};
-
-/// Liga a captura de um computador à aplicação no outro, sem rede no meio.
-struct Pipe {
-    reader: GateReader,
-    outbound: Outbound,
-    receiver: Receiver<Boxed>,
-    start: Instant,
-    last: Totals,
-}
-
-impl Pipe {
-    fn deliver(&mut self, packet: Packet) {
-        let bytes = packet.encode().unwrap();
-        let now = self.start.elapsed();
-        self.receiver.alive(now, Duration::ZERO);
-        self.receiver
-            .packet(now, packet.body.lane(), bytes.as_slice())
-            .unwrap();
-    }
-
-    fn pump(&mut self) {
-        let mut captured = Vec::new();
-        self.reader.drain(&mut |c| captured.push(c));
-        for item in captured {
-            let (at, edge) = match item {
-                Captured::Engaged => continue,
-                Captured::Motion(at) => (at, None),
-                Captured::Key { key, phase, at } => (at, Some(Edge::Key { key, phase })),
-                Captured::Button { button, phase, at } => {
-                    (at, Some(Edge::Button { button, phase }))
-                }
-                Captured::Scroll { dx, dy, unit, at } => (at, Some(Edge::Scroll { dx, dy, unit })),
-            };
-            let (dx, dy) = at.since(self.last);
-            self.last = at;
-            self.outbound.move_by(dx, dy);
-            if let Some(edge) = edge {
-                let packet = self.outbound.edge(edge);
-                self.deliver(packet);
-            }
-        }
-        if let Some(packet) = self.outbound.poll_motion(self.start.elapsed()) {
-            self.deliver(packet);
-        }
-    }
-}
 
 #[test]
 fn um_computador_controla_o_outro() {
@@ -100,20 +54,7 @@ fn um_computador_controla_o_outro() {
     let mut injector = b.platform().injector(&Cancel::default()).unwrap();
     injector.monitors();
     injector.move_to(0, 0, 0).unwrap();
-    let start = Instant::now();
-    let mut pipe = Pipe {
-        reader,
-        outbound: Outbound::new(1, PointerMode::Relative, SendPolicy::default()),
-        receiver: Receiver::open(
-            1,
-            PointerMode::Relative,
-            Boxed(injector),
-            Limits::default(),
-            start.elapsed(),
-        ),
-        start,
-        last: Totals::default(),
-    };
+    let mut pipe = Pipe::new(reader, injector);
     until("cursor local escondido e preso", || {
         local.client.try_keyboard() == GrabStatus::ALREADY_GRABBED
     });

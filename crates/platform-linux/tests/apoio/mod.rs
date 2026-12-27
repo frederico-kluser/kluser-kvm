@@ -5,6 +5,8 @@
 pub mod compositor;
 pub mod desktop;
 pub mod janela;
+pub mod logind;
+pub mod pipe;
 pub mod x;
 
 use std::io::Write;

@@ -39,7 +39,6 @@ pub type Line = (i32, i32, i32, i32);
 
 type Options = HashMap<String, OwnedVariant>;
 type Results<'a> = HashMap<&'a str, Variant<'a>>;
-type Answered = Result<OwnedObjectPath, PortalError>;
 
 /// Barramento que só este teste usa.
 pub struct Bus {
@@ -192,6 +191,11 @@ impl<T: Debug + PartialEq> Ledger<T> {
         }
     }
 
+    pub fn next(&self) -> T {
+        let next = self.0.recv_timeout(PATIENCE);
+        next.expect("mais nada aconteceu").1
+    }
+
     pub fn rest(&self) -> Vec<T> {
         self.0.try_iter().map(|(_, what)| what).collect()
     }
@@ -265,6 +269,10 @@ impl Desktop {
 
     pub fn platform(&self) -> Box<dyn Platform> {
         kkvm_platform_linux::open(self.environment())
+    }
+
+    pub fn script(&self) -> &Script {
+        &self.desk.script
     }
 
     /// Fluxo EIS do cliente que acabou de se ligar.
@@ -407,7 +415,7 @@ impl Desk {
         options: &Options,
         code: u32,
         results: Results<'_>,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         let request = Self::handle(header, options, "request");
         bus.emit_signal(
             header.sender(),
@@ -427,7 +435,7 @@ impl Desk {
         header: &Header<'_>,
         options: &Options,
         grant: impl FnOnce(u32) -> Results<'static>,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         match self.script.answer {
             Answer::Grant(devices) => self.answer(bus, header, options, 0, grant(devices)).await,
             Answer::Refuse => self.answer(bus, header, options, 1, Results::new()).await,
@@ -512,7 +520,7 @@ impl Capture {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         assert_eq!(
             self.0.script.capture,
             Some(1),
@@ -549,7 +557,7 @@ impl Capture {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         self.0
             .hear(Heard::Asked(number(&options, "capabilities").unwrap()));
         self.0
@@ -565,7 +573,7 @@ impl Capture {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         let results = Results::from([
             ("zones", self.0.script.zones.clone().into()),
             ("zone_set", ZONE_SET.into()),
@@ -581,7 +589,7 @@ impl Capture {
         zone_set: u32,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         if zone_set != ZONE_SET {
             return Err(PortalError::InvalidArgument("arranjo antigo".into()));
         }
@@ -649,7 +657,7 @@ impl Remote {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         let session = self.0.create(bus, &header, &options).await;
         // Este portal manda o caminho como texto, e assim ficou por compatibilidade.
         let session = Variant::from(session.as_str().to_owned());
@@ -663,7 +671,7 @@ impl Remote {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         self.0
             .hear(Heard::Asked(number(&options, "types").unwrap()));
         assert!(
@@ -683,7 +691,7 @@ impl Remote {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         self.0
             .decide(bus, &header, &options, |granted| {
                 Results::from([("devices", granted.into())])
@@ -711,7 +719,7 @@ impl Shortcuts {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         if self.0.script.offered == 0 {
             return Err(PortalError::NotAllowed("An app id is required".into()));
         }
@@ -729,7 +737,7 @@ impl Shortcuts {
         options: Options,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
-    ) -> Answered {
+    ) -> Result<OwnedObjectPath, PortalError> {
         let [(id, wanted)] = &shortcuts[..] else {
             panic!("um atalho só: {shortcuts:?}");
         };
