@@ -20,7 +20,16 @@ struct Device {
     axes: Axes,
 }
 
-/// Dispositivos físicos ligados ao teclado e ao ponteiro da sessão.
+/// De quem é a entrada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// Da pessoa, em um teclado ou mouse de verdade.
+    Physical,
+    /// De um programa, pelo XTEST.
+    Synthetic,
+}
+
+/// Dispositivos ligados ao teclado e ao ponteiro da sessão.
 #[derive(Default)]
 pub(crate) struct Devices {
     physical: Vec<Device>,
@@ -73,13 +82,15 @@ impl Devices {
         Ok(devices)
     }
 
-    /// Teclas e botões pressionados em qualquer dispositivo físico, um bit por código.
-    pub(crate) fn held(&self, link: &Link) -> Result<Held, Fault> {
+    /// Teclas e botões pressionados nos dispositivos de uma origem.
+    pub(crate) fn held(&self, link: &Link, origin: Origin) -> Result<Held, Fault> {
+        let ids: Vec<DeviceId> = match origin {
+            Origin::Physical => self.physical.iter().map(|device| device.id).collect(),
+            Origin::Synthetic => self.synthetic.clone(),
+        };
         let mut asked = Vec::new();
-        for device in &self.physical {
-            if let Ok(id) = u8::try_from(device.id) {
-                asked.push(link.conn.xinput_query_device_state(id)?);
-            }
+        for id in ids.into_iter().filter_map(|id| u8::try_from(id).ok()) {
+            asked.push(link.conn.xinput_query_device_state(id)?);
         }
         let mut held = Held::default();
         for state in asked {
@@ -103,7 +114,7 @@ impl Devices {
     }
 }
 
-/// O que está pressionado nos dispositivos físicos.
+/// O que está pressionado, um bit por código.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Held {
     keys: [u8; 32],
@@ -113,6 +124,13 @@ pub(crate) struct Held {
 impl Held {
     pub(crate) fn key(&self, code: u8) -> bool {
         self.keys[usize::from(code / 8)] >> (code % 8) & 1 == 1
+    }
+
+    /// Esquece a tecla e diz se ela estava pressionada.
+    pub(crate) fn take_key(&mut self, code: u8) -> bool {
+        let held = self.key(code);
+        self.keys[usize::from(code / 8)] &= !(1 << (code % 8));
+        held
     }
 
     pub(crate) fn nothing(&self) -> bool {

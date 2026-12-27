@@ -2,8 +2,10 @@
 
 #![allow(dead_code)]
 
+pub mod janela;
 pub mod x;
 
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -163,7 +165,18 @@ impl LocalSink for Witness {
     }
 }
 
-/// Percentil de uma lista de durações.
-pub fn percentile(sorted: &[Duration], percent: usize) -> Duration {
-    sorted[(sorted.len() * percent / 100).min(sorted.len() - 1)]
+/// Mostra uma medida no registro do CI, mesmo quando o teste passa, e devolve o percentil 99.
+pub fn report(what: &str, mut spent: Vec<Duration>) -> Duration {
+    spent.sort_unstable();
+    let at = |percent: usize| spent[(spent.len() * percent / 100).min(spent.len() - 1)];
+    // A captura de saída dos testes só vale para as macros.
+    let _ = writeln!(
+        std::io::stderr(),
+        "MEDIDA {what}: {} amostras, p50 {:?}, p99 {:?}, máximo {:?}",
+        spent.len(),
+        at(50),
+        at(99),
+        spent[spent.len() - 1],
+    );
+    at(99)
 }

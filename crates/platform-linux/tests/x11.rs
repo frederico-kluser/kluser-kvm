@@ -10,12 +10,12 @@ mod apoio;
 use std::time::{Duration, Instant};
 
 use apoio::x::{App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Server, WIDTH};
-use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, percentile, recorder, until, witness};
+use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, recorder, report, until, witness};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
 use kkvm_platform::{
     Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
     Injector, KeyUsage, Limitation, Missing, Phase, Purpose, RepeatOwner, ScrollUnit, SessionKind,
-    TapState,
+    Tap, TapState, Verdict,
 };
 use kkvm_platform_linux::detect::Environment;
 use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
@@ -97,7 +97,7 @@ fn wayland_declarado_nao_usa_o_display() {
 #[test]
 fn sem_sessao_so_diagnostica() {
     let platform = kkvm_platform_linux::open(Environment {
-        display: Some(":63999".into()),
+        display: Some(":59000".into()),
         ..Environment::default()
     });
     let doctor = platform.diagnosis();
@@ -686,10 +686,37 @@ fn tecla_fisica_e_aplicada_nao_se_confundem() {
     );
     hands.press(CODE_A);
     assert_eq!(injector.held_locally(A), Some(true));
-    // Saber disso já tirou a nossa. A da pessoa continua, e só ela decide quando acaba.
-    assert!(other.key_down(CODE_A));
+    // Aqui uma soltura do XTEST soltaria a tecla da pessoa. Encerrar não faz isso.
+    drop(injector);
+    assert!(other.key_down(CODE_A), "a tecla da pessoa continua");
     hands.release(CODE_A);
     assert!(!other.key_down(CODE_A), "não pode sobrar tecla presa");
+}
+
+/// O XTEST continua achando que segura uma tecla que não pôde ser solta. A execução seguinte
+/// precisa conseguir pressioná-la mesmo assim.
+#[test]
+fn modificador_deixado_por_outra_execucao_volta_a_funcionar() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (app, hands) = (App::on(&server), Hands::on(&server));
+    let mut first = injector(&server);
+    first.key(SHIFT, Phase::Down, false).unwrap();
+    first.flush().unwrap();
+    hands.press(CODE_SHIFT);
+    drop(first);
+    hands.release(CODE_SHIFT);
+    assert!(!app.client.key_down(CODE_SHIFT));
+    app.received();
+
+    let mut second = injector(&server);
+    second.key(SHIFT, Phase::Down, false).unwrap();
+    app.until(Got::Press(CODE_SHIFT));
+    assert!(app.client.key_down(CODE_SHIFT));
+    second.key(SHIFT, Phase::Up, false).unwrap();
+    app.until(Got::Release(CODE_SHIFT));
+    assert!(!app.client.key_down(CODE_SHIFT));
 }
 
 #[test]
@@ -759,13 +786,12 @@ fn observacao_continua_com_o_teclado_preso_por_outro_programa() {
 /// Da pressão física da tecla de saída até outro programa conseguir o teclado.
 #[test]
 fn saida_e_rapida() {
-    const ROUNDS: usize = 40;
     let Some(server) = Server::start() else {
         return;
     };
     let (other, hands) = (server.client(), Hands::on(&server));
     let mut spent = Vec::new();
-    for _ in 0..ROUNDS {
+    for _ in 0..100 {
         let (mut capture, gate, _reader) = controlling(&server);
         let start = Instant::now();
         hands.press(CODE_F8);
@@ -778,13 +804,69 @@ fn saida_e_rapida() {
         until("fim da cauda", || gate.tail_finished());
         capture.stop();
     }
-    spent.sort_unstable();
-    println!(
-        "saída física até o teclado livre no Xvfb: p50 {:?}, p99 {:?}",
-        percentile(&spent, 50),
-        percentile(&spent, 99)
-    );
-    assert!(percentile(&spent, 50) < Duration::from_millis(50));
+    let p99 = report("X11, saída física até o teclado livre", spent);
+    assert!(p99 < Duration::from_millis(50), "{p99:?}");
+}
+
+/// Quanto a guarda ocupa a thread que lê os eventos.
+#[test]
+fn guarda_nao_atrasa_a_captura() {
+    struct Timed(std::sync::Arc<Gate>, std::sync::Mutex<Vec<Duration>>);
+    impl Timed {
+        fn time(&self, call: impl FnOnce(&Gate) -> Verdict) -> Verdict {
+            let start = Instant::now();
+            let verdict = call(&self.0);
+            self.1.lock().unwrap().push(start.elapsed());
+            verdict
+        }
+    }
+    impl Tap for Timed {
+        fn key(&self, key: KeyUsage, phase: Phase, repeat: Option<bool>) -> Verdict {
+            self.time(|gate| gate.key(key, phase, repeat))
+        }
+        fn button(&self, button: u8, phase: Phase) -> Verdict {
+            self.time(|gate| gate.button(button, phase))
+        }
+        fn motion(&self, dx: i32, dy: i32) -> Verdict {
+            self.time(|gate| gate.motion(dx, dy))
+        }
+        fn scroll(&self, dx: i32, dy: i32, unit: ScrollUnit) -> Verdict {
+            self.time(|gate| gate.scroll(dx, dy, unit))
+        }
+        fn unmapped(&self) -> Verdict {
+            self.time(|gate| gate.unmapped())
+        }
+        fn state(&self, state: TapState) {
+            self.0.state(state);
+        }
+    }
+
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let hands = Hands::on(&server);
+    let (gate, mut reader) = Gate::new(F8);
+    gate.accept_proof();
+    assert!(gate.engage());
+    let timed = std::sync::Arc::new(Timed(gate.clone(), Default::default()));
+    let mut capture = server.platform().capture().unwrap();
+    capture.start(CONTROL, timed.clone()).unwrap();
+    let mut keys = 0;
+    for round in 0..2_000 {
+        hands.motion(1, 1);
+        if round % 10 == 0 {
+            hands.tap(CODE_A);
+        }
+        reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
+    }
+    until("todas as teclas", || {
+        reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
+        keys == 400
+    });
+    capture.stop();
+    let spent = std::mem::take(&mut *timed.1.lock().unwrap());
+    let p99 = report("X11, evento dentro da guarda", spent);
+    assert!(p99 < Duration::from_micros(200), "{p99:?}");
 }
 
 #[test]

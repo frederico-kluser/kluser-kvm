@@ -24,7 +24,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
-use super::devices::{Devices, Observer, Physical};
+use super::devices::{Devices, Observer, Origin, Physical};
 use super::{Fault, Link, SHARED, Waker, wait};
 
 /// As trocas de terminal virtual (Ctrl+Alt+F1 a F12) são do próprio servidor, mesmo com o teclado
@@ -100,7 +100,7 @@ impl Capture for X11Capture {
     fn is_neutral(&mut self) -> bool {
         // Na dúvida, não começa.
         Devices::read(&self.query)
-            .and_then(|devices| devices.held(&self.query))
+            .and_then(|devices| devices.held(&self.query, Origin::Physical))
             .is_ok_and(|held| held.nothing())
     }
 

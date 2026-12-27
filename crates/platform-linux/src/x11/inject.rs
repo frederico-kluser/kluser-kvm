@@ -1,8 +1,9 @@
 //! Aplicação de entrada pelo XTEST.
 //!
-//! O servidor soma o estado de cada dispositivo. Soltar uma tecla no XTEST não solta a mesma tecla
-//! segurada no teclado físico; por outro lado, o que fica pressionado no XTEST sobrevive a este
-//! processo, e só outra soltura pelo XTEST o desfaz.
+//! O servidor guarda o que cada teclado segura, mas a sessão tem um estado só: a primeira soltura,
+//! venha de onde vier, solta a tecla para todos. Por isso nada é solto enquanto a pessoa daqui
+//! segura a mesma tecla. O que fica pressionado no XTEST sobrevive a este processo, e só outra
+//! soltura pelo XTEST o desfaz.
 
 use kkvm_input_map::{button, to_x11};
 use kkvm_platform::{
@@ -21,7 +22,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::protocol::xtest::ConnectionExt as _;
 
-use super::devices::Devices;
+use super::devices::{Devices, Held, Origin};
 use super::{Fault, Link, SHARED};
 use crate::units::Steps;
 
@@ -39,6 +40,10 @@ pub(crate) struct X11Injector {
     link: Link,
     /// Vazio quando o servidor não informa o estado de cada dispositivo.
     devices: Option<Devices>,
+    /// O que outra execução deixou pressionado no XTEST. O servidor ignoraria uma nova descida.
+    stale: Held,
+    /// O servidor recusou algo desde o último [`Injector::flush`].
+    rejected: bool,
     keys: Vec<u8>,
     buttons: Vec<u8>,
     motion: [Steps; 2],
@@ -67,9 +72,15 @@ impl X11Injector {
         } else {
             None
         };
+        let stale = match &devices {
+            Some(devices) => devices.held(&link, Origin::Synthetic)?,
+            None => Held::default(),
+        };
         Ok(Self {
             link,
             devices,
+            stale,
+            rejected: false,
             keys: Vec::new(),
             buttons: Vec::new(),
             motion: Default::default(),
@@ -127,39 +138,35 @@ impl X11Injector {
         }
     }
 
-    /// Solta tudo o que ficou pressionado por aqui.
+    /// Solta o que ficou pressionado por aqui, menos o que a pessoa também segura: a tecla dela
+    /// sobe para a sessão inteira quando ela soltar.
     fn release_all(&mut self) -> Result<(), Fault> {
+        let local = self.local()?.unwrap_or_default();
         for button in std::mem::take(&mut self.buttons) {
             self.fake(BUTTON_RELEASE_EVENT, button, 0, 0)?;
         }
         while let Some(code) = self.keys.pop() {
-            self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
+            if !local.key(code) {
+                self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
+            }
         }
         self.link.sync()
     }
 
-    fn held(&mut self, code: u8) -> Result<bool, Fault> {
+    /// O que a pessoa segura agora, ou nada quando o servidor não informa.
+    fn local(&mut self) -> Result<Option<Held>, Fault> {
         self.settle()?;
-        let Some(devices) = &self.devices else {
-            return Err(Fault::Refused);
-        };
-        let held = devices.held(&self.link)?.key(code);
-        if held && self.keys.contains(&code) {
-            // Quem recebe não solta uma tecla que a pessoa daqui também segura. Aqui ela precisa
-            // sair do XTEST mesmo assim: a do teclado físico continua valendo, e a nossa ficaria
-            // presa depois que a pessoa soltasse a dela.
-            self.keys.retain(|key| *key != code);
-            self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
-            self.send()?;
+        match &self.devices {
+            Some(devices) => Ok(Some(devices.held(&self.link, Origin::Physical)?)),
+            None => Ok(None),
         }
-        Ok(held)
     }
 
     /// Recolhe recusas e mudanças de dispositivo que chegaram depois dos pedidos.
     fn settle(&mut self) -> Result<(), Fault> {
         while let Some(event) = self.link.next()? {
             match event {
-                Event::Error(_) => return Err(Fault::Refused),
+                Event::Error(_) => self.rejected = true,
                 Event::XinputHierarchy(_) => self.devices = Some(Devices::read(&self.link)?),
                 _ => {}
             }
@@ -179,6 +186,9 @@ impl Injector for X11Injector {
             .filter(|code| (range.min_keycode..=range.max_keycode).contains(code))
             .ok_or(InjectError::Unmapped)?;
         self.keys.retain(|held| *held != code);
+        if self.stale.take_key(code) && phase == Phase::Down {
+            self.fake(KEY_RELEASE_EVENT, code, 0, 0)?;
+        }
         let kind = match phase {
             Phase::Down => {
                 self.keys.push(code);
@@ -247,11 +257,16 @@ impl Injector for X11Injector {
 
     fn flush(&mut self) -> Result<(), InjectError> {
         self.send()?;
-        Ok(self.settle()?)
+        self.settle()?;
+        if std::mem::take(&mut self.rejected) {
+            return Err(InjectError::Rejected);
+        }
+        Ok(())
     }
 
     fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {
-        self.held(to_x11(key)?).ok()
+        let code = to_x11(key)?;
+        Some(self.local().ok()??.key(code))
     }
 
     fn monitors(&mut self) -> Vec<Monitor> {
