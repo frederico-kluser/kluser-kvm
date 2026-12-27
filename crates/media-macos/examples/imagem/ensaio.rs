@@ -159,7 +159,13 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
     let mut seen = Samples::default();
     let (mut keys, mut bytes, mut size) = (0, 0, (0, 0));
     let (mut last, mut wrong) = (0, Vec::new());
-    let (meter, start) = (Meter::start(), Instant::now());
+    let [.., memory] = in_use();
+    let meter = Meter::start();
+    // Os que esperaram enquanto isso.
+    for _ in 0..3 {
+        show.see()?;
+    }
+    let start = Instant::now();
     while start.elapsed() < time {
         let frame = show.frame()?;
         compressed.add(frame.at.elapsed());
@@ -195,6 +201,8 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
         bytes as f64 * 8.0 / seconds / 1e6,
     );
     println!("  {}", meter.summary());
+    let [.., after] = in_use();
+    println!("  memória: {memory} MB no começo e {after} MB no fim");
     match wrong.first() {
         Some(first) => Err(format!("{} imagens erradas, como {first}", wrong.len())),
         None => Ok(()),
@@ -291,10 +299,14 @@ fn repeat(studio: &dyn Studio, times: u64) -> Outcome {
     Ok(())
 }
 
-/// O que este processo tem em uso, depois de o sistema terminar o que ficou para depois: threads, arquivos,
-/// portas do sistema e MB de memória.
+/// O que continua em uso depois de o sistema terminar o que ficou para depois.
 fn settled() -> [u64; 4] {
     thread::sleep(Duration::from_secs(3));
+    in_use()
+}
+
+/// O que este processo usa: threads, arquivos, portas do sistema e MB de memória.
+fn in_use() -> [u64; 4] {
     let files = std::fs::read_dir("/dev/fd").map_or(0, Iterator::count) as u64;
     let me = std::process::id().to_string();
     let text = output("top", &["-l", "1", "-stats", "th,ports,mem", "-pid", &me]);

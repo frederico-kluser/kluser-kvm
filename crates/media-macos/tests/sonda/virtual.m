@@ -42,21 +42,21 @@ static void place(CGDirectDisplayID screen, int x, int y) {
   say([NSString stringWithFormat:@"lugar %d,%d: %d %d %d", x, y, a, b, d]);
 }
 
-// Os mesmos pontos, com um ou dois pixels de cada lado.
-static void escala(CGDirectDisplayID screen, int pixels) {
+// Um modo com esta largura, em pontos com um ou dois pixels de cada lado.
+static void modo(CGDirectDisplayID screen, int largura, int pixels) {
   NSDictionary *o = @{(__bridge id)kCGDisplayShowDuplicateLowResolutionModes : @YES};
   NSArray *all = CFBridgingRelease(CGDisplayCopyAllDisplayModes(screen, (__bridge CFDictionaryRef)o));
   for (id m in all) {
     CGDisplayModeRef mode = (__bridge CGDisplayModeRef)m;
     size_t w = CGDisplayModeGetWidth(mode), p = CGDisplayModeGetPixelWidth(mode);
-    if (w == 800 && p == pixels * w) {
+    if (w == largura && p == pixels * w) {
       CGError e = CGDisplaySetDisplayMode(screen, mode, NULL);
-      say([NSString stringWithFormat:@"escala %zux%zu (%zu): %d", w,
+      say([NSString stringWithFormat:@"modo %zux%zu (%zu): %d", w,
                                      CGDisplayModeGetHeight(mode), p, e]);
       return;
     }
   }
-  say([NSString stringWithFormat:@"sem esta escala em %lu modos", (unsigned long)all.count]);
+  say([NSString stringWithFormat:@"sem este modo em %lu modos", (unsigned long)all.count]);
 }
 
 int main(void) {
@@ -81,12 +81,13 @@ int main(void) {
     s.hiDPI = 1;
     s.modes = @[
       [make(@"CGVirtualDisplayMode") initWithWidth:1600 height:1200 refreshRate:60],
-      [make(@"CGVirtualDisplayMode") initWithWidth:800 height:600 refreshRate:60]
+      [make(@"CGVirtualDisplayMode") initWithWidth:800 height:600 refreshRate:60],
+      [make(@"CGVirtualDisplayMode") initWithWidth:900 height:1200 refreshRate:60]
     ];
     BOOL ok = [display applySettings:s];
     say([NSString stringWithFormat:@"tela virtual: %d, id %u", ok, display.displayID]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      escala(display.displayID, 2);
+      modo(display.displayID, 800, 2);
       // À esquerda e um pouco acima da principal: coordenadas negativas.
       place(display.displayID, -800, -100);
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -97,13 +98,13 @@ int main(void) {
     });
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
       char line[64];
-      // Um lugar novo, outra escala, ou qualquer outra coisa para remover.
+      // Um lugar novo, outra escala, outra largura, ou qualquer outra coisa para remover.
       while (fgets(line, sizeof line, stdin)) {
         int x = 0, y = 0;
         int quantos = sscanf(line, "%d %d", &x, &y);
         dispatch_async(dispatch_get_main_queue(), ^{
           if (quantos == 2) return place(display.displayID, x, y);
-          if (quantos == 1) return escala(display.displayID, x);
+          if (quantos == 1) return x > 2 ? modo(display.displayID, x, 1) : modo(display.displayID, 800, x);
           display = nil;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(),
                          ^{ say(@"removida"); });

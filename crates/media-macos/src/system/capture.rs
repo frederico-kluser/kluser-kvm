@@ -58,7 +58,7 @@ impl Capture {
             DispatchQoS::UserInteractive,
             0,
         );
-        let queue = DispatchQueue::new("tela", Some(&urgent));
+        let queue = DispatchQueue::new("kkvm-tela", Some(&urgent));
         // SAFETY: o filtro e a configuração são válidos, e `listener` aceita chamadas de qualquer thread.
         let stream = unsafe {
             let stream = SCStream::initWithFilter_configuration_delegate(

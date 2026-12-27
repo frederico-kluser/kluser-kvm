@@ -59,7 +59,7 @@ fim() {
   cat "$L"
 }
 indicador() {
-  "$M" menus | grep -i "controlcenter$\|recording" | sed 's/.*Description=/   indicador: /'
+  "$M" menus | grep -i -e "controlcenter$" -e recording | sed 's/.*Description=/   indicador: /'
   pmset -g assertions | grep -i "imagem\|DisplaySleep" | sed 's/^/   acordado: /'
 }
 foto() {
@@ -85,8 +85,8 @@ ensaia "cena em 1024 × 768" cena 8; abre; aperta "Share Apple"; fim
 mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
 exec 3> "$W/entrada"; sleep 5
 ensaia "cena em uma tela Retina" cena 10; abre; aperta "Share Ensaio"; fim 90
-ensaia "a segunda tela muda de escala, de lugar e some" tela 40; abre; limite 20 "$M" arvore 0 | grep AXButton; aperta "Share Ensaio"; sleep 4
-echo 1 >&3; sleep 4; echo "1024 50" >&3; sleep 4; echo fora >&3; fim
+ensaia "a segunda tela muda de escala, de forma, de lugar e some" tela 40; abre; limite 20 "$M" arvore 0 | grep AXButton; aperta "Share Ensaio"; sleep 4
+echo 1 >&3; sleep 4; echo 900 >&3; sleep 4; echo "1024 50" >&3; sleep 4; echo fora >&3; fim
 exec 3>&-; sleep 1; kill $V 2>/dev/null
 
 ensaia "abrir e fechar 50 vezes" repetir 50

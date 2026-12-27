@@ -15,7 +15,7 @@ impl Awake {
     pub(super) fn new() -> Self {
         let options =
             NSActivityOptions::UserInteractive | NSActivityOptions::IdleDisplaySleepDisabled;
-        let reason = ns_string!("A tela está sendo mostrada");
+        let reason = ns_string!("Mostrando a tela a outro computador");
         Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, reason))
     }
 }
