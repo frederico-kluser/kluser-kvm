@@ -1,0 +1,19 @@
+[package]
+name = "kkvm-transport"
+description = "Conexão direta entre as duas pontas: ICE, DTLS e três vias de dados"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-wire.workspace = true
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+
+[dev-dependencies]
+kkvm-lab.workspace = true
+
+[lints]
+workspace = true
