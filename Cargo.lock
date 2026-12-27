@@ -2795,6 +2795,7 @@ name = "kkvm-net"
 version = "0.0.0"
 dependencies = [
  "kkvm-lab",
+ "kkvm-media",
  "kkvm-transport",
  "kkvm-wire",
  "netdev",

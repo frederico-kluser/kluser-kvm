@@ -558,6 +558,9 @@ impl Core {
             }
             Incoming::Wire(LinkEvent::Up) => self.connected(),
             Incoming::Wire(LinkEvent::Down(down)) => self.disconnected(down),
+            Incoming::Wire(
+                LinkEvent::Image(..) | LinkEvent::Refresh | LinkEvent::Room | LinkEvent::Budget(_),
+            ) => {}
             Incoming::GivenUp => self.stop(Cause::PeerStop, None),
         }
     }
