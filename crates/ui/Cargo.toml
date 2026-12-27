@@ -1,0 +1,28 @@
+[package]
+name = "kkvm-ui"
+description = "Telas do aplicativo, sem a janela do sistema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = { version = "0.38.1", features = ["default_fonts"] }
+kkvm-engine.workspace = true
+kkvm-ipc.workspace = true
+kkvm-lan-signaling.workspace = true
+kkvm-net.workspace = true
+kkvm-platform.workspace = true
+kkvm-session.workspace = true
+kkvm-wire.workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["snapshot", "wgpu"] }
+kkvm-identity.workspace = true
+kkvm-lab.workspace = true
+kkvm-workbench = { workspace = true, features = ["window"] }
+
+[lints]
+workspace = true

@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::lan::{self, Reception, Search, Spotted};
+use crate::lan::{self, Reception, Search, Spotted, Typed};
 use crate::meeting::{self, Meeting, Met};
 use crate::process::Worker;
 use crate::session::{self, Accepted, Session};
@@ -86,7 +86,7 @@ pub(crate) struct Core {
     pub reception: Option<Reception>,
     pub search: Option<Search>,
     /// Computador procurado pelo endereço.
-    pub typed: Option<Spotted>,
+    pub typed: Option<Typed>,
     pub meeting: Option<Meeting>,
     /// Pareamentos começados, para reconhecer uma resposta atrasada.
     pub tickets: u32,
@@ -220,6 +220,7 @@ impl Core {
             outcome: self.outcome.clone(),
             abilities: self.abilities.clone(),
             notice: self.notice.clone(),
+            locked: self.has_remote_hands(),
             video: self.video,
         }
     }
@@ -227,7 +228,8 @@ impl Core {
     /// Computadores a mostrar além dos pareados. O endereço digitado vem primeiro.
     pub fn spotted(&self) -> Vec<&Spotted> {
         let announced = self.search.iter().flat_map(Search::spotted);
-        self.typed.iter().chain(announced).collect()
+        let typed = self.typed.iter().map(Typed::spotted);
+        typed.chain(announced).collect()
     }
 
     pub fn problem(&mut self, failure: Failure) {
@@ -345,10 +347,15 @@ impl Core {
             self.reception = None;
             self.dirty = true;
         }
+        if self.quarantine.is_some_and(|until| now >= until) {
+            self.quarantine = None;
+            self.dirty = true;
+        }
         if now >= self.relist && self.listing.is_none() {
             self.relist = now + RELIST;
             self.list_networks();
         }
+        self.check_typed();
         self.check_meeting();
         self.check_session();
     }
@@ -397,7 +404,7 @@ impl Core {
     }
 
     /// Anuncia, ou refaz o anúncio. Sem ele a recepção continua valendo, e o outro lado digita o endereço.
-    fn announce(&mut self) {
+    pub(crate) fn announce(&mut self) {
         if let Some(reception) = &mut self.reception
             && let Err(failure) = reception.announce(&self.settings.nickname)
         {
@@ -441,29 +448,48 @@ impl Core {
         });
     }
 
-    /// Pergunta quem está em um endereço digitado.
+    /// Procura um endereço digitado.
     fn look(&mut self, address: SocketAddr) {
         let Some(interface) = self.network() else {
             return self.problem(Failure::NoNetwork);
         };
         self.notice = None;
+        self.typed = Some(Typed::new(address, self.who_is_at(address, interface)));
+    }
+
+    /// Pergunta quem está em um endereço.
+    fn who_is_at(&self, address: SocketAddr, interface: Interface) -> Task {
         let inside = self.inside.clone();
-        let asking = Task::spawn(async move {
+        Task::spawn(async move {
             let who = lan::identify(interface, vec![address]).await;
             let _ = inside.send(Inside::Identified(Asked::Typed(address), who));
-        });
-        self.typed = Some(Spotted::typed(address, asking));
+        })
+    }
+
+    /// Um endereço digitado só continua na lista enquanto alguém recebe nele.
+    fn check_typed(&mut self) {
+        let due = self.typed.as_ref().filter(|t| t.is_due());
+        if let Some(address) = due.map(Typed::address)
+            && let Some(interface) = self.network()
+        {
+            let asking = self.who_is_at(address, interface);
+            if let Some(typed) = &mut self.typed {
+                typed.recheck(asking);
+            }
+        }
     }
 
     fn found_at(&mut self, address: SocketAddr, who: Result<PeerId, LanError>) {
-        let Some(typed) = self.typed.as_mut().filter(|t| t.is_at(address)) else {
+        let Some(typed) = self.typed.as_mut().filter(|t| t.address() == address) else {
             return;
         };
         if who == Ok(self.me.id()) {
             self.typed = None;
             return self.problem(Failure::OwnAddress);
         }
-        typed.identified(who);
+        if !typed.answered(who) {
+            self.typed = None;
+        }
     }
 
     fn list_networks(&mut self) {

@@ -25,8 +25,8 @@ serde_json = "1"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-kkvm-agent.workspace = true
 kkvm-lab.workspace = true
+kkvm-workbench.workspace = true
 
 [lints]
 workspace = true
