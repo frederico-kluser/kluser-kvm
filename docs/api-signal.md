@@ -148,6 +148,7 @@ recusou. Sem ele, todo código recusado aparece como errado.
 | Código recusado | `CodeRejected` | Digita o próximo. Se o relógio difere em 60 s ou mais, a mensagem diz quanto |
 | Código repetido | `CodeReused` | Espera o próximo |
 | Tentativas demais | `TooManyCodes` | Espera alguns minutos |
+| 429 em qualquer outro pedido | `TooMany` | Espera um pouco |
 | 403 | `EdgeRefused` | Espera, ou fala com quem administra |
 | 404 ou 410 | `NotPublished` | Confere o endereço e se o serviço foi publicado |
 | 5xx | `ServerDown` | Confere se o sinalizador está ligado |

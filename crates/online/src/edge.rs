@@ -3,9 +3,14 @@
 //! Entre este programa e ele há uma borda: a porta de entrada, o túnel e a rede de quem hospeda. Ela
 //! responde no lugar dele quando algo não vai bem, e uma resposta dela nunca é parte da negociação.
 
+use std::time::Duration;
+
 use reqwest::Url;
 
 use crate::error::OnlineError;
+
+/// Espera quando a borda limita os pedidos.
+const LIMITED: Duration = Duration::from_secs(5);
 
 /// Traduz uma resposta da borda. `location` é o destino de um desvio, e `gated` diz se o perfil tem porta
 /// de entrada.
@@ -19,9 +24,7 @@ pub fn explain(status: u16, location: Option<&str>, origin: &str, gated: bool) -
         },
         401 => OnlineError::CodeNeeded,
         403 => OnlineError::EdgeRefused,
-        // Só quem tem uma porta de entrada conta códigos.
-        429 if gated => OnlineError::TooManyCodes,
-        429 => OnlineError::EdgeRefused,
+        429 => OnlineError::TooMany(LIMITED),
         404 | 410 => OnlineError::NotPublished,
         500..600 => OnlineError::ServerDown,
         // Há portas que mostram o formulário no lugar da página pedida, como se tudo estivesse bem.
@@ -55,8 +58,7 @@ mod tests {
             (403, true, EdgeRefused),
             (404, true, NotPublished),
             (405, true, Protocol),
-            (429, true, TooManyCodes),
-            (429, false, EdgeRefused),
+            (429, true, TooMany(LIMITED)),
             (500, true, ServerDown),
             (502, true, ServerDown),
             (530, true, ServerDown),

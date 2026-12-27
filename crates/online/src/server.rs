@@ -296,6 +296,7 @@ impl Line {
         if !is_ours(&response) {
             match self.explain(&response) {
                 OnlineError::CodeNeeded => {}
+                OnlineError::TooMany(_) => return Err(OnlineError::TooManyCodes),
                 error => return Err(error),
             }
         }

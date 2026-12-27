@@ -271,6 +271,16 @@ async fn cada_falha_da_borda_tem_nome() {
         w.gate().mode = Mode::Broken(status);
         assert_eq!(failed(server.knock().await), meaning, "{status}");
     }
+    // Um limite de pedidos passa sozinho. Na resposta a um código, é de códigos que ele fala.
+    w.gate().mode = Mode::Broken(429);
+    let limited = failed(server.knock().await);
+    assert!(matches!(limited, OnlineError::TooMany(_)), "{limited:?}");
+    let code = w.gate().code();
+    assert_eq!(
+        failed(w.server().enter(&code).await),
+        OnlineError::TooManyCodes
+    );
+    let posted = w.gate().count("/entrar");
     // Algo que se diz sinalizador e não fala a língua dele, ou pede uma assinatura grande demais.
     let long = format!(r#"{{"challenge":"{}"}}"#, "A".repeat(100));
     for body in ["", "<form>", "{}", r#"{"challenge":1}"#, &long] {
@@ -288,7 +298,7 @@ async fn cada_falha_da_borda_tem_nome() {
         failed(w.server().enter(&code).await),
         OnlineError::ServerDown
     );
-    assert_eq!(w.gate().count("/entrar"), 2);
+    assert_eq!(w.gate().count("/entrar"), posted + 1);
     // Perguntar pode ser repetido, então insiste um pouco antes de desistir.
     let before = w.gate().log.len();
     assert_eq!(failed(server.knock().await), OnlineError::ServerDown);
