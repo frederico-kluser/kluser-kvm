@@ -209,6 +209,9 @@ impl<'a> Stage<'a> {
         };
         loop {
             let news = self.capture.next(Instant::now() + wait);
+            if self.source.is_gone() {
+                return Err(End::SourceGone);
+            }
             match (news.map_err(|e| end_of(&e))?, &self.shot) {
                 (News::Shot(shot), _) => {
                     let content = shot.content;
@@ -218,7 +221,6 @@ impl<'a> Stage<'a> {
                     return Ok(content);
                 }
                 (News::Closed, _) => return Err(End::Cancelled),
-                (News::Nothing, _) if self.source.is_gone() => return Err(End::SourceGone),
                 (News::Nothing, Some((shot, _))) => return Ok(shot.content),
                 // Nenhuma imagem em tanto tempo é uma captura que não funciona.
                 (News::Nothing, None) if since.elapsed() > FIRST => return Err(End::Failed),

@@ -19,9 +19,11 @@ descartáveis do GitHub. Em qualquer outra, avisam que foram pulados. Quem respo
 Windows, como um leitor de tela faria.
 
 O ensaio de fechamento de uma janela travou em modo otimizado durante o desenvolvimento.
-A janela de teste agora muda de estado na thread que a criou. A captura devolve o quadro pendente
-antes de fechar o conjunto de texturas, fora da trava do aviso. O CI repete
-`a_janela_que_some_e_notada` três vezes em `--release` no runner descartável.
+A [repetição isolada](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52171734485/job/161328363401)
+localizou a espera entre a destruição da janela e o retorno da consulta de desaparecimento.
+A captura agora atende o evento de fechamento do Windows sem perguntar pelo nome ou pelo tamanho
+da janela destruída. Devolve o quadro pendente e cancela os avisos antes de fechar a sessão.
+O CI repete os dois ensaios de fechamento três vezes em `--release` em um runner descartável próprio.
 
 As regressões específicas cobrem a devolução da textura, a retenção do lugar até o último leitor,
 a recusa de um quadro-chave sem PPS e o prazo para um codificador que deixa de responder.
@@ -131,10 +133,10 @@ O Windows não documenta quase nada disto. Foi medido no runner:
   pedido de fechar. Ela é reconhecida pelo título, que leva o da dona e aparece no alto do seletor.
 - **O seletor não diz qual monitor foi escolhido.** O que volta tem um nome e um tamanho. O lugar só é dito se um único
   monitor teria aquele nome e aquele tamanho, e se nenhuma janela tem aquele título. Dois monitores iguais ficam sem lugar.
-- **O aviso de que uma janela fechou só chega a quem atende mensagens de janela**, o que a thread da captura não faz
+- **O aviso de que uma janela fechou depende da fila de mensagens da captura**
   ([o WebRTC tem a mesma dificuldade](https://webrtc.googlesource.com/src/+/main/modules/desktop_capture/win/wgc_capturer_win_unittest.cc)).
-  A captura mantém a inscrição em `Closed` enquanto usa o item. Sem ela, até um item fechado
-  conserva nome e tamanho. A verificação de desaparecimento exige que os dois se percam.
+  A thread da captura mantém a inscrição em `Closed` e atende sua fila sem esperar por mensagens.
+  A consulta acontece com imagem nova e com a tela parada. Esconder ou minimizar a janela preserva a captura.
 - **Uma captura aberta não muda de tamanho.** O sistema tem uma chamada para isso
   ([`Recreate`](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool.recreate)),
   mas com a tela parada nenhuma imagem veio depois dela. Uma captura nova do mesmo item dá a primeira em 22 a 55 ms. Por

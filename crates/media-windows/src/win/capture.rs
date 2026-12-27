@@ -21,10 +21,13 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WM_QUIT,
+};
 use windows::core::{IInspectable, Interface, Ref, Result};
 
 use super::gpu::{Gpu, Size};
-use super::monitors;
+use super::library::Apartment;
 
 /// Imagens que a captura tem em voo: a que está sendo comprimida, a mais nova e a que o sistema escreve.
 const BUFFERS: i32 = 3;
@@ -199,19 +202,20 @@ impl Handle {
     }
 }
 
-/// O que a pessoa escolheu.
-///
-/// O aviso de fechamento pode chegar antes da consulta ao nome e ao tamanho. Mantemos a consulta
-/// porque a thread que aguarda quadros nem sempre recebe mensagens de janela.
+/// O que a pessoa escolheu. O aviso de fechamento chega na thread que o registrou.
+/// Ela cuida só da captura e atende as próprias mensagens mesmo com a imagem parada.
 pub struct Source {
     pub item: GraphicsCaptureItem,
     notice: i64,
     gone: Arc<AtomicBool>,
+    // Manter esta thread e seu apartamento até depois de cancelar a inscrição e devolver o item.
+    _apartment: Apartment,
 }
 
 impl Source {
     pub fn new(item: GraphicsCaptureItem) -> Result<Self> {
         type Item = GraphicsCaptureItem;
+        let apartment = Apartment::enter()?;
         let gone = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&gone);
         let closed = TypedEventHandler::<Item, IInspectable>::new(move |_, _| {
@@ -219,16 +223,36 @@ impl Source {
             Ok(())
         });
         let notice = item.Closed(&closed)?;
-        Ok(Self { item, notice, gone })
+        Ok(Self {
+            item,
+            notice,
+            gone,
+            _apartment: apartment,
+        })
     }
 
-    /// Se deixou de existir. Uma janela minimizada ou escondida ainda existe.
+    /// Uma janela minimizada ou escondida ainda existe. Consultar nome ou tamanho
+    /// durante a destruição pode bloquear, por isso só usamos o aviso de fechamento.
     pub fn is_gone(&self) -> bool {
-        if self.gone.load(Ordering::Acquire) {
-            return true;
+        // Limitar o trabalho a cada vez. A fila vazia não deve parar a entrega dos quadros.
+        let mut message = MSG::default();
+        for _ in 0..32 {
+            if self.gone.load(Ordering::Acquire) {
+                return true;
+            }
+            // SAFETY: a mensagem é escrita e despachada na mesma thread, sem travas da captura.
+            unsafe {
+                if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    break;
+                }
+                if message.message == WM_QUIT {
+                    self.gone.store(true, Ordering::Release);
+                    return true;
+                }
+                DispatchMessageW(&message);
+            }
         }
-        let name = self.item.DisplayName();
-        monitors::size(&self.item).is_none() && name.map_or(true, |name| name.is_empty())
+        self.gone.load(Ordering::Acquire)
     }
 }
 
