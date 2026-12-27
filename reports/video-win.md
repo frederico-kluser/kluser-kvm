@@ -32,7 +32,7 @@ mensagens entre quadros, o aviso de fim chegou em 505,67 a 506,26 ms. Esses temp
 a retirada da fonte de imagem. A tecla de saída tem uma medição própria.
 
 As regressões específicas cobrem a devolução da textura, a retenção do lugar até o último leitor,
-a recusa de um quadro-chave sem PPS e o prazo para um codificador que deixa de responder.
+a recusa de um quadro-chave sem PPS, o tratamento de `MEError` e o prazo de um codificador sem resposta.
 Quando um decodificador por software aceita a primeira chave sem devolver a imagem, o visor
 tenta a mesma chave em um decodificador novo uma vez. Um quadro dependente sem imagem não
 provoca a troca. O CI simula o primeiro resultado vazio e confere também o quadro seguinte.
@@ -65,6 +65,45 @@ O pedido de foco entre o auxiliar e o painel é
 A janela que abriga o seletor é um [popup do painel](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#owned-windows).
 Ao sair do seletor, o auxiliar atende as mensagens da janela por até 500 ms e
 confere se a janela de destino ainda pertence ao painel antes de devolver o teclado.
+
+O painel pode ficar na frente por um instante e perder o foco para o próprio
+seletor. O auxiliar espera que a moldura suma e o painel fique em primeiro
+plano por 50 ms seguidos, dentro dos 500 ms. Só pede a volta do foco enquanto
+o próprio popup está na frente. O teste com três janelas verifica que o
+auxiliar respeita a troca de aplicativo.
+
+Na [repetição em modo otimizado](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52185188649/job/161371988693)
+passaram três séries de 12 testes e mais 15 cancelamentos seguidos. Ao perder
+o canal com o painel, o seletor fechou entre 73,08 e 75,93 ms depois.
+A contagem de handles permaneceu estável entre a quinta e a quadragésima abertura.
+
+## Regressões nos ensaios de vídeo
+
+Os registros dos ensaios
+[B](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52088494793/job/161061428391),
+[C](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52088520317/job/161061506382)
+e [D](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52088546190/job/161061588060)
+somavam 33 defeitos detectados, quatro despercebidos e 23 sem conclusão.
+[Os 27 pendentes](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52185188649/job/161371988442)
+foram detectados no mesmo runner. Incluem ignorar o aviso de erro do codificador,
+aceitar uma chave sem PPS, reter a textura de captura e devolver o lugar de
+uma imagem ainda em uso.
+
+Para comparar toda a lista na mesma revisão, a bancada aplicou uma alteração
+por vez em uma cópia descartável. Adaptou os trechos que mudaram desde os
+ramos originais. Por exemplo, a verificação da janela fechada agora passa
+pela fila de mensagens. O primeiro ensaio conjunto confirmou 58 falhas. Um
+teste observava a retirada da fonte sem conferir o encerramento da sessão.
+Outro não produziu um resultado conclusivo. A repetição verificou o fim da
+borda enquanto a thread que mostra a imagem estava ocupada e o fechamento
+único da fila, separadamente.
+
+Na [série completa](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52187340249/job/161378849008)
+os testes falharam nos 60 casos esperados. A versão íntegra passou antes e
+depois. Erro de compilação, ausência de teste ou estouro de prazo não contam
+como detecção. O [programa de ensaio](https://github.com/frederico-kluser/kluser-kvm/blob/4147d9557858f77d247db620f1751c74ac950dbc/ci/defeitos.py)
+e a [lista das alterações e dos filtros de teste](https://github.com/frederico-kluser/kluser-kvm/blob/4147d9557858f77d247db620f1751c74ac950dbc/ci/defeitos.json)
+ficam no histórico do PR. A suíte contínua conserva os testes de regressão.
 
 ## Critérios
 
