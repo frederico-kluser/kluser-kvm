@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::Method;
-use comum::{Mode, World, answered, clock, failed, hurry, ids, jump, receive, silent};
+use comum::{Mode, World, abandon, answered, clock, failed, hurry, ids, jump, receive, silent};
 use kkvm_identity::{Identity, Moment, PeerId};
 use kkvm_online::{Installation, KnownPeer, OnlineError, RENEW_EVERY, RelayStatus, Server};
 use kkvm_signal::files::Registry;
@@ -493,8 +493,7 @@ async fn visibilidade_fecha_sozinha_e_na_ordem_pedida() {
 
     // Abre, desiste de esperar e fecha. O pedido de abrir não pode chegar por último.
     let accepts = [w.a.id()];
-    let open = timeout(Duration::ZERO, b.announce(&accepts, true)).await;
-    assert!(open.is_err());
+    abandon(b.announce(&accepts, true)).await;
     assert_eq!(b.announce(&accepts, false).await.unwrap(), None);
     assert!(a.peers().await.unwrap().is_empty());
 }

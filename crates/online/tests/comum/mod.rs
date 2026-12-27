@@ -464,6 +464,16 @@ pub async fn silent(here: &Installation) -> bool {
         .is_err()
 }
 
+/// Começa algo e desiste em seguida, antes da resposta. Um prazo de zero não garante isso: o relógio anda de
+/// milissegundo em milissegundo, e uma resposta local cabe em um deles.
+pub async fn abandon(started: impl Future) {
+    tokio::select! {
+        biased;
+        _ = started => panic!("a resposta não podia estar pronta"),
+        () = async {} => {}
+    }
+}
+
 pub fn failed<T>(result: Result<T, OnlineError>) -> OnlineError {
     match result {
         Ok(_) => panic!("devia ter falhado"),

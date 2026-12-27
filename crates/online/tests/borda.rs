@@ -8,12 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use axum::http::Method;
-use comum::{Mode, World, code_at, failed, gate_profile, ids, receive};
+use comum::{Mode, World, abandon, code_at, failed, gate_profile, ids, receive};
 use kkvm_online::{OnlineError, Server, ServerProfile};
 use kkvm_signal_api::{MEDIA_TYPE, route};
 use kkvm_signaling_protocol::SessionId;
 use tokio::net::{TcpListener, TcpSocket};
-use tokio::time::timeout;
 
 const S: SessionId = SessionId([7; 16]);
 
@@ -352,7 +351,7 @@ async fn desistir_de_entrar_nao_desperdica_o_codigo() {
     let server = w.server();
     let code = w.gate().code();
     // Desiste depois de o pedido sair, e antes de a resposta chegar.
-    assert!(timeout(Duration::ZERO, server.enter(&code)).await.is_err());
+    abandon(server.enter(&code)).await;
     while w.gate().count("/v1/challenge") == 0 {
         tokio::task::yield_now().await;
     }
