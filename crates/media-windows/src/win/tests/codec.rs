@@ -26,7 +26,7 @@ impl Press {
         let gpu = Gpu::open().expect("placa");
         Self {
             converter: Converter::new(&gpu, plain(size)).expect("conversor"),
-            encoder: Encoder::open(&gpu, size, quality).expect("codificador"),
+            encoder: Encoder::open(&gpu, size, quality, &mut true).expect("codificador"),
             gpu,
         }
     }
@@ -132,7 +132,8 @@ fn todo_tamanho_abre() {
     ];
     for size in sizes {
         assert_eq!(crate::size::frame(size, Quality::FULL.pixels), size);
-        let proven = Encoder::open(&gpu, size, Quality::FULL).and_then(|mut e| e.prove(&gpu));
+        let encoder = Encoder::open(&gpu, size, Quality::FULL, &mut true);
+        let proven = encoder.and_then(|mut encoder| encoder.prove(&gpu));
         proven.unwrap_or_else(|e| panic!("{size:?}: {e}"));
     }
 }

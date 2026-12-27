@@ -4,9 +4,10 @@ use windows::Win32::Foundation::{E_INVALIDARG, E_POINTER, HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_FLAG, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
-    D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
-    ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_MAP_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
+    ID3D11Texture2D,
 };
 #[cfg(test)]
 use windows::Win32::Graphics::Direct3D11::{D3D11_QUERY_DESC, D3D11_QUERY_EVENT};
@@ -60,7 +61,10 @@ impl Gpu {
                 )
             };
             match (opened, device, context) {
-                (Ok(()), Some(device), Some(context)) => return Self::with(device, context),
+                // Uma placa muito antiga não desenha no formato do vídeo, e o processador sim.
+                (Ok(()), Some(device), Some(context)) if draws_video(&device) => {
+                    return Self::with(device, context);
+                }
                 (Err(error), ..) => failure = error,
                 _ => {}
             }
@@ -193,6 +197,13 @@ impl Gpu {
             stride: place.RowPitch as usize,
         })
     }
+}
+
+fn draws_video(device: &ID3D11Device) -> bool {
+    let wanted = D3D11_FORMAT_SUPPORT_RENDER_TARGET.0 as u32;
+    // SAFETY: só pergunta.
+    let support = unsafe { device.CheckFormatSupport(DXGI_FORMAT_NV12) };
+    support.is_ok_and(|support| support & wanted != 0)
 }
 
 /// Uma textura simples, de uma camada só.

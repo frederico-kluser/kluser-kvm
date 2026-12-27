@@ -141,7 +141,8 @@ pub fn present(item: &GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Resu
             stage.renew(place.size)?;
             continue;
         }
-        turn.give(stage.press(&turn).map_err(|e| end_of(&e))?);
+        let coded = stage.press(&turn).map_err(|e| end_of(&e))?;
+        turn.give(coded);
         let (width, height) = stage.room;
         if content.0 > width || content.1 > height {
             // Uma janela cresceu, e a imagem veio cortada. Com lugar para uma tela inteira, isso não se repete a cada
@@ -170,6 +171,8 @@ struct Stage<'a> {
     is_drawn: bool,
     converter: Option<Converter>,
     encoder: Option<Encoder>,
+    /// Se ainda vale tentar os codificadores da placa.
+    try_card: bool,
 }
 
 impl<'a> Stage<'a> {
@@ -187,6 +190,7 @@ impl<'a> Stage<'a> {
             is_drawn: false,
             converter: None,
             encoder: None,
+            try_card: true,
         })
     }
 
@@ -258,7 +262,7 @@ impl<'a> Stage<'a> {
             old => {
                 // O anterior sai antes: algumas placas só têm lugar para poucos.
                 *old = None;
-                let new = Encoder::open(&self.gpu, plan.to, turn.quality)?;
+                let new = Encoder::open(&self.gpu, plan.to, turn.quality, &mut self.try_card)?;
                 (old.insert(new), true)
             }
         };

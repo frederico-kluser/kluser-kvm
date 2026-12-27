@@ -67,13 +67,20 @@ enum Input {
 impl Encoder {
     /// O melhor codificador que passa no ensaio. O primeiro quadro de verdade dele precisa ser pedido como
     /// quadro-chave.
-    pub fn open(gpu: &Gpu, size: Size, quality: Quality) -> Result<Self> {
-        let media = Media::open().ok_or(E_NOTIMPL)?;
-        let is_possible = !gpu.is_software && size.0.min(size.1) >= SMALLEST;
-        let found = is_possible.then(|| media.hardware_encoders(gpu.adapter));
-        let candidates = found.into_iter().flatten();
-        let candidates = candidates.map(|one| Self::hardware(gpu, one, size, quality));
-        Self::first_good(gpu, candidates).map_or_else(|| Self::software(gpu, size, quality), Ok)
+    ///
+    /// `try_card` vira `false` se nenhum da placa serviu. Um que trava leva segundos para ser recusado, e uma janela
+    /// esticada pede um codificador novo a cada tamanho.
+    pub fn open(gpu: &Gpu, size: Size, quality: Quality, try_card: &mut bool) -> Result<Self> {
+        if *try_card && !gpu.is_software && size.0.min(size.1) >= SMALLEST {
+            let media = Media::open().ok_or(E_NOTIMPL)?;
+            let candidates = media.hardware_encoders(gpu.adapter).into_iter();
+            let candidates = candidates.map(|one| Self::hardware(gpu, one, size, quality));
+            match Self::first_good(gpu, candidates) {
+                Some(good) => return Ok(good),
+                None => *try_card = false,
+            }
+        }
+        Self::software(gpu, size, quality)
     }
 
     /// O primeiro que passa no ensaio.
