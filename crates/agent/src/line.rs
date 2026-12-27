@@ -138,7 +138,7 @@ impl<R: Read> Iterator for Orders<R> {
     fn next(&mut self) -> Option<Order> {
         let mut chunk = [0; 4_096];
         loop {
-            match self.frames.next() {
+            match self.frames.pop() {
                 Ok(Some(order)) => return Some(order),
                 Ok(None) => {}
                 Err(_) => return None,

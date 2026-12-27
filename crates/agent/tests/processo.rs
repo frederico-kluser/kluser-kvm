@@ -137,7 +137,7 @@ fn listen(mut input: impl Read, panel: &Sender<Event>, peer: &Sender<Order>) {
         && n > 0
     {
         frames.push(&chunk[..n]);
-        while let Some(event) = frames.next().expect("evento") {
+        while let Some(event) = frames.pop().expect("evento") {
             // Quem escuta pode já ter ido embora.
             let _ = match event {
                 Event::Packet(lane, bytes) => peer.send(Order::Packet(lane, bytes)).is_ok(),

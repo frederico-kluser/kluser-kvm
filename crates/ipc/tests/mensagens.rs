@@ -96,7 +96,7 @@ fn through<M: Message>(messages: &[M], size: usize) -> Vec<M> {
     let mut out = Vec::new();
     for chunk in stream.chunks(size) {
         frames.push(chunk);
-        while let Some(message) = frames.next().unwrap() {
+        while let Some(message) = frames.pop().unwrap() {
             out.push(message);
         }
     }
@@ -122,14 +122,14 @@ fn mensagem_cortada_ou_com_sobra_e_recusada() {
                 short.extend_from_slice(&body[..cut]);
                 let mut frames = Frames::default();
                 frames.push(&short);
-                assert!(frames.next::<M>().is_err(), "{message:?} com {cut} bytes");
+                assert!(frames.pop::<M>().is_err(), "{message:?} com {cut} bytes");
             }
             let mut long = (body.len() as u16 + 1).to_le_bytes().to_vec();
             long.extend_from_slice(body);
             long.push(0);
             let mut frames = Frames::default();
             frames.push(&long);
-            assert!(frames.next::<M>().is_err(), "{message:?} com sobra");
+            assert!(frames.pop::<M>().is_err(), "{message:?} com sobra");
         }
     }
     check(orders());
@@ -140,7 +140,7 @@ fn mensagem_cortada_ou_com_sobra_e_recusada() {
 fn tamanho_absurdo_e_recusado_sem_esperar_o_resto() {
     let mut frames = Frames::default();
     frames.push(&(MAX_FRAME as u16 + 1).to_le_bytes());
-    assert_eq!(frames.next::<Order>(), Err(Malformed));
+    assert_eq!(frames.pop::<Order>(), Err(Malformed));
 }
 
 #[test]

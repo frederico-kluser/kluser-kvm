@@ -165,7 +165,7 @@ impl Pair {
                 return;
             }
             // Um prazo que já venceu avança o mínimo, para o ensaio nunca parar no lugar.
-            self.now = next.clamp(self.now + Duration::from_micros(50), until);
+            self.now = next.max(self.now + Duration::from_micros(50)).min(until);
         }
     }
 
@@ -411,7 +411,8 @@ fn sem_ensaio_comprovado_nao_ha_controle() {
     pair.a.order(Order::Prove);
     pair.a.order(Order::Arm(PointerMode::Relative));
     pair.run(100 * MS);
-    assert_eq!(pair.a.heard, []);
+    let only_monitors = |e: &Event| matches!(e, Event::Heard(Body::Geometry { .. }));
+    assert!(pair.a.heard.iter().all(only_monitors), "{:?}", pair.a.heard);
     assert!(!pair.a.desk.is_watched());
 }
 

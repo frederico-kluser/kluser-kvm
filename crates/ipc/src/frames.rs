@@ -42,7 +42,7 @@ impl Frames {
     }
 
     /// Próxima mensagem completa, se houver.
-    pub fn next<M: Message>(&mut self) -> Result<Option<M>, Malformed> {
+    pub fn pop<M: Message>(&mut self) -> Result<Option<M>, Malformed> {
         let pending = &self.bytes[self.read..];
         let Some((len, rest)) = pending.split_first_chunk() else {
             return Ok(None);
