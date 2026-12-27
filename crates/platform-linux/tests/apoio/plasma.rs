@@ -27,6 +27,8 @@ pub const HEIGHT: i64 = 720;
 
 const SOCKET: &str = "wayland-0";
 const STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
+const KWIN: &str = "org.kde.KWin";
+const PORTAL_KDE: &str = "org.freedesktop.impl.portal.desktop.kde";
 const ENTER: KeyUsage = KeyUsage::keyboard(0x28);
 
 pub struct Plasma {
@@ -92,7 +94,7 @@ impl Plasma {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let (Some(store), Some(kde), Some(portal)) = (
             service(STORE),
-            service("org.freedesktop.impl.portal.desktop.kde"),
+            service(PORTAL_KDE),
             service("org.freedesktop.portal.Desktop"),
         ) else {
             missing("xdg-desktop-portal-kde");
@@ -134,10 +136,21 @@ impl Plasma {
         let size = ["--width", &width, "--height", &height];
         let options = ["--virtual", "--no-lockscreen", "--socket", SOCKET];
         plasma.spawn("kwin", "kwin_wayland", &[&options[..], &size].concat());
-        plasma.serves("org.kde.KWin");
-        until("captura de entrada no KWin", || plasma.captures());
+        plasma.serves(KWIN);
+        plasma.offers(
+            KWIN,
+            "/org/kde/KWin/EIS/InputCapture",
+            "InputCaptureManager",
+        );
         plasma.spawn("portal-kde", &kde, &[]);
-        plasma.serves("org.freedesktop.impl.portal.desktop.kde");
+        plasma.serves(PORTAL_KDE);
+        // Ele assume o nome antes de publicar as interfaces. O portal que as lesse nesse instante
+        // passaria a vida anunciando que não há dispositivo nenhum.
+        plasma.offers(
+            PORTAL_KDE,
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.impl.portal.InputCapture",
+        );
         plasma.spawn("portal", &portal, &["--verbose"]);
         plasma.serves("org.freedesktop.portal.Desktop");
         // O KDE documenta esta permissão para máquinas sem ninguém na frente. Aqui ela só vale no
@@ -198,15 +211,20 @@ impl Plasma {
         });
     }
 
-    fn captures(&self) -> bool {
-        self.runtime.block_on(async {
-            let builder = IntrospectableProxy::builder(&self.control)
-                .destination("org.kde.KWin")
-                .path("/org/kde/KWin/EIS/InputCapture");
-            let object = builder.build().await.unwrap();
-            let described = object.introspect().await;
-            described.is_ok_and(|text| text.contains("InputCaptureManager"))
-        })
+    /// Espera um serviço publicar uma interface.
+    fn offers(&self, service: &str, path: &str, interface: &str) {
+        until(interface, || {
+            self.runtime.block_on(async {
+                let object = IntrospectableProxy::builder(&self.control)
+                    .destination(service)
+                    .path(path)
+                    .build()
+                    .await
+                    .unwrap();
+                let described = object.introspect().await;
+                described.is_ok_and(|text| text.contains(interface))
+            })
+        });
     }
 
     pub fn environment(&self) -> Environment {
