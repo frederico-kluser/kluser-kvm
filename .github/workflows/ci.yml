@@ -108,7 +108,8 @@ jobs:
         timeout-minutes: 4
         env:
           KKVM_AMOSTRAS: "3"
-        run: cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --test-threads=1
+        run: >-
+          cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --test-threads=1
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
