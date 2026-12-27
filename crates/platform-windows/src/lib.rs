@@ -31,4 +31,4 @@ mod watch;
 mod win;
 
 #[cfg(windows)]
-pub use win::run;
+pub use win::{end_process, run};

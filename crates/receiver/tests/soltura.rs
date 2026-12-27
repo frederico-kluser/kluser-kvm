@@ -28,6 +28,7 @@ struct State {
     log: Vec<(Phase, u16, bool)>,
     physical: HashSet<u16>,
     fail_next: Option<InjectError>,
+    fail_flush: bool,
     system_repeats: bool,
     moves: (i64, i64),
 }
@@ -87,6 +88,12 @@ impl Injector for Fake {
     }
     fn scroll(&mut self, _: i32, _: i32, _: ScrollUnit) -> Result<(), InjectError> {
         Ok(())
+    }
+    fn flush(&mut self) -> Result<(), InjectError> {
+        match self.with(|s| s.fail_flush) {
+            true => Err(InjectError::Lost),
+            false => Ok(()),
+        }
     }
     fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {
         Some(self.with(|s| s.physical.contains(&key.usage)))
@@ -149,6 +156,37 @@ fn encerrar_solta_tudo_em_ordem_inversa_e_uma_vez() {
         r.status(),
         Status::Closed(StopReason::ControllerExit),
         "vale a primeira causa"
+    );
+}
+
+#[test]
+fn soltura_recusada_continua_registrada() {
+    let fake = Fake::default();
+    let (_out, mut r) = holding(&fake);
+    let count = |released, failed| Released {
+        released,
+        kept: 0,
+        failed,
+    };
+    // A primeira soltura é a do botão, a última pressionada.
+    fake.with(|s| s.fail_next = Some(InjectError::Rejected));
+    assert_eq!(r.close(StopReason::ControllerExit), count(2, 1));
+    assert_eq!((fake.down(), r.held_count()), (1, 1));
+    assert_eq!(r.close(StopReason::ControllerExit), count(1, 0));
+    assert_eq!((fake.down(), r.released()), (0, count(3, 0)));
+
+    // Um lote que o sistema não confirma não conta como solto.
+    let fake = Fake::default();
+    let (_out, mut r) = holding(&fake);
+    fake.with(|s| s.fail_flush = true);
+    assert_eq!(r.close(StopReason::ControllerExit), count(0, 3));
+    fake.with(|s| s.fail_flush = false);
+    assert_eq!(r.close(StopReason::ControllerExit), count(3, 0));
+    let last = fake.with(|s| s.log.last().copied());
+    assert_eq!(
+        last,
+        Some((Phase::Up, SHIFT.usage, false)),
+        "a ordem não muda"
     );
 }
 
