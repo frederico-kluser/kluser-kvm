@@ -87,7 +87,7 @@ impl Receive {
                 self.admitted = true;
                 self.activate(now, out)
             }
-            Order::Say(body @ Body::Video { .. }) => {
+            Order::Say(body @ Body::Video(_)) => {
                 self.talk.say(body, out);
                 Ok(())
             }
@@ -116,9 +116,12 @@ impl Receive {
             (Notice::None, _) => {}
             (Notice::Control(Body::Activate { mode }), _) if self.asked.is_none() => {
                 self.asked = Some(mode);
+                if !self.admitted {
+                    out.send(Event::Asked);
+                }
                 self.activate(now, out)?;
             }
-            (Notice::Control(body @ Body::Video { .. }), _) => out.send(Event::Heard(body)),
+            (Notice::Control(body @ Body::Video(_)), _) => out.send(Event::Heard(body)),
             (Notice::Control(_), _) => return Err(StopReason::Protocol.into()),
         }
         Ok(())

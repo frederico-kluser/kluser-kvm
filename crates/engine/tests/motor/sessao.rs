@@ -4,14 +4,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::bancada::{
-    A, EXIT, INPUT, SHIFT, Side, arm, ask, begin, connect, controlling, group, paired, press,
-    rehearse, release, until,
+    A, BOTH, EXIT, INPUT, SHIFT, Side, arm, ask, ask_with_image, begin, connect, controlling,
+    group, paired, press, rehearse, release, until,
 };
 use kkvm_engine::{Command, Failure, Notice, Snapshot, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
 use kkvm_lan_signaling::LanError;
 use kkvm_platform::{DeviceError, Function, Held, Phase};
-use kkvm_session::{Cause, Grants, Limits, Role};
+use kkvm_session::{Cause, Limits, Role};
 use kkvm_signaling_protocol::RefusalReason;
 use kkvm_wire::{PointerMode, StopReason};
 
@@ -112,24 +112,15 @@ fn quem_pede_desiste_antes_e_depois_da_resposta() {
 #[test]
 fn a_imagem_e_recusada_sem_recusar_o_controle() {
     let [a, b] = paired();
-    let at = Some(b.receive(false));
-    a.ask(Command::Connect {
-        peer: b.id,
-        at,
-        video: true,
-    });
-    let view = b.wait_stage(Stage::Invited);
-    let both = Grants {
-        input: true,
-        video: true,
-    };
-    assert_eq!(view.session.as_ref().expect("sessão").grants, both);
+    ask_with_image(&a, &b);
+    assert_eq!(b.view().session.as_ref().expect("sessão").grants, BOTH);
     b.ask(Command::Decide(Some(INPUT)));
     for side in [&a, &b] {
         let view = side.wait_stage(Stage::Ready);
         assert_eq!(view.session.as_ref().expect("sessão").grants, INPUT);
     }
     begin(&a, &b);
+    assert_eq!(b.projector.pickers(), 0);
 }
 
 #[test]

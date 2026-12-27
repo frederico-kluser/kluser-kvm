@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use eframe::egui::{CentralPanel, Context, Ui, ViewportBuilder};
 use eframe::wgpu::PresentMode;
@@ -83,7 +84,7 @@ impl Desktop {
     fn new(cc: &CreationContext<'_>, config: Config) -> Result<Self, Problem> {
         let ctx = cc.egui_ctx.clone();
         let engine = Engine::start(Config {
-            notify: Box::new(move || ctx.request_repaint()),
+            notify: Arc::new(move || ctx.request_repaint()),
             ..config
         })?;
         Ok(Self(App::new(engine)))

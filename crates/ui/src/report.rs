@@ -32,6 +32,13 @@ fn fill(out: &mut String, view: &Snapshot) -> std::fmt::Result {
         count(Kind::WiFi),
         count(Kind::Virtual)
     )?;
+    let yes = |can| if can { "sim" } else { "não" };
+    writeln!(
+        out,
+        "Imagem da tela: mostra a daqui, {}; abre a de outro, {}",
+        yes(view.can_show),
+        yes(view.can_watch)
+    )?;
     let Some(abilities) = &view.abilities else {
         return out.write_str("O sistema ainda não respondeu às consultas de permissão.\n");
     };

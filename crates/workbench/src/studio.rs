@@ -1,0 +1,280 @@
+//! Captura, codificador e decodificador de mentira, com o mesmo contrato dos de verdade.
+//!
+//! O seletor do sistema é respondido por quem ensaia. A tela é de uma cor só, e cada quadro leva essa cor e um
+//! número, em um formato que passa pela conexão como o de um codificador real. Um quadro que depende de outro
+//! que se perdeu não abre, como em qualquer vídeo.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use kkvm_media::{
+    Area, Closer, Coded, Colors, End, Format, Layout, Matrix, Outlet, Picture, Reel, STILL, Studio,
+};
+
+/// Tamanho das imagens, em pixels.
+pub const SIZE: (u32, u32) = (320, 180);
+/// Bytes de um quadro, para ele ocupar mais de um pacote.
+const WEIGHT: usize = 3_000;
+
+/// O que um computador simulado mostra e abre.
+#[derive(Clone)]
+pub struct Projector(Arc<Booth>);
+
+struct Booth {
+    state: Mutex<State>,
+    /// Algo mudou na tela, ou alguém encerrou.
+    changed: Condvar,
+}
+
+struct State {
+    encodes: Vec<Format>,
+    decodes: Vec<Format>,
+    shares: Vec<Share>,
+    opened: u32,
+    /// Cor da tela, e quantas vezes ela mudou.
+    shade: u8,
+    version: u64,
+    frozen: bool,
+    broken: bool,
+    encoding: usize,
+    decoding: usize,
+}
+
+/// Um seletor aberto ou uma captura em curso.
+struct Share {
+    number: u32,
+    format: Format,
+    outlet: Outlet,
+    chosen: bool,
+}
+
+impl Default for Projector {
+    fn default() -> Self {
+        let state = State {
+            encodes: vec![Format::H264, Format::Vp8],
+            decodes: vec![Format::H264, Format::Vp8],
+            shares: Vec::new(),
+            opened: 0,
+            shade: 128,
+            version: 0,
+            frozen: false,
+            broken: false,
+            encoding: 0,
+            decoding: 0,
+        };
+        Self(Arc::new(Booth {
+            state: Mutex::new(state),
+            changed: Condvar::new(),
+        }))
+    }
+}
+
+impl Projector {
+    /// Troca o que este computador comprime e abre. Só vale antes de o motor começar.
+    pub fn speaks(&self, encodes: &[Format], decodes: &[Format]) {
+        let mut state = self.0.lock();
+        (state.encodes, state.decodes) = (encodes.to_vec(), decodes.to_vec());
+    }
+
+    /// Se há um seletor à espera da pessoa.
+    pub fn is_asking(&self) -> bool {
+        self.0.lock().shares.last().is_some_and(|s| !s.chosen)
+    }
+
+    /// Quantos seletores já se abriram.
+    pub fn pickers(&self) -> u32 {
+        self.0.lock().opened
+    }
+
+    /// A pessoa escolhe o monitor que ocupa este lugar. De novo, o monitor mudou de lugar.
+    pub fn choose(&self, area: Option<Area>) {
+        let mut state = self.0.lock();
+        let share = state.shares.last_mut().expect("seletor aberto");
+        let first = !std::mem::replace(&mut share.chosen, true);
+        let (number, format, outlet) = (share.number, share.format, share.outlet.clone());
+        state.encoding += usize::from(first);
+        drop(state);
+        outlet.chosen(area);
+        if first {
+            let booth = Arc::clone(&self.0);
+            std::thread::spawn(move || booth.encode(number, format, &outlet));
+        }
+    }
+
+    /// A pessoa fecha o seletor ou para pelo sistema, ou a captura acaba por outro motivo.
+    pub fn end(&self, why: End) {
+        let state = self.0.lock();
+        let outlet = state.shares.last().expect("captura").outlet.clone();
+        drop(state);
+        outlet.end(why);
+    }
+
+    /// Muda a cor da tela.
+    pub fn paint(&self, shade: u8) {
+        self.0.change(|state| {
+            state.shade = shade;
+            state.version += 1;
+        });
+    }
+
+    /// Trava a captura sem que ela perceba, ou destrava.
+    pub fn freeze(&self, frozen: bool) {
+        self.0.change(|state| state.frozen = frozen);
+    }
+
+    /// Faz o decodificador parar no próximo quadro.
+    pub fn break_decoder(&self) {
+        self.0.lock().broken = true;
+    }
+
+    /// Seletores e capturas abertos, codificadores e decodificadores em uso.
+    pub fn in_use(&self) -> [usize; 3] {
+        let state = self.0.lock();
+        [state.shares.len(), state.encoding, state.decoding]
+    }
+}
+
+impl Studio for Projector {
+    fn encodes(&self) -> Vec<Format> {
+        self.0.lock().encodes.clone()
+    }
+
+    fn decodes(&self) -> Vec<Format> {
+        self.0.lock().decodes.clone()
+    }
+
+    fn share(&self, format: Format, outlet: Outlet) -> Closer {
+        let mut state = self.0.lock();
+        state.opened += 1;
+        let number = state.opened;
+        state.shares.push(Share {
+            number,
+            format,
+            outlet,
+            chosen: false,
+        });
+        drop(state);
+        let booth = Arc::clone(&self.0);
+        Closer::new(move || {
+            booth.change(|state| state.shares.retain(|s| s.number != number));
+        })
+    }
+
+    fn watch(&self, _: Format, reel: Reel) {
+        self.0.lock().decoding += 1;
+        let booth = Arc::clone(&self.0);
+        std::thread::spawn(move || booth.decode(reel));
+    }
+}
+
+impl Booth {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        change(&mut self.lock());
+        self.changed.notify_all();
+    }
+
+    fn encode(&self, number: u32, format: Format, outlet: &Outlet) {
+        let (mut count, mut last) = (0, None);
+        while let Some(turn) = outlet.turn() {
+            let still = Instant::now() + STILL;
+            let mut state = self.lock();
+            while state.shares.iter().any(|s| s.number == number) {
+                let left = still.saturating_duration_since(Instant::now());
+                let news = turn.key || last != Some(state.version) || left.is_zero();
+                if news && !state.frozen {
+                    break;
+                }
+                // Travada, só o fim ou alguém que a destrave a acorda.
+                let wait = if state.frozen { STILL } else { left };
+                let (next, _) = self
+                    .changed
+                    .wait_timeout(state, wait)
+                    .unwrap_or_else(PoisonError::into_inner);
+                state = next;
+            }
+            last = Some(state.version);
+            let shade = state.shade;
+            drop(state);
+            let key = turn.key;
+            count += 1;
+            turn.give(coded(format, key, count, shade));
+        }
+        self.lock().encoding -= 1;
+    }
+
+    fn decode(&self, reel: Reel) {
+        let mut last = None;
+        while let Some(frame) = reel.next() {
+            if self.lock().broken {
+                break;
+            }
+            let (count, shade) = open(&frame);
+            if frame.key || last.is_some_and(|last| last + 1 == count) {
+                last = Some(count);
+                reel.show(picture(shade));
+            } else {
+                last = None;
+                reel.reject();
+            }
+        }
+        // Se ainda havia o que assistir, sumir assim é falhar.
+        drop(reel);
+        self.lock().decoding -= 1;
+    }
+}
+
+/// Um quadro com a cor e o número dele, e recheio até o peso de um quadro pequeno.
+fn coded(format: Format, key: bool, count: u32, shade: u8) -> Coded {
+    // Nada aqui se parece com o código que separa as partes do H.264.
+    let mut content = vec![shade];
+    content.extend((0..4).map(|n| (count >> (7 * n)) as u8 | 0x80));
+    content.resize(WEIGHT, 0xFF);
+    let bytes = match (format, key) {
+        // O primeiro bit de um quadro VP8 diz se ele depende do anterior.
+        (Format::Vp8, _) => [vec![u8::from(!key)], content].concat(),
+        (Format::H264, true) => [
+            &[0, 0, 0, 1, 0x67, 0x64, 0x80, 0x2A, 0xAC][..],
+            &[0, 0, 0, 1, 0x68, 0xEE, 0x3C],
+            &[0, 0, 0, 1, 0x65],
+            &content,
+        ]
+        .concat(),
+        (Format::H264, false) => [&[0, 0, 0, 1, 0x41][..], &content].concat(),
+    };
+    Coded {
+        key,
+        at: Instant::now(),
+        bytes: bytes.into(),
+    }
+}
+
+/// O número e a cor de um quadro, que vêm antes do recheio.
+fn open(frame: &Coded) -> (u32, u8) {
+    let start = frame.bytes.len() - WEIGHT;
+    let content = &frame.bytes[start..];
+    let digits = content[1..5].iter().rev();
+    let count = digits.fold(0, |all, digit| (all << 7) | u32::from(digit & 0x7F));
+    (count, content[0])
+}
+
+fn picture(shade: u8) -> Picture {
+    let (width, height) = SIZE;
+    let plane = |index, value: u8| {
+        let (stride, rows) = Layout::I420.size(index, width, height);
+        (vec![value; stride * rows], stride)
+    };
+    Picture {
+        width,
+        height,
+        layout: Layout::I420,
+        colors: Colors {
+            matrix: Matrix::Bt601,
+            full: true,
+        },
+        planes: Arc::new(vec![plane(0, shade), plane(1, 128), plane(2, 128)]),
+    }
+}

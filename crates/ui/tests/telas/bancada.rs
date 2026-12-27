@@ -7,6 +7,7 @@ use egui::Key;
 use kkvm_engine::Config;
 use kkvm_platform::SessionKind;
 use kkvm_session::Limits;
+use kkvm_workbench::studio::Projector;
 use kkvm_workbench::window::Window;
 use kkvm_workbench::{Computer, PATIENCE};
 
@@ -70,6 +71,13 @@ impl Room {
 
     pub fn limited(limits: Limits) -> Self {
         Self(kkvm_workbench::group(["Mesa", "Sala"], limits).map(Seat::from))
+    }
+
+    /// Dois computadores já pareados, com outra captura e outro decodificador.
+    pub fn with(change: impl FnOnce([&Projector; 2])) -> Self {
+        let computers = kkvm_workbench::group(["Mesa", "Sala"], Limits::default());
+        change([&computers[A].0.projector, &computers[B].0.projector]);
+        Self(computers.map(Seat::from))
     }
 
     /// Dois computadores já pareados, com o primeiro em outro sistema.

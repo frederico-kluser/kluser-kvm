@@ -5,17 +5,16 @@ use kkvm_platform::{
     Availability, Backend, DeviceError, Function, Held, KeyUsage, Limitation, Missing, SessionKind,
 };
 use kkvm_session::Role;
-use kkvm_wire::{Body, Lane, PointerMode, StopReason, VideoOp};
+use kkvm_wire::{Body, Format, Lane, PointerMode, Showing, StopReason, VideoStep};
 
 const F8: KeyUsage = KeyUsage::keyboard(0x41);
 
 fn orders() -> Vec<Order> {
-    let video = Body::Video {
-        op: VideoOp::Ask,
+    let video = Body::Video(VideoStep::Show(Showing {
         stream: 1,
-        width: 1_920,
-        height: 1_080,
-    };
+        format: Format::H264,
+        area: None,
+    }));
     vec![
         Order::Diagnose,
         Order::Request(Function::ShareScreen),
@@ -68,6 +67,7 @@ fn events() -> Vec<Event> {
         Event::Prepared(vec![]),
         Event::Rehearsal(Rehearsal::Refused(DeviceError::Permission)),
         Event::Waiting(Waiting::Neutral),
+        Event::Asked,
         Event::Active,
         Event::Packet(Lane::Input, Bytes(vec![])),
         Event::Heard(Body::Sync { counter: 4 }),

@@ -54,7 +54,7 @@ impl Screens {
             }
         });
         self.typed_address(ui, asks);
-        if view.video {
+        if view.can_watch {
             ui.checkbox(&mut self.want_video, "Pedir também a imagem da tela");
         }
 

@@ -2672,6 +2672,7 @@ dependencies = [
  "kkvm-ipc",
  "kkvm-lab",
  "kkvm-lan-signaling",
+ "kkvm-media",
  "kkvm-net",
  "kkvm-pairing",
  "kkvm-platform",
@@ -2736,6 +2737,7 @@ dependencies = [
 name = "kkvm-lab"
 version = "0.0.0"
 dependencies = [
+ "kkvm-media",
  "kkvm-platform",
  "kkvm-wire",
  "serde",
@@ -2784,10 +2786,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-media"
+version = "0.0.0"
+dependencies = [
+ "kkvm-wire",
+]
+
+[[package]]
 name = "kkvm-net"
 version = "0.0.0"
 dependencies = [
  "kkvm-lab",
+ "kkvm-media",
  "kkvm-transport",
  "kkvm-wire",
  "netdev",
@@ -2931,6 +2941,7 @@ name = "kkvm-transport"
 version = "0.0.0"
 dependencies = [
  "kkvm-lab",
+ "kkvm-media",
  "kkvm-wire",
  "str0m",
 ]
@@ -2970,6 +2981,7 @@ dependencies = [
  "kkvm-engine",
  "kkvm-identity",
  "kkvm-lab",
+ "kkvm-media",
  "kkvm-net",
  "kkvm-pairing",
  "kkvm-platform",

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use kkvm_engine::{Command, Config, Engine, Outcome, Snapshot, Stage};
+use kkvm_engine::{Command, Config, Engine, ImageStage, Outcome, Snapshot, Stage};
 use kkvm_ipc::Rehearsal;
 use kkvm_lab::Seen;
 use kkvm_session::{Grants, Limits};
@@ -17,6 +17,10 @@ use kkvm_workbench::{Computer, PATIENCE};
 pub const INPUT: Grants = Grants {
     input: true,
     video: false,
+};
+pub const BOTH: Grants = Grants {
+    input: true,
+    video: true,
 };
 
 const MS: Duration = Duration::from_millis(1);
@@ -103,6 +107,12 @@ impl Side {
         })
     }
 
+    pub fn wait_image(&self, stage: ImageStage) -> Arc<Snapshot> {
+        self.wait(&format!("imagem {stage:?}"), |v| {
+            v.session.as_ref().is_some_and(|s| s.image.stage == stage)
+        })
+    }
+
     /// Espera a sessão acabar e devolve como foi.
     pub fn wait_end(&self) -> Outcome {
         let view = self.wait("fim", |v| v.session.is_none() && v.outcome.is_some());
@@ -144,6 +154,20 @@ pub fn ask(a: &Side, b: &Side) {
         peer: b.id,
         at,
         video: false,
+    });
+    b.wait_stage(Stage::Invited);
+}
+
+/// Pede para controlar com a imagem da tela, e o outro lado vê o pedido.
+pub fn ask_with_image(a: &Side, b: &Side) {
+    // O sistema leva um instante para dizer o que comprime e o que abre.
+    a.wait("formatos", |v| v.can_watch);
+    b.wait("formatos", |v| v.can_show);
+    let at = Some(b.receive(false));
+    a.ask(Command::Connect {
+        peer: b.id,
+        at,
+        video: true,
     });
     b.wait_stage(Stage::Invited);
 }

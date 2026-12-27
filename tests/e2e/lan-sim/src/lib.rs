@@ -31,6 +31,8 @@ pub enum ToWindow {
     Read,
     /// Conecta ou desconecta o computador da rede.
     Network(bool),
+    /// Espera o seletor do sistema abrir e escolhe um monitor.
+    Choose,
 }
 
 /// Resposta de uma janela.
