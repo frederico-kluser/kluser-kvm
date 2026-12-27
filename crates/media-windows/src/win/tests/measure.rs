@@ -197,6 +197,16 @@ fn abrir_e_fechar_o_seletor_componentes() {
     count("molduras", &|| drop(frames()));
     count("monitores", &|| drop(crate::win::monitors::list()));
     let _media = crate::win::media::Media::open().unwrap();
+    count("codificador sem compressão", &|| {
+        drop(crate::win::encoder::system_encoder().unwrap())
+    });
+    count("consulta da API de captura", &|| {
+        assert!(windows::Graphics::Capture::GraphicsCaptureSession::IsSupported().unwrap())
+    });
+    count("seletor sem janela", &|| {
+        let _com = crate::win::library::Apartment::enter().unwrap();
+        drop(windows::Graphics::Capture::GraphicsCapturePicker::new().unwrap())
+    });
     count("decodificador com a biblioteca ligada", &|| {
         drop(System.decodes())
     });
