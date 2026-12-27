@@ -6,7 +6,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use kkvm_ipc::{Bytes, Ending, Event, Opening, Order, Rehearsal, View, Waiting};
+use kkvm_ipc::{Bytes, Ending, Event, Opening, Order, Rehearsal, Sight, View, Waiting};
 use kkvm_lab::{Action, Conditions, Desk, Load, Net, Profile, Seen};
 use kkvm_platform::{
     DeviceError, Function, Held, InjectError, KeyUsage, Monitor, Phase, ScrollUnit, TapState,
@@ -636,13 +636,13 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
             _ => None,
         })
         .expect("geometria de B");
-    let view = View {
+    let over = Sight::Over(View {
         geometry,
         monitor: 0,
-        width: 960,
-        height: 540,
-    };
-    pair.a.order(Order::View(view));
+        width: 960 * 256,
+        height: 540 * 256,
+    });
+    pair.a.order(Order::Sight(over));
     pair.run(5 * MS);
     // A imagem tem metade do tamanho: 96 pixels aqui são 192 lá.
     pair.a.desk.motion(96 * 256, 0);
@@ -654,16 +654,18 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
     assert_eq!(pair.b.desk.pressed(), [Held::Button(1)]);
     assert!(pair.a.heard.iter().any(|e| matches!(e, Event::Cursor(..))));
 
-    // A imagem some: soltar ainda vale, clicar não.
-    pair.a.order(Order::View(View { width: 0, ..view }));
-    pair.run(5 * MS);
-    pair.a.desk.hold(Held::Button(1), Phase::Up);
-    pair.a.desk.hold(Held::Button(1), Phase::Down);
-    pair.a.desk.motion(9_999, 9_999);
-    pair.run(20 * MS);
-    assert_eq!(pair.b.desk.pressed(), []);
-    assert_eq!(pair.b.desk.cursor(), (x, y));
-    pair.a.desk.hold(Held::Button(1), Phase::Up);
+    // A imagem some ou para: soltar ainda vale, clicar não.
+    for sight in [Sight::Free, Sight::Frozen] {
+        pair.a.order(Order::Sight(sight));
+        pair.run(5 * MS);
+        pair.a.desk.hold(Held::Button(1), Phase::Up);
+        pair.a.desk.hold(Held::Button(1), Phase::Down);
+        pair.a.desk.motion(9_999, 9_999);
+        pair.run(20 * MS);
+        assert_eq!(pair.b.desk.pressed(), []);
+        assert_eq!(pair.b.desk.cursor(), (x, y));
+        pair.a.desk.hold(Held::Button(1), Phase::Up);
+    }
 
     // Outro monitor entra em B: a geometria muda e a imagem antiga deixa de servir.
     pair.b.desk.seen();
@@ -678,7 +680,7 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
     }];
     pair.b.desk.set_monitors(monitors.clone());
     pair.run(600 * MS);
-    pair.a.order(Order::View(view));
+    pair.a.order(Order::Sight(over));
     pair.run(5 * MS);
     pair.a.desk.hold(Held::Button(1), Phase::Down);
     pair.a.desk.hold(Held::Button(1), Phase::Up);
@@ -689,6 +691,39 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
         "clique na imagem antiga é ignorado"
     );
     monitors.clear();
+    assert!(pair.a.ended().is_none());
+}
+
+/// Mesmo com o ponteiro relativo, quem controla pode estar olhando para a imagem.
+#[test]
+fn com_a_imagem_parada_o_ponteiro_relativo_anda_mas_nao_clica() {
+    let mut pair = Pair::relative(Conditions::default());
+    let click = Held::Button(1);
+    let mouse = [
+        Seen::Held(click, Phase::Down),
+        Seen::Held(click, Phase::Up),
+        Seen::Scroll(0, 120, ScrollUnit::Notch120),
+    ];
+    let keys = [down(A), up(A)];
+    for (sight, clicks) in [
+        (Sight::Free, true),
+        (Sight::Frozen, false),
+        (Sight::Free, true),
+    ] {
+        pair.a.order(Order::Sight(sight));
+        pair.run(5 * MS);
+        let before = pair.b.desk.cursor();
+        pair.a.desk.motion(10 * 256, 0);
+        pair.a.desk.hold(click, Phase::Down);
+        pair.a.desk.hold(click, Phase::Up);
+        pair.a.desk.act(Action::Scroll(1));
+        pair.a.desk.tap(A);
+        pair.run(50 * MS);
+        let mut expected = if clicks { mouse.to_vec() } else { Vec::new() };
+        expected.extend(keys);
+        assert_eq!(pair.b.desk.seen(), expected, "{sight:?}");
+        assert_eq!(pair.b.desk.cursor().0 - before.0, 10 * 256, "{sight:?}");
+    }
     assert!(pair.a.ended().is_none());
 }
 

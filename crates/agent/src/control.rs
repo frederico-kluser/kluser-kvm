@@ -101,7 +101,7 @@ impl Control {
         match (self.stage, order) {
             (_, Order::Stop(reason)) => return Err(reason.into()),
             (_, Order::Packet(lane, bytes)) => return self.packet(now, lane, &bytes.0, out),
-            (_, Order::View(view)) => self.pointer.show(view),
+            (_, Order::Sight(sight)) => self.pointer.see(sight),
             (_, Order::Say(body @ Body::Video(_))) => self.talk.say(body, out),
             (Stage::Ready, Order::Rehearse) => {
                 if self.gate.rehearse() {
@@ -294,9 +294,9 @@ impl Control {
         self.talk.edge(edge, out);
     }
 
-    /// No modo absoluto, sem imagem válida ninguém clica às cegas. Soltar continua valendo.
+    /// Se clicar e rolar esperam por uma imagem em dia. Soltar continua valendo.
     fn blind(&self) -> bool {
-        self.mode == PointerMode::Absolute && self.pointer.spot().is_none()
+        self.pointer.is_blind(self.mode)
     }
 }
 

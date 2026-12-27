@@ -13,6 +13,7 @@ fn orders() -> Vec<Order> {
     let video = Body::Video(VideoStep::Show(Showing {
         stream: 1,
         format: Format::H264,
+        after: u32::MAX,
         area: None,
     }));
     vec![
@@ -30,12 +31,14 @@ fn orders() -> Vec<Order> {
         Order::Admit,
         Order::Packet(Lane::Motion, Bytes(vec![1; 256])),
         Order::Say(video),
-        Order::View(View {
+        Order::Sight(Sight::Free),
+        Order::Sight(Sight::Over(View {
             geometry: 3,
             monitor: 1,
             width: 800,
             height: 600,
-        }),
+        })),
+        Order::Sight(Sight::Frozen),
         Order::Alive(Beat {
             interface: 9,
             network: u32::MAX,

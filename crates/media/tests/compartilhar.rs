@@ -92,6 +92,60 @@ fn o_primeiro_quadro_se_decodifica_sozinho_e_os_pedidos_valem_uma_vez() {
     assert!(!outlet.turn().expect("vez").key);
 }
 
+fn place(x: i32) -> Option<Area> {
+    Some(Area {
+        x,
+        y: 0,
+        width: 1_920,
+        height: 1_080,
+    })
+}
+
+#[test]
+fn um_monitor_que_muda_descarta_os_quadros_do_lugar_antigo() {
+    let (sharing, outlet) = Sharing::new();
+    outlet.chosen(place(0));
+    assert_eq!(now(&sharing, true), Some(Shared::Chosen(place(0))));
+    sharing.begin();
+    outlet.turn().expect("vez").give(frame(1, true));
+    let late = outlet.turn().expect("vez");
+    // O mesmo lugar outra vez não é novidade.
+    outlet.chosen(place(0));
+    assert_eq!(now(&sharing, false), None);
+
+    // Um quadro ainda esperava a rede, e outro era comprimido.
+    outlet.chosen(place(1_920));
+    late.give(frame(2, false));
+    assert_eq!(now(&sharing, true), Some(Shared::Chosen(place(1_920))));
+    assert_eq!(now(&sharing, true), None);
+    sharing.begin();
+    // As duas vezes voltaram, e a primeira começa de novo.
+    let turns = [outlet.turn(), outlet.turn()].map(|t| t.expect("vez"));
+    assert_eq!(turns.each_ref().map(|t| t.key), [true, false]);
+    let [first, second] = turns;
+    first.give(frame(3, true));
+    second.give(frame(4, false));
+    assert_eq!(numbers(&sharing), [3, 4]);
+}
+
+#[test]
+fn os_quadros_esperam_quem_assiste_saber_do_lugar_novo() {
+    let (sharing, outlet) = Sharing::new();
+    outlet.chosen(place(0));
+    now(&sharing, true);
+    sharing.begin();
+    outlet.chosen(None);
+    assert!(waits(&outlet, 30 * MS));
+    // A resposta ao lugar anterior chega quando o monitor já mudou outra vez.
+    sharing.begin();
+    assert!(waits(&outlet, 30 * MS));
+    assert_eq!(now(&sharing, true), Some(Shared::Chosen(None)));
+    assert!(waits(&outlet, 30 * MS));
+    sharing.begin();
+    outlet.turn().expect("vez").give(frame(1, true));
+    assert_eq!(numbers(&sharing), [1]);
+}
+
 #[test]
 fn com_a_rede_parada_so_dois_quadros_esperam() {
     let (sharing, outlet) = Sharing::new();

@@ -91,6 +91,10 @@ jobs:
           cargo build --locked -p kkvm-lab-window
           cargo run --locked -p kkvm-platform-macos --example ensaio -- todos
           cargo run --locked -p kkvm-platform-macos --example ensaio -- editor
+      # A cor e a posição da imagem do outro computador, na placa de vídeo da máquina ou em software.
+      - name: Desenhar a imagem e ler de volta
+        if: "!cancelled()"
+        run: cargo test --locked -p kkvm-ui --lib -- --ignored --nocapture
       # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
       - name: Desenhar as telas
         if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"

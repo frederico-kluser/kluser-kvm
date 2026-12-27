@@ -1,9 +1,7 @@
 //! A cena só é aceita inteira, na posição e nas cores certas.
 
-use std::sync::Arc;
-
-use kkvm_lab::scene::{Clip, pixel, read};
-use kkvm_media::{Colors, Layout, Matrix, Picture};
+use kkvm_lab::scene::{Clip, picture, pixel, read};
+use kkvm_media::{Colors, Layout, Matrix};
 
 const SIZE: (u32, u32) = (640, 360);
 const NUMBER: u32 = 0x9ABC_DEF1;
@@ -49,60 +47,6 @@ fn imagem_fora_do_lugar_nao_passa() {
     }
 }
 
-/// Uma imagem da cena, como um decodificador a entregaria.
-fn picture(layout: Layout, colors: Colors) -> Picture {
-    let (width, height) = SIZE;
-    let (red, blue) = match colors.matrix {
-        Matrix::Bt601 => (0.299, 0.114),
-        Matrix::Bt709 => (0.2126, 0.0722),
-    };
-    let yuv = |x: u32, y: u32| {
-        let [r, g, b] = pixel(x, y, SIZE, NUMBER).map(f64::from);
-        let light = red * r + (1.0 - red - blue) * g + blue * b;
-        let (u, v) = (
-            (b - light) / (2.0 - 2.0 * blue),
-            (r - light) / (2.0 - 2.0 * red),
-        );
-        if colors.full {
-            [light, u + 128.0, v + 128.0]
-        } else {
-            [
-                light * 219.0 / 255.0 + 16.0,
-                u * 224.0 / 255.0 + 128.0,
-                v * 224.0 / 255.0 + 128.0,
-            ]
-        }
-        .map(|value| value.round() as u8)
-    };
-    let planes: Vec<_> = (0..layout.planes())
-        .map(|plane| {
-            let (row, rows) = layout.size(plane, width, height);
-            // Decodificadores costumam deixar uma sobra no fim de cada linha.
-            let stride = row + 24;
-            let mut bytes = vec![0xAA; stride * rows];
-            for (at, byte) in bytes.iter_mut().enumerate() {
-                let (x, y) = ((at % stride) as u32, (at / stride) as u32);
-                if x as usize >= row {
-                    continue;
-                }
-                *byte = match (layout, plane) {
-                    (_, 0) => yuv(x, y)[0],
-                    (Layout::Nv12, _) => yuv(x & !1, y * 2)[1 + x as usize % 2],
-                    (Layout::I420, _) => yuv(x * 2, y * 2)[plane],
-                };
-            }
-            (bytes, stride)
-        })
-        .collect();
-    Picture {
-        width,
-        height,
-        layout,
-        colors,
-        planes: Arc::new(planes),
-    }
-}
-
 #[test]
 fn cores_so_voltam_com_a_matriz_e_a_faixa_certas() {
     let all = [Matrix::Bt601, Matrix::Bt709]
@@ -112,7 +56,7 @@ fn cores_so_voltam_com_a_matriz_e_a_faixa_certas() {
         .into_iter()
         .flat_map(|layout| all.clone().map(move |colors| (layout, colors)))
     {
-        let mut picture = picture(layout, colors);
+        let mut picture = picture(SIZE, NUMBER, layout, colors);
         for shown in all.clone() {
             picture.colors = shown;
             let result = read(SIZE, |x, y| picture.rgb(x, y));

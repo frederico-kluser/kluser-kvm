@@ -19,7 +19,7 @@ impl Screens {
             });
         });
         parts::page(ui, |ui| {
-            news(ui, view, asks);
+            self.news(ui, view, asks);
             if view.locked {
                 ui.disable();
             }
@@ -188,6 +188,55 @@ impl Screens {
              você confirmar aqui.",
         );
     }
+
+    /// O que aconteceu desde a última vez que a pessoa olhou.
+    fn news(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        let mut closed = false;
+        if let Some(outcome) = &view.outcome {
+            let tone = match outcome.is_expected() {
+                true => Tone::Plain,
+                false => Tone::Warning,
+            };
+            closed |= parts::banner(ui, tone, &outcome.to_string());
+            // Nada continua sozinho às cegas: a pessoa pede, e a do outro lado permite outra vez.
+            let ready = !view.locked && self.is_settled(ui.ctx());
+            if outcome.lost_sight() && button(ui, Look::Plain, ready, "Controlar sem a imagem") {
+                self.want_video = false;
+                asks.push(Command::Connect {
+                    peer: outcome.peer,
+                    at: None,
+                    video: false,
+                });
+            }
+        }
+        if let Some(notice) = &view.notice {
+            let (tone, text) = match notice {
+                Notice::Problem(failure) => (Tone::Warning, failure.to_string()),
+                Notice::Paired(name) => (
+                    Tone::Good,
+                    format!("{name} está pareado com este computador."),
+                ),
+                Notice::StuckKeys => (
+                    Tone::Danger,
+                    "Uma tecla pode ter ficado pressionada aqui. Aperte e solte Shift, Ctrl, Alt e as teclas \
+                     que estavam em uso."
+                        .into(),
+                ),
+            };
+            closed |= parts::banner(ui, tone, &text);
+        }
+        if closed {
+            asks.push(Command::Dismiss);
+        }
+        if view.me.ephemeral {
+            parts::note(
+                ui,
+                Tone::Warning,
+                "O cofre de senhas do sistema não está disponível. O que for pareado agora se perde ao fechar \
+                 o programa.",
+            );
+        }
+    }
 }
 
 fn visible(ui: &mut Ui, view: &Snapshot, receiving: &Receiving, asks: &mut Asks) {
@@ -212,45 +261,6 @@ fn visible(ui: &mut Ui, view: &Snapshot, receiving: &Receiving, asks: &mut Asks)
     }
     if receiving.pairing {
         weak(ui, "Um computador novo pode pedir para parear.");
-    }
-}
-
-/// O que aconteceu desde a última vez que a pessoa olhou.
-fn news(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
-    let mut closed = false;
-    if let Some(outcome) = &view.outcome {
-        let tone = match outcome.is_expected() {
-            true => Tone::Plain,
-            false => Tone::Warning,
-        };
-        closed |= parts::banner(ui, tone, &outcome.to_string());
-    }
-    if let Some(notice) = &view.notice {
-        let (tone, text) = match notice {
-            Notice::Problem(failure) => (Tone::Warning, failure.to_string()),
-            Notice::Paired(name) => (
-                Tone::Good,
-                format!("{name} está pareado com este computador."),
-            ),
-            Notice::StuckKeys => (
-                Tone::Danger,
-                "Uma tecla pode ter ficado pressionada aqui. Aperte e solte Shift, Ctrl, Alt e as teclas que \
-                 estavam em uso."
-                    .into(),
-            ),
-        };
-        closed |= parts::banner(ui, tone, &text);
-    }
-    if closed {
-        asks.push(Command::Dismiss);
-    }
-    if view.me.ephemeral {
-        parts::note(
-            ui,
-            Tone::Warning,
-            "O cofre de senhas do sistema não está disponível. O que for pareado agora se perde ao fechar o \
-             programa.",
-        );
     }
 }
 

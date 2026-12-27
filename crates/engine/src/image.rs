@@ -8,13 +8,13 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kkvm_ipc::{Order, View};
+use kkvm_ipc::{Order, Sight, View};
 use kkvm_media::{Closer, Coded, End, Quality, Shared, Sharing, Watched, Watching};
 use kkvm_net::Wire;
 use kkvm_platform::Monitor;
 use kkvm_session::{Cause, Event as Step, Role, State, Video};
 use kkvm_transport::Pace;
-use kkvm_wire::{Area, Body, Format, Formats, Showing, VideoEnd, VideoStep};
+use kkvm_wire::{Area, Body, Format, Formats, PointerMode, Showing, VideoEnd, VideoStep};
 
 use crate::run::Core;
 use crate::session::{Incoming, Session};
@@ -30,13 +30,9 @@ const PACE: Pace = Pace {
     first: 8_000_000,
     most: 20_000_000,
 };
-/// Sem imagem em dia, o ponteiro sobre ela não anda nem clica.
-const SUSPENDED: View = View {
-    geometry: 0,
-    monitor: 0,
-    width: 0,
-    height: 0,
-};
+/// Quando os monitores de quem recebe mudam, a captura e o processo de entrada de lá notam cada um a seu tempo.
+/// Até os dois concordarem, o lugar da imagem pode ser o de outro monitor.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// A imagem de uma sessão, nos dois papéis.
 #[derive(Default)]
@@ -45,10 +41,12 @@ pub(crate) struct Image {
     asks: u16,
     work: Work,
     pub ended: Option<ImageEnd>,
-    /// Tamanho da imagem na janela, na unidade do mouse deste computador.
+    /// Tamanho da imagem na janela, em 1/256 da unidade do mouse deste computador.
     canvas: (u32, u32),
-    /// Onde o processo de entrada sabe que a imagem está.
-    placed: Option<View>,
+    /// O que o processo de entrada sabe que a pessoa vê.
+    sight: Sight,
+    /// Quando os monitores de lá mudaram pela última vez.
+    moved: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -71,6 +69,8 @@ struct Show {
     format: Format,
     stage: ImageStage,
     area: Option<Area>,
+    /// Quantas vezes quem controla ainda precisa dizer que sabe do lugar.
+    unanswered: u32,
     /// Cabe mais um quadro na conexão.
     room: bool,
 }
@@ -81,6 +81,13 @@ struct Watch {
     stage: ImageStage,
     area: Option<Area>,
     since: Instant,
+}
+
+/// Se uma imagem tem a forma deste monitor. Os lados dela são pares, então cada um pode ter perdido até dois
+/// pixels. Uma forma diferente é de outro monitor, ou deste antes de girar.
+fn has_shape_of((width, height): (u32, u32), area: Area) -> bool {
+    let [w, h, wide, high] = [width, height, area.width, area.height].map(i64::from);
+    (w * high - h * wide).abs() <= 2 * (wide + high)
 }
 
 impl Image {
@@ -135,10 +142,15 @@ impl Image {
     }
 
     /// Um quadro chegou do par.
-    pub fn push(&self, frame: Coded, contiguous: bool) {
+    pub fn push(&self, frame: Coded, time: u32, contiguous: bool) {
         if let Work::Watching(watch) = &self.work {
-            watch.watching.push(frame, contiguous);
+            watch.watching.push(frame, time, contiguous);
         }
+    }
+
+    /// Os monitores do par mudaram.
+    pub fn unsettle(&mut self) {
+        self.moved = Some(Instant::now());
     }
 
     /// Quem assiste perdeu um quadro.
@@ -179,6 +191,11 @@ impl Session {
                 _ => None,
             },
             monitor: self.shown_monitor(),
+            held: match self.image.sight {
+                Sight::Free => self.mode == PointerMode::Absolute,
+                Sight::Over(_) => false,
+                Sight::Frozen => true,
+            },
             ended: self.image.ended,
         }
     }
@@ -198,8 +215,15 @@ impl Session {
 
     /// Onde a imagem está, se um clique nela tem lugar certo para cair.
     fn canvas(&self) -> Option<View> {
+        let Work::Watching(watch) = &self.image.work else {
+            return None;
+        };
         let (width, height) = self.image.canvas;
-        let usable = self.image.stage() == ImageStage::Live && width > 0 && height > 0;
+        let settled = self.image.moved.is_none_or(|at| at.elapsed() >= SETTLE);
+        let (area, shown) = (watch.area?, watch.watching.last()?);
+        // A imagem na janela ainda pode ser de antes de o monitor mudar de lugar ou de tamanho.
+        let current = shown.current && has_shape_of(shown.size, area);
+        let usable = width > 0 && height > 0 && settled && current;
         let monitor = self.shown_monitor().filter(|_| usable)?;
         Some(View {
             geometry: self.monitors.0,
@@ -209,18 +233,29 @@ impl Session {
         })
     }
 
-    /// Se o ponteiro pode andar sobre a imagem.
-    pub(crate) fn can_point(&self) -> bool {
-        self.role == Role::Controller && self.canvas().is_some()
+    /// O que a pessoa daqui vê da tela do par.
+    fn sight(&self) -> Sight {
+        match self.image.stage() {
+            ImageStage::Stalled => Sight::Frozen,
+            ImageStage::Live => self.canvas().map_or(Sight::Free, Sight::Over),
+            ImageStage::Off | ImageStage::Choosing | ImageStage::Opening => Sight::Free,
+        }
     }
 
-    /// Diz ao processo de entrada onde a imagem está agora.
-    pub(crate) fn place_pointer(&mut self) {
-        let view = self.canvas();
-        if self.role == Role::Controller && self.image.placed != view {
-            self.image.placed = view;
-            self.order(Order::View(view.unwrap_or(SUSPENDED)));
+    /// Se o ponteiro pode andar sobre a imagem, como o processo de entrada já sabe.
+    pub(crate) fn can_point(&self) -> bool {
+        matches!(self.image.sight, Sight::Over(_))
+    }
+
+    /// Diz ao processo de entrada o que a pessoa vê agora. Devolve se mudou.
+    pub(crate) fn look(&mut self) -> bool {
+        let sight = self.sight();
+        let changed = self.role == Role::Controller && self.image.sight != sight;
+        if changed {
+            self.image.sight = sight;
+            self.order(Order::Sight(sight));
         }
+        changed
     }
 }
 
@@ -256,7 +291,7 @@ impl Core {
     pub(crate) fn resize_image(&mut self, width: u32, height: u32) {
         if let Some(session) = &mut self.session {
             session.image.canvas = (width, height);
-            session.place_pointer();
+            self.dirty |= session.look();
         }
     }
 }
@@ -335,6 +370,7 @@ impl Core {
             format,
             stage: ImageStage::Choosing,
             area: None,
+            unanswered: 0,
             room: true,
         });
     }
@@ -356,7 +392,7 @@ impl Core {
         }
     }
 
-    /// A pessoa daqui escolheu o monitor, ou ele mudou de lugar.
+    /// A pessoa daqui escolheu o monitor, ou ele mudou. Os quadros esperam até o par saber.
     fn show_image(&mut self, area: Option<Area>) {
         let Some(session) = &mut self.session else {
             return;
@@ -368,6 +404,7 @@ impl Core {
         let format = show.format;
         let area = area.filter(|a| a.is_valid());
         show.area = area;
+        show.unanswered += 1;
         if show.stage == ImageStage::Choosing {
             show.stage = ImageStage::Opening;
             let wire = session.wire.as_mut();
@@ -378,35 +415,41 @@ impl Core {
         session.say(VideoStep::Show(Showing {
             stream,
             format,
+            after: session.wire.as_ref().map_or(0, Wire::last_shown),
             area,
         }));
         self.dirty = true;
         self.admit();
     }
 
-    /// Quem controla está pronto para os quadros.
+    /// Quem controla já sabe onde a imagem fica, e está pronto para os quadros.
     fn begin_image(&mut self) {
         let Some(session) = &mut self.session else {
             return;
         };
         let epoch = session.epoch;
-        match &mut session.image.work {
-            Work::Showing(show) if show.stage == ImageStage::Opening => {
-                show.stage = ImageStage::Live;
-                show.sharing.begin();
-            }
-            // Ninguém fica pronto duas vezes, nem para o que ainda não foi escolhido.
+        let show = match &mut session.image.work {
+            Work::Showing(show) if show.unanswered > 0 => show,
+            // Uma resposta a mais, ou ao que ainda não foi escolhido.
             _ => return self.stop(Cause::Protocol, None),
+        };
+        show.unanswered -= 1;
+        if show.unanswered == 0 {
+            show.sharing.begin();
         }
-        self.drive(&[Step::VideoStarted { epoch }]);
-        self.dirty = true;
+        if show.stage == ImageStage::Opening {
+            show.stage = ImageStage::Live;
+            self.drive(&[Step::VideoStarted { epoch }]);
+            self.dirty = true;
+        }
     }
 
-    /// Quem recebe escolheu o que mostrar, ou o monitor mudou de lugar.
+    /// Quem recebe escolheu o que mostrar, ou o monitor mudou de lugar ou de tamanho.
     fn watch_image(&mut self, showing: Showing) {
         let Showing {
             stream,
             format,
+            after,
             area,
         } = showing;
         let Some(session) = &mut self.session else {
@@ -418,7 +461,9 @@ impl Core {
                 return self.stop(Cause::Protocol, None);
             }
             watch.area = area;
-            return session.place_pointer();
+            watch.watching.moved(after);
+            session.look();
+            return session.say(VideoStep::Ready { stream });
         }
         // Só vale um formato que estava no pedido.
         if !self.decodes.contains(&format) {
@@ -431,6 +476,7 @@ impl Core {
         };
         let notify = Arc::clone(&self.notify);
         let (watching, reel) = Watching::new(move || notify());
+        watching.moved(after);
         studio.watch(format, reel);
         session.image.work = Work::Watching(Watch {
             watching,
@@ -467,14 +513,12 @@ impl Core {
         let stage = match watch.watching.last() {
             None if watch.since.elapsed() > FIRST => return self.image_over(ImageEnd::Late),
             None => ImageStage::Opening,
-            Some(at) if at.elapsed() > STALE => ImageStage::Stalled,
+            Some(shown) if shown.at.elapsed() > STALE => ImageStage::Stalled,
             Some(_) => ImageStage::Live,
         };
-        if stage != watch.stage {
-            watch.stage = stage;
-            session.place_pointer();
-            self.dirty = true;
-        }
+        let changed = std::mem::replace(&mut watch.stage, stage) != stage;
+        // A primeira imagem do lugar novo também muda o que o ponteiro pode fazer.
+        self.dirty |= session.look() | changed;
     }
 
     /// A imagem acabou, ou não vai haver. A máquina diz se o controle continua sem ela.
@@ -502,7 +546,7 @@ impl Core {
         }
         session.image.ended = Some(end);
         session.image.close(session.wire.as_mut());
-        session.place_pointer();
+        session.look();
         self.dirty = true;
         self.drive(&[match why {
             VideoEnd::Failed => Step::VideoFailed { epoch },

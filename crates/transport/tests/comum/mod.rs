@@ -68,13 +68,25 @@ impl End {
 
     /// Quadros recebidos até agora, e se cada um segue o anterior.
     pub fn images(&mut self) -> Vec<(Duration, Coded, bool)> {
+        let images = self.timed_images().into_iter();
+        images
+            .map(|(at, _, frame, contiguous)| (at, frame, contiguous))
+            .collect()
+    }
+
+    /// O mesmo, com o tempo de cada um na trilha.
+    pub fn timed_images(&mut self) -> Vec<(Duration, u32, Coded, bool)> {
         let (images, rest) = std::mem::take(&mut self.log)
             .into_iter()
-            .partition(|(_, e)| matches!(e, LinkEvent::Image(..)));
+            .partition(|(_, e)| matches!(e, LinkEvent::Image { .. }));
         self.log = rest;
         let images: Vec<_> = images;
         let image = |(at, event)| match event {
-            LinkEvent::Image(frame, contiguous) => Some((at, frame, contiguous)),
+            LinkEvent::Image {
+                frame,
+                time,
+                contiguous,
+            } => Some((at, time, frame, contiguous)),
             _ => None,
         };
         images.into_iter().filter_map(image).collect()
