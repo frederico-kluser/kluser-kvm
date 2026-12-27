@@ -19,6 +19,12 @@ kkvm-input-flow = { path = "crates/input-flow" }
 kkvm-guard = { path = "crates/guard" }
 kkvm-receiver = { path = "crates/receiver" }
 kkvm-platform = { path = "crates/platform" }
+kkvm-identity = { path = "crates/identity" }
+kkvm-pairing = { path = "crates/pairing" }
+kkvm-signaling-protocol = { path = "crates/signaling-protocol" }
+
+minicbor = { version = "2.3", features = ["alloc", "derive"] }
+sha2 = "0.11"
 
 proptest = { version = "1.12", default-features = false, features = ["std", "bit-set"] }
 
@@ -43,3 +49,7 @@ debug = "line-tables-only"
 
 [profile.test]
 debug = "line-tables-only"
+
+# Sem otimização, a curva elíptica domina o tempo dos testes.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3

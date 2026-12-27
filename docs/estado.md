@@ -12,7 +12,8 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Tecla de saída e supervisão | comprovado em simulação | `crates/guard/tests` |
 | Soltura garantida e falha unilateral | comprovado em simulação | `crates/receiver/tests` |
 | Adaptadores de macOS, Windows, Wayland e X11 | pendente | |
-| Identidade, pareamento e negociação | pendente | |
+| Identidade, pareamento e negociação assinada | comprovado em simulação | `crates/{identity,pairing,signaling-protocol}/tests`, `fixtures/signaling` |
+| Cofre de senhas de cada sistema | pendente | ensaio em `crates/identity/examples/cofre.rs` |
 | Transporte, descoberta e modo somente LAN | pendente | |
 | Interface | pendente | |
 | Sinalizador e modo online | pendente | |
