@@ -99,9 +99,11 @@ fn parear_comparando_o_numero() {
     room.click(A, "É igual");
     room.sees(A, "Sala está pareado com este computador.");
     room.sees(B, "Mesa está pareado com este computador.");
-    // O par novo já pode ser usado.
-    room.click(B, "Ficar visível por 2 minutos");
+    // O par novo já pode ser usado, sem abrir a recepção outra vez.
     room.sees(B, "Visível como");
+    room.sees(A, "Pronto para receber");
+    room.click(A, "Controlar: Sala");
+    room.sees(B, "Mesa quer usar este computador");
 }
 
 #[test]

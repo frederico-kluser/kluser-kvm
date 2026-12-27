@@ -71,13 +71,18 @@ pub(crate) fn button_for(ui: &mut Ui, look: Look, enabled: bool, text: &str, who
 
 fn draw(ui: &mut Ui, look: Look, enabled: bool, text: &str) -> Response {
     let colors = palette(ui);
-    let colored = |fill, ink| Button::new(RichText::new(text).color(ink).strong()).fill(fill);
-    let button = match look {
-        Look::Primary => colored(colors.accent, colors.on_accent),
-        Look::Danger => colored(colors.danger, colors.on_danger),
-        Look::Plain => Button::new(text),
+    let (fill, ink) = match look {
+        Look::Primary => (colors.accent, colors.on_accent),
+        Look::Danger => (colors.danger, colors.on_danger),
+        Look::Plain => return ui.add_enabled(enabled, Button::new(text)),
     };
-    ui.add_enabled(enabled, button.min_size(vec2(0.0, 36.0)))
+    let button = Button::new(RichText::new(text).color(ink)).fill(fill);
+    let shown = ui.scope(|ui| {
+        // A cor já separa este botão do fundo. O contorno fica para mostrar onde o teclado está.
+        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+        ui.add_enabled(enabled, button)
+    });
+    shown.inner
 }
 
 pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -153,7 +158,9 @@ pub(crate) fn beside<R>(
     let layout = Layout::right_to_left(Align::Min);
     let row = vec2(ui.available_width(), 0.0);
     let shown = ui.allocate_ui_with_layout(row, layout, |ui| {
-        let result = action(ui);
+        // O alinhamento da linha vale também para o texto dentro de um botão.
+        let middle = Layout::right_to_left(Align::Center);
+        let result = ui.with_layout(middle, action).inner;
         ui.with_layout(Layout::top_down(Align::Min), text);
         result
     });
