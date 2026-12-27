@@ -7,7 +7,8 @@ pub struct Released {
     pub released: u32,
     /// Teclas mantidas porque a pessoa daqui as está segurando.
     pub kept: u32,
-    /// Solturas que o sistema recusou. A interface avisa quando não é zero.
+    /// Teclas e botões que o sistema se recusou a soltar e que continuam registrados. A interface
+    /// avisa quando não é zero.
     pub failed: u32,
 }
 
@@ -16,6 +17,7 @@ pub struct Released {
 const CAPACITY: usize = 64;
 
 /// Conjunto em ordem de pressão, sem alocação.
+#[derive(Clone)]
 pub(crate) struct HeldSet {
     items: [Option<Held>; CAPACITY],
     len: usize,
@@ -72,8 +74,8 @@ impl HeldSet {
         true
     }
 
-    pub(crate) fn pop(&mut self) -> Option<Held> {
-        self.len = self.len.checked_sub(1)?;
-        self.items[self.len].take()
+    /// Do último pressionado ao primeiro.
+    pub(crate) fn newest_first(&self) -> impl Iterator<Item = Held> {
+        self.items[..self.len].iter().rev().flatten().copied()
     }
 }

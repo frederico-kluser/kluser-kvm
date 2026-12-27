@@ -10,6 +10,7 @@ mod sys;
 mod tests;
 
 use kkvm_platform::{Cancel, Capture, DeviceError, Diagnosis, Injector, LocalWatch, Platform};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -55,4 +56,12 @@ pub fn run(body: impl FnOnce(Box<dyn Platform>) -> i32 + Send + 'static) -> i32 
     // SAFETY: só muda este processo. Se ele já tiver escolhido, a chamada devolve erro e nada muda.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     body(Box::new(Windows))
+}
+
+/// Derruba este processo na hora, e com ele os ganchos. Um encerramento comum avisaria antes cada biblioteca
+/// carregada, com a entrada ainda capturada.
+pub fn end_process() -> ! {
+    // SAFETY: o pseudoidentificador deste processo vale sempre.
+    unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::abort()
 }

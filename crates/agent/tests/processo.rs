@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use kkvm_ipc::{Beat, Ending, Event, Frames, Opening, Order, Rehearsal, frame};
 use kkvm_lab::Desk;
-use kkvm_platform::{Availability, DeviceError, Function, Held, KeyUsage, Phase};
+use kkvm_platform::{Availability, DeviceError, Function, Held, InjectError, KeyUsage, Phase};
 use kkvm_session::Role;
 use kkvm_wire::{PointerMode, StopReason};
 
@@ -278,6 +278,36 @@ fn processo_novo_solta_o_que_outro_deixou() {
     let end = agent.ended();
     assert_eq!((end.released, end.kept, end.failed), (2, 0, 0));
     assert_eq!(agent.desk.pressed(), []);
+    agent.exits();
+}
+
+#[test]
+fn soltura_recusada_e_tentada_ate_dar_certo() {
+    let held = vec![Held::Key(A)];
+    let stuck = || {
+        let desk = Desk::new();
+        let mut hands = desk.platform().injector(&Default::default()).expect("mãos");
+        hands.key(A, Phase::Down, false).expect("tecla");
+        drop(hands);
+        desk.fail_injection(Some(InjectError::Rejected));
+        let (agent, _packets) = Agent::start(desk);
+        agent.order(Order::Release(held.clone()));
+        std::thread::sleep(700 * MS);
+        assert_eq!(agent.desk.pressed(), held);
+        assert!(agent.events.try_recv().is_err(), "desistiu cedo");
+        agent
+    };
+    let mut agent = stuck();
+    agent.desk.fail_injection(None);
+    let end = agent.ended();
+    assert_eq!((end.released, end.kept, end.failed), (1, 0, 0));
+    assert_eq!(agent.desk.pressed(), []);
+    agent.exits();
+
+    let mut agent = stuck();
+    agent.close_pipe();
+    let end = agent.ended();
+    assert_eq!((end.released, end.kept, end.failed), (0, 0, 1));
     agent.exits();
 }
 

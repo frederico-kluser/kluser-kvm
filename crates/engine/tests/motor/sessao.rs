@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use crate::bancada::{
     A, BOTH, EXIT, INPUT, SHIFT, Side, arm, ask, ask_with_image, begin, connect, controlling,
-    group, paired, press, rehearse, release, until,
+    group, paired, press, rehearse, release, steady, until,
 };
 use kkvm_engine::{Command, Failure, Notice, Snapshot, Stage, Standing};
 use kkvm_ipc::{Ending, Rehearsal};
 use kkvm_lan_signaling::LanError;
-use kkvm_platform::{DeviceError, Function, Held, Phase};
+use kkvm_platform::{DeviceError, Function, Held, InjectError, Phase};
 use kkvm_session::{Cause, Limits, Role};
 use kkvm_signaling_protocol::RefusalReason;
 use kkvm_wire::{PointerMode, StopReason};
@@ -235,6 +235,26 @@ fn o_processo_de_quem_recebe_morre_com_uma_tecla_pressionada() {
 }
 
 #[test]
+fn soltura_recusada_e_refeita_quando_o_sistema_deixa() {
+    let [a, b] = controlling();
+    a.desk.hold(Held::Key(SHIFT), Phase::Down);
+    b.wait_seen(&[press(SHIFT)]);
+    // Uma janela de administrador passou para a frente.
+    b.desk.fail_injection(Some(InjectError::Rejected));
+    a.desk.tap(EXIT);
+    let there = b.wait_end();
+    assert!(there.is_expected(), "{there:?}");
+    b.wait("o aviso", |v| v.notice == Some(Notice::StuckKeys));
+    assert_eq!(b.desk.pressed(), [Held::Key(SHIFT)]);
+    b.desk.fail_injection(None);
+    b.wait_seen(&[release(SHIFT)]);
+    b.wait("o fim do aviso", |v| v.notice.is_none());
+    a.wait_end();
+    a.desk.hold(Held::Key(SHIFT), Phase::Up);
+    both_free(&a, &b);
+}
+
+#[test]
 fn o_processo_de_quem_controla_morre() {
     let [a, b] = controlling();
     a.desk.hold(Held::Key(SHIFT), Phase::Down);
@@ -421,22 +441,24 @@ fn o_endereco_digitado_sai_da_lista_quando_o_outro_para_de_receber() {
 
 #[test]
 fn o_aviso_escondido_encerra_a_recepcao() {
-    let [a, b] = controlling();
-    let window = |visible| {
-        b.ask(Command::Window {
-            // Quem recebe usa outras janelas à vontade.
-            focused: false,
-            visible,
-        });
-    };
-    // “Mostrar a área de trabalho” minimiza, e o programa se restaura.
-    window(false);
-    std::thread::sleep(Duration::from_millis(500));
-    window(true);
-    std::thread::sleep(Duration::from_millis(3_500));
-    a.wait_stage(Stage::Active);
-    window(false);
-    assert_eq!(b.wait_end().failure, Some(Failure::WarningHidden));
-    assert_eq!(a.wait_end().cause, Cause::PeerStop);
-    both_free(&a, &b);
+    steady(|| {
+        let [a, b] = controlling();
+        let window = |visible| {
+            b.ask(Command::Window {
+                // Quem recebe usa outras janelas à vontade.
+                focused: false,
+                visible,
+            });
+        };
+        // “Mostrar a área de trabalho” minimiza, e o programa se restaura.
+        window(false);
+        std::thread::sleep(Duration::from_millis(500));
+        window(true);
+        std::thread::sleep(Duration::from_millis(3_500));
+        a.wait_stage(Stage::Active);
+        window(false);
+        assert_eq!(b.wait_end().failure, Some(Failure::WarningHidden));
+        assert_eq!(a.wait_end().cause, Cause::PeerStop);
+        both_free(&a, &b);
+    });
 }
