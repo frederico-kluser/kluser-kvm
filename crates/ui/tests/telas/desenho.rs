@@ -361,7 +361,10 @@ fn inks(stand: &Stand) -> Vec<(String, Color32, Color32)> {
         }
     }
     let mut shapes = Vec::new();
-    for ClippedShape { clip_rect, shape } in &stand.output().shapes {
+    for ClippedShape {
+        clip_rect, shape, ..
+    } in &stand.output().shapes
+    {
         flatten(*clip_rect, shape, &mut shapes);
     }
     let mut inks = Vec::new();
