@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufReader, ErrorKind};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -21,13 +21,13 @@ struct Side {
     child: Child,
     asks: ChildStdin,
     answers: BufReader<ChildStdout>,
-    processes: Receiver<TcpStream>,
+    processes: Receiver<Hands>,
 }
 
 /// Teclado, mouse e aplicativos enquanto um processo de entrada vive.
 struct Hands {
     asks: TcpStream,
-    answers: BufReader<TcpStream>,
+    answers: Receiver<FromHands>,
 }
 
 impl Side {
@@ -44,7 +44,7 @@ impl Side {
         let (send, processes) = channel();
         std::thread::spawn(move || {
             for process in bench.incoming().flatten() {
-                if send.send(process).is_err() {
+                if send.send(Hands::new(process)).is_err() {
                     return;
                 }
             }
@@ -89,11 +89,7 @@ impl Side {
         while let Ok(newer) = self.processes.try_recv() {
             last = newer;
         }
-        last.set_read_timeout(Some(PATIENCE)).expect("prazo");
-        Hands {
-            answers: BufReader::new(last.try_clone().expect("conversa")),
-            asks: last,
-        }
+        last
     }
 
     /// Fecha o aviso de como a sessão terminou.
@@ -119,10 +115,29 @@ impl Drop for Side {
 }
 
 impl Hands {
+    /// O processo termina quando a bancada ouve a última mensagem dele, e por isso há sempre alguém ouvindo.
+    fn new(process: TcpStream) -> Self {
+        let mut input = BufReader::new(process.try_clone().expect("conversa"));
+        let (send, answers) = channel();
+        std::thread::spawn(move || {
+            while let Ok(Some(message)) = hear(&mut input) {
+                let over = matches!(message, FromHands::Over { .. });
+                if send.send(message).is_err() || over {
+                    break;
+                }
+            }
+            let _ = input.get_ref().shutdown(Shutdown::Both);
+        });
+        Self {
+            asks: process,
+            answers,
+        }
+    }
+
     fn ask(&mut self, ask: ToHands) {
         say(&self.asks, &ask).expect("processo de entrada");
-        match hear(&mut self.answers).expect("processo de entrada") {
-            Some(FromHands::Done) => {}
+        match self.answers.recv_timeout(PATIENCE) {
+            Ok(FromHands::Done) => {}
             other => panic!("{ask:?}: {other:?}"),
         }
     }
@@ -137,15 +152,15 @@ impl Hands {
     }
 
     /// Espera o processo terminar e devolve o que os aplicativos receberam. Nada pode ficar pressionado.
-    fn over(mut self) -> Vec<Edge> {
+    fn over(self) -> Vec<Edge> {
         loop {
-            match hear(&mut self.answers).expect("processo de entrada") {
-                Some(FromHands::Done) => {}
-                Some(FromHands::Over { edges, pressed }) => {
+            match self.answers.recv_timeout(PATIENCE) {
+                Ok(FromHands::Done) => {}
+                Ok(FromHands::Over { edges, pressed }) => {
                     assert_eq!(pressed, 0, "ficou algo pressionado: {edges:?}");
                     return edges;
                 }
-                None => panic!("o processo de entrada terminou sem contar o que viu"),
+                Err(why) => panic!("o processo de entrada não contou o que viu: {why}"),
             }
         }
     }
