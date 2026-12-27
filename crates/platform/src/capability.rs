@@ -127,6 +127,8 @@ pub enum Limitation {
     SharedX11Trust,
     /// Teclas de mídia dependem do teclado e da camada Fn.
     MediaKeys,
+    /// Quem recebe não consegue observar a tecla de parada: só o botão da janela encerra.
+    StopByButton,
 }
 
 impl Limitation {
@@ -152,6 +154,9 @@ impl Limitation {
                 "No X11, outros programas abertos podem observar o teclado e o mouse."
             }
             Self::MediaKeys => "Teclas de mídia dependem do modelo do teclado e da tecla Fn.",
+            Self::StopByButton => {
+                "Aqui a tecla de parada não chega ao programa. Para encerrar, use o botão da janela."
+            }
         }
     }
 }

@@ -7,12 +7,14 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+mod desk;
 mod load;
 mod net;
 mod report;
 mod stats;
 
 pub use clock::{Calibration, Exchange, Verdict};
+pub use desk::{Desk, Seen};
 pub use load::{Action, Load, Profile};
 pub use net::{Conditions, Net};
 pub use report::{Line, Report};

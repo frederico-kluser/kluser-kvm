@@ -57,6 +57,23 @@ pub enum Position {
     },
 }
 
+impl Position {
+    fn start(mode: PointerMode) -> Self {
+        match mode {
+            PointerMode::Relative => Self::Relative {
+                total_x: 0,
+                total_y: 0,
+            },
+            PointerMode::Absolute => Self::Absolute {
+                geometry: 0,
+                monitor: 0,
+                x: 0,
+                y: 0,
+            },
+        }
+    }
+}
+
 /// Lado que envia: numera transições, agrega movimento e repete a última amostra até confirmar.
 #[derive(Clone, Debug)]
 pub struct Outbound {
@@ -84,22 +101,10 @@ struct Unconfirmed {
 impl Outbound {
     /// Começa uma geração com tudo neutro.
     pub fn new(generation: u32, mode: PointerMode, policy: SendPolicy) -> Self {
-        let position = match mode {
-            PointerMode::Relative => Position::Relative {
-                total_x: 0,
-                total_y: 0,
-            },
-            PointerMode::Absolute => Position::Absolute {
-                geometry: 0,
-                monitor: 0,
-                x: 0,
-                y: 0,
-            },
-        };
         Self {
             generation,
             policy,
-            position,
+            position: Position::start(mode),
             dirty: false,
             input_seq: 0,
             motion_seq: 0,
@@ -108,6 +113,11 @@ impl Outbound {
             last_sent_at: None,
             unconfirmed: None,
         }
+    }
+
+    /// Escolhe o modo do ponteiro. Só vale antes da primeira transição e do primeiro movimento.
+    pub fn set_mode(&mut self, mode: PointerMode) {
+        self.position = Position::start(mode);
     }
 
     /// Soma um deslocamento em 1/256 de pixel. Sem efeito no modo absoluto.
