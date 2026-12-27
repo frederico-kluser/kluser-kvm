@@ -44,7 +44,7 @@ const SERVICE: &CStr = c"IOHIDSystem";
 
 /// Um teclado e um mouse que não existem.
 #[derive(Clone, Copy)]
-pub struct Hardware(u32);
+pub struct Hardware(pub u32);
 
 impl Hardware {
     pub fn open() -> Self {

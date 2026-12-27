@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         .args(["--all-targets", "--", "-D", "warnings"])
         .status();
     println!("=== clippy no macOS: {lint:?}");
+    run("x-trava");
     let fingers = Command::new(examples.join("ensaio"))
         .arg("x-dedos")
         .env("KKVM_ENSAIO_SEGUIDO", "1")

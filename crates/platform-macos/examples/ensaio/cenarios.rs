@@ -30,7 +30,8 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 17] = [
+const OTHERS: [(&str, Scenario); 18] = [
+    ("x-trava", crate::provisorio::trava),
     ("x-caps", crate::provisorio::caps),
     ("x-janelas", crate::provisorio::janelas),
     ("x-dedos", crate::provisorio::dedos),
@@ -125,11 +126,14 @@ const fn key(usage: u16) -> KeyUsage {
 
 const A: (KeyUsage, u16) = (key(0x04), 0x00);
 const B: (KeyUsage, u16) = (key(0x05), 0x0B);
+const C: KeyUsage = key(0x06);
 pub const D: (KeyUsage, u16) = (key(0x07), 0x02);
 pub const F8: (KeyUsage, u16) = (key(0x41), 0x64);
 const F9: (KeyUsage, u16) = (key(0x42), 0x65);
 const SHIFT: (KeyUsage, u16) = (key(0xE1), 0x38);
 pub const CAPS: KeyUsage = key(0x39);
+/// A trava ligada, nas flags do sistema.
+const LOCK: u64 = 0x1_0000;
 pub const COMMAND: (KeyUsage, u16) = (key(0xE3), 0x37);
 pub const TAB: (KeyUsage, u16) = (key(0x2B), 0x30);
 pub const SPACE: (KeyUsage, u16) = (key(0x2C), 0x31);
@@ -742,13 +746,27 @@ fn aplicacao(platform: Box<dyn Platform>) {
     );
     println!("teclas: maiúscula, repetição e solturas observadas; o estado físico não mudou");
     let mark = lab.mark();
-    for key in [CAPS, A.0, CAPS, B.0] {
-        keys(&mut *inject, &[(key, Down, false), (key, Up, false)]);
+    let locked = || CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0 & LOCK != 0;
+    assert!(!locked(), "desligue o Caps Lock antes do ensaio");
+    let mut tap = |key| keys(&mut *inject, &[(key, Down, false), (key, Up, false)]);
+    for (key, on) in [(A.0, true), (B.0, false)] {
+        tap(CAPS);
+        tap(key);
+        until("a trava de Caps Lock", || locked() == on);
     }
-    lab.expect(mark, "tecla KeyB sobe");
-    lab.expect(mark, r#"tecla KeyA desce 0 "A""#);
-    lab.expect(mark, r#"tecla KeyB desce 0 "b""#);
-    println!("Caps Lock: a trava ligou e desligou");
+    // Dois toques sem pausa se desfazem.
+    [CAPS, CAPS, C].into_iter().for_each(&mut tap);
+    lab.expect(mark, "tecla KeyC sobe");
+    for letter in [
+        r#"KeyA desce 0 "A""#,
+        r#"KeyB desce 0 "b""#,
+        r#"KeyC desce 0 "c""#,
+    ] {
+        lab.expect(mark, &format!("tecla {letter}"));
+    }
+    sleep(Duration::from_millis(500));
+    assert!(!locked(), "a trava ficou ligada");
+    println!("Caps Lock: a trava ligou, desligou, e dois toques seguidos se desfizeram");
 
     lab.check_front();
     let monitors = inject.monitors();

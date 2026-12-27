@@ -13,6 +13,7 @@ use objc2_core_graphics::{
     CGDisplaySetDisplayMode, CGEvent, CGEventSource, CGEventSourceStateID, CGMainDisplayID,
     CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
+use objc2_io_kit::{IOHIDGetModifierLockState, IOHIDSetModifierLockState, kIOHIDCapsLockState};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -97,6 +98,64 @@ pub fn custo(_: Box<dyn Platform>) {
         std::hint::black_box(CGSessionCopyCurrentDictionary());
     }
     println!("sessão: {:?}", start.elapsed() / 2_000);
+}
+
+/// Quanto a leitura da trava demora a acompanhar uma troca.
+pub fn trava(_: Box<dyn Platform>) {
+    let connection = Hardware::open().0;
+    let selector = kIOHIDCapsLockState as i32;
+    let get = || {
+        let mut on = false;
+        // SAFETY: a conexão está aberta e o destino é nosso.
+        let status = unsafe { IOHIDGetModifierLockState(connection, selector, &mut on) };
+        assert_eq!(status, 0);
+        on
+    };
+    let set = |on| assert_eq!(IOHIDSetModifierLockState(connection, selector, on), 0);
+    let flag = |state| CGEventSource::flags_state(state).0 & 0x1_0000 != 0;
+    let before = get();
+    println!("antes: {before}");
+    for turn in 0..12 {
+        let want = !get();
+        let start = Instant::now();
+        set(want);
+        let asked = start.elapsed();
+        let mut seen: [Option<Duration>; 3] = [None; 3];
+        while start.elapsed() < Duration::from_secs(1) && seen.contains(&None) {
+            let now = [
+                get(),
+                flag(CGEventSourceStateID::HIDSystemState),
+                flag(CGEventSourceStateID::CombinedSessionState),
+            ];
+            for (seen, now) in seen.iter_mut().zip(now) {
+                if now == want {
+                    seen.get_or_insert(start.elapsed());
+                }
+            }
+        }
+        println!("{want}: pedido em {asked:?}; IOKit, físico e sessão viram em {seen:?}");
+        sleep(Duration::from_millis(if turn < 6 { 300 } else { 5 }));
+    }
+    for gap in [0, 1, 5, 20, 100] {
+        sleep(Duration::from_millis(400));
+        let base = get();
+        let start = Instant::now();
+        set(!base);
+        sleep(Duration::from_millis(gap));
+        set(base);
+        let (mut last, mut changes) = (base, Vec::new());
+        while start.elapsed() < Duration::from_millis(700) {
+            let now = get();
+            if now != last {
+                changes.push((now, start.elapsed()));
+                last = now;
+            }
+        }
+        println!("ida e volta com {gap} ms: era {base}, ficou {last}; leituras: {changes:?}");
+    }
+    set(before);
+    sleep(Duration::from_millis(300));
+    println!("no fim: {}", get());
 }
 
 /// O segundo caminho da tecla de saída com Caps Lock ligado.
