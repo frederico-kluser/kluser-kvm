@@ -90,7 +90,7 @@ jobs:
       # A cor e a posição da imagem do outro computador, na placa de vídeo da máquina ou em software.
       - name: Desenhar a imagem e ler de volta
         if: "!cancelled()"
-        run: cargo test --locked -p kkvm-ui --lib -- --ignored
+        run: cargo test --locked -p kkvm-ui --lib -- --ignored --nocapture
       # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
       - name: Desenhar as telas
         if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"

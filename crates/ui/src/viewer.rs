@@ -481,6 +481,7 @@ mod tests {
         state.target_format = target;
         state.renderer = Arc::new(RwLock::new(renderer));
         install_viewer(&state);
+        println!("Quem desenha: {:?}", state.adapter.get_info());
         let show = |ui: &mut Ui, (viewer, screen, within): &mut (Viewer, Screen, Rect)| {
             viewer.show(ui.painter(), screen, *within, 1.0);
             viewer.settle();
