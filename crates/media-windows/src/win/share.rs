@@ -13,6 +13,7 @@ use super::capture::{Capture, Handle, News, Shot, Source};
 use super::converter::{Converter, Plan, extent};
 use super::encoder::{Compressor, system_encoder};
 use super::gpu::{Gpu, Size};
+use super::library::Apartment;
 use super::media::Media;
 use super::monitors;
 use super::pace::Pace;
@@ -117,6 +118,8 @@ pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
     if monitors::list().is_empty() {
         return Err(End::NoMonitor);
     }
+    // O item pertence à fila do seletor. Não a destruir entre a escolha e o último quadro.
+    let _com = Apartment::enter().map_err(|e| end_of(&e))?;
     present(picker::pick(line)?, Gpu::open, outlet, line)
 }
 

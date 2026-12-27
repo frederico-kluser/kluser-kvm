@@ -158,6 +158,61 @@ fn abrir_e_fechar_nao_deixa_nada() {
     assert!(pairs.any(|(early, late)| late.memory < early.memory + (16 << 20)));
 }
 
+/// Separar o que acontece antes da escolha. Conta apenas os recursos deste
+/// processo, inclusive os que as bibliotecas do sistema abrem por conta dele.
+#[test]
+fn abrir_e_fechar_o_seletor_componentes() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open(
+        "Ensaio das sobras",
+        Area {
+            x: 60,
+            y: 80,
+            width: 640,
+            height: 360,
+        },
+    );
+    let count = |label: &str, step: &dyn Fn()| {
+        for _ in 0..5 {
+            step();
+        }
+        sleep(Duration::from_millis(500));
+        let before = Usage::now();
+        for _ in 0..15 {
+            step();
+        }
+        sleep(Duration::from_millis(500));
+        let after = Usage::now();
+        report(format_args!(
+            "{label}, handles depois de 5 e de 20 vezes: {} e {}",
+            before.handles, after.handles
+        ));
+    };
+    count("foco", &|| canvas.come_forward());
+    count("decodificador", &|| drop(System.decodes()));
+    count("consulta da captura", &|| drop(System.encodes()));
+    count("sessão do sistema", &|| {
+        drop(crate::win::media::Media::open().unwrap())
+    });
+    count("molduras", &|| drop(frames()));
+    count("monitores", &|| drop(crate::win::monitors::list()));
+    let _media = crate::win::media::Media::open().unwrap();
+    count("decodificador com a biblioteca ligada", &|| {
+        drop(System.decodes())
+    });
+    count("consulta com a biblioteca ligada", &|| {
+        drop(System.encodes())
+    });
+    count("seletor com a biblioteca ligada", &|| {
+        canvas.come_forward();
+        let (_sharing, outlet) = kkvm_media::Sharing::new();
+        let closer = System.share(Format::H264, outlet);
+        eventually("seletor aberto", || !frames().is_empty());
+        drop(closer);
+        assert!(frames().is_empty());
+    });
+}
+
 /// O mesmo com o seletor, que é outro programa.
 #[test]
 fn abrir_e_fechar_o_seletor_nao_deixa_nada() {
