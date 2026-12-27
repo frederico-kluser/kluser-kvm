@@ -2884,6 +2884,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-platform-windows"
+version = "0.0.0"
+dependencies = [
+ "kkvm-guard",
+ "kkvm-input-map",
+ "kkvm-platform",
+ "kkvm-receiver",
+ "kkvm-wire",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "kkvm-receiver"
 version = "0.0.0"
 dependencies = [
