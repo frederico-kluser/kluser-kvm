@@ -79,7 +79,6 @@ impl Capture for X11Capture {
             hold: Arc::clone(&hold),
             tap,
             exit_key: options.exit_key,
-            exit_code,
             tail: options.purpose == Purpose::Control,
             stop: Arc::clone(&stop),
             stopping_since: None,
@@ -133,8 +132,19 @@ impl Drop for X11Capture {
 /// O que prende a entrada local. Pode ser desfeito de qualquer thread.
 struct Hold {
     link: Link,
+    exit_code: u8,
     window: Window,
     holding: AtomicBool,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.release();
+        let _ = self.unreserve();
+        // Fechar a conexão bastaria, mas só mais tarde: quem começar em seguida encontraria a tecla
+        // de saída ocupada por esta captura.
+        let _ = self.link.sync();
+    }
 }
 
 impl Hold {
@@ -143,6 +153,7 @@ impl Hold {
         reserve(&link, exit_code)?;
         let mut hold = Self {
             link,
+            exit_code,
             window: NONE,
             holding: AtomicBool::new(false),
         };
@@ -238,10 +249,10 @@ impl Hold {
     }
 
     /// Deixa de reservar a tecla de saída.
-    fn unreserve(&self, exit_code: u8) -> Result<(), Fault> {
+    fn unreserve(&self) -> Result<(), Fault> {
         self.link
             .conn
-            .ungrab_key(exit_code, self.link.root, ModMask::ANY)?;
+            .ungrab_key(self.exit_code, self.link.root, ModMask::ANY)?;
         Ok(self.link.conn.flush()?)
     }
 }
@@ -307,7 +318,6 @@ struct Session {
     hold: Arc<Hold>,
     tap: Arc<dyn Tap>,
     exit_key: KeyUsage,
-    exit_code: u8,
     /// Ainda falta liberar a tecla de saída depois de devolver o uso local.
     tail: bool,
     stop: Arc<AtomicBool>,
@@ -337,10 +347,10 @@ impl Session {
             while let Some(event) = self.hold.link.next()? {
                 self.own_event(event)?;
             }
-            let exit_held = self.observer.key_down(self.exit_code);
+            let exit_held = self.observer.key_down(self.hold.exit_code);
             if self.tail && !exit_held && !self.hold.holding() {
                 // A próxima pressão da tecla de saída já é uso local.
-                self.hold.unreserve(self.exit_code)?;
+                self.hold.unreserve()?;
                 self.tail = false;
             }
             let mut limit = None;
@@ -363,10 +373,9 @@ impl Session {
             observer,
             hold,
             tap,
-            exit_code,
             ..
         } = self;
-        observer.drain(&mut |event| physical(event, *exit_code, hold, &**tap))
+        observer.drain(&mut |event| physical(event, hold, &**tap))
     }
 
     /// Eventos que chegam por sermos donos dos grabs.
@@ -375,7 +384,7 @@ impl Session {
         match event {
             // Segundo caminho da saída. Uma tecla fabricada por outro programa também encerra: quem
             // usa este computador por um deles não pode ficar trancado para fora.
-            Event::KeyPress(key) if holding && key.detail == self.exit_code => {
+            Event::KeyPress(key) if holding && key.detail == self.hold.exit_code => {
                 // O evento cru da mesma pressão pode estar a caminho pela outra conexão.
                 self.observer.link.sync()?;
                 self.physical_events()?;
@@ -386,7 +395,7 @@ impl Session {
                 }
             }
             // A pessoa já digita outra coisa enquanto segura a tecla de saída.
-            Event::KeyPress(key) if !holding && key.detail != self.exit_code => {
+            Event::KeyPress(key) if !holding && key.detail != self.hold.exit_code => {
                 self.hold.yield_keyboard()?;
             }
             // O servidor desfez os grabs sem que ninguém daqui pedisse.
@@ -408,8 +417,8 @@ fn give_back(hold: &Hold, tap: &dyn Tap) {
 
 /// Entrega um evento físico e cumpre a resposta. O X11 não sabe devolver um evento só, então a
 /// primeira recusa do [`Tap`] devolve o uso local inteiro.
-fn physical(event: Physical, exit_code: u8, hold: &Hold, tap: &dyn Tap) {
-    let is_exit = matches!(event, Physical::Key { code, .. } if code == exit_code);
+fn physical(event: Physical, hold: &Hold, tap: &dyn Tap) {
+    let is_exit = matches!(event, Physical::Key { code, .. } if code == hold.exit_code);
     let (verdict, released) = match event {
         Physical::Key {
             code,
