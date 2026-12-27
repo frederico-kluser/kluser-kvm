@@ -315,7 +315,11 @@ fn uma_tela_apagada_nao_se_repete() {
     let (show, _) = Show::begun();
     show.slot.put(None);
     // O que já estava a caminho ainda chega.
-    thread::sleep(STILL);
+    until(|| {
+        show.has_frame();
+        thread::yield_now();
+        show.slot.is_empty()
+    });
     while show.has_frame() {}
     thread::sleep(2 * STILL);
     assert!(!show.has_frame());

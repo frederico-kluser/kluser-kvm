@@ -71,6 +71,11 @@ impl<T> Slot<T> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().waiting.is_none()
+    }
+
     /// Esvazia a vaga e recusa o que ainda chegar.
     pub(crate) fn close(&self) {
         let mut state = self.lock();
@@ -128,7 +133,7 @@ mod tests {
         let other = slot.clone();
         let taker = thread::spawn(move || [other.take(LONG), other.take(LONG)]);
         slot.put(7);
-        while slot.lock().waiting.is_some() {
+        while !slot.is_empty() {
             thread::yield_now();
         }
         slot.close();

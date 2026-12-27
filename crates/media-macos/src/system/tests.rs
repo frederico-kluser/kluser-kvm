@@ -27,7 +27,7 @@ use objc2_video_toolbox::{
 use super::encoder::Encoder;
 use super::image::Image;
 use super::{Mac, capture, decoder};
-use crate::comum::{LONG, Meter, Viewer, number};
+use crate::comum::{LONG, Meter, Viewer, number, until};
 use crate::flow::Encoder as _;
 use crate::nal;
 use crate::sps::Sps;
@@ -100,13 +100,18 @@ fn busy(size: (u32, u32), number: u32) -> Image {
     })
 }
 
-/// Comprime uma imagem e espera o quadro.
+/// Comprime uma imagem e espera o quadro. Se o codificador a pula para caber na taxa, insiste.
 fn compress(encoder: &Encoder, image: &Image, key: bool) -> Coded {
-    let (tell, done) = channel();
-    encoder.encode(image, key, Instant::now(), move |frame| {
-        let _ = tell.send(frame);
+    let mut frame = None;
+    until(|| {
+        let (tell, done) = channel();
+        encoder.encode(image, key, Instant::now(), move |frame| {
+            let _ = tell.send(frame);
+        });
+        frame = done.recv_timeout(LONG).ok();
+        frame.is_some()
     });
-    done.recv_timeout(LONG).expect("quadro")
+    frame.expect("quadro")
 }
 
 /// Abre um quadro que não depende de outros.

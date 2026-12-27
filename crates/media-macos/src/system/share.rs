@@ -35,7 +35,7 @@ pub(super) fn share(outlet: Outlet) -> Closer {
 pub(super) struct Session {
     outlet: Outlet,
     slot: Slot<News<Image>>,
-    closed: AtomicBool,
+    over: AtomicBool,
     capture: Mutex<Option<Capture>>,
 }
 
@@ -92,7 +92,7 @@ impl Listener {
         let this = Self::alloc().set_ivars(Session {
             outlet,
             slot: Slot::new(),
-            closed: AtomicBool::new(false),
+            over: AtomicBool::new(false),
             capture: Mutex::new(None),
         });
         // SAFETY: é o começo comum de um `NSObject`.
@@ -104,14 +104,14 @@ impl Listener {
         capture.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn is_closed(&self) -> bool {
-        self.ivars().closed.load(Ordering::SeqCst)
+    pub(super) fn is_over(&self) -> bool {
+        self.ivars().over.load(Ordering::SeqCst)
     }
 
-    /// A pessoa escolheu um monitor.
+    /// A pessoa escolheu um monitor. Depois do fim, isso não vale mais.
     pub(super) fn begin(&self, filter: &SCContentFilter) {
         let mut capture = self.capture();
-        if self.is_closed() {
+        if self.is_over() {
             return;
         }
         if capture.is_some() {
@@ -135,6 +135,7 @@ impl Listener {
 
     /// Acabou, por este motivo. Não espera por nada: serve às threads do sistema.
     pub(super) fn finish(&self, why: End) {
+        self.ivars().over.store(true, Ordering::SeqCst);
         self.ivars().outlet.end(why);
         self.ivars().slot.close();
         picker::close(&self.retain());
@@ -142,7 +143,6 @@ impl Listener {
 
     /// Encerra tudo. Só volta quando a captura parou, mesmo se é outra thread que a para.
     pub(super) fn close(&self) {
-        self.ivars().closed.store(true, Ordering::SeqCst);
         self.finish(End::Cancelled);
         *self.capture() = None;
     }

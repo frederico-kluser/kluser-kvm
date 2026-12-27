@@ -35,7 +35,7 @@ pub(super) fn open(listener: Retained<Listener>) {
         let last = {
             // Com a trava, ou `close` vê este pedido, ou este pedido vê que já se desistiu dele.
             let mut asking = asking();
-            if listener.is_closed() {
+            if listener.is_over() {
                 return;
             }
             asking.replace(listener.clone())

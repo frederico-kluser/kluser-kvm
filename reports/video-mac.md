@@ -33,7 +33,7 @@ verdade.**
 | Critério | Situação | Evidência |
 | --- | --- | --- |
 | Cancelar no seletor mantém a tela privada | comprovado no runner | ensaio `tela`, uma vez com o botão e outra com Esc: `Cancelled` |
-| Desistir com o seletor aberto não captura nada, nem se alguém escolher depois | comprovado no runner | ensaio `desistir` |
+| Desistir com o seletor aberto não captura nada, nem se alguém escolher depois | comprovado no runner | ensaio `desistir`; captura direta, com uma escolha depois do fim |
 | Escolher outra fonte, retirar ou apagar o monitor encerra, sem trocar nem voltar sozinho | comprovado com tela virtual | captura direta, com uma segunda escolha; ensaio `tela`, com a tela retirada e com a tela dormindo: `SourceGone` |
 | Um monitor que muda de lugar, de resolução, de escala ou de proporção continua, e o lugar novo é dito antes da imagem | comprovado com tela virtual | ensaio `tela`; a ordem, em teste |
 | Retina usa os pixels de verdade | comprovado com tela virtual | ensaio `cena`: 800 × 600 pontos em 1600 × 1200 |
@@ -184,7 +184,7 @@ Tela para o Terminal, recuse e anote: com o seletor ela não deveria ser necess�
    `encerrado, NoMonitor`, sem seletor. Alguns Macs fingem ter um monitor: nesse caso o seletor abre.
 8. **Uso longo.** Com um vídeo tocando na tela, rode `tela 7200`. Esperado: no fim, até uns 30 MB de memória a
    mais que no começo. É o que o próprio ensaio guarda das medidas.
-9. **Outras versões e processadores.** Repita os passos 1 e 3 no macOS 14, 15 e 27, e em um Mac com processador
+9. **Outras versões e processadores.** Repita os passos 1, 3 e 4 no macOS 14, 15 e 27, e em um Mac com processador
    Intel. Nele o codificador de baixa latência pode não existir, e o nome mostrado será outro.
 10. **Entre dois computadores.** O atraso da captura à janela do outro só pode ser medido com os dois ligados.
 

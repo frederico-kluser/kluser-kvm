@@ -39,7 +39,7 @@ const IMAGES: isize = 5;
 pub(super) struct Capture {
     stream: Retained<SCStream>,
     form: Form,
-    /// Avisa quando a captura terminou de começar.
+    /// Avisa quando a captura terminou de começar, ou de parar, se acabou antes disso.
     started: Receiver<()>,
     _awake: Awake,
 }
@@ -78,13 +78,17 @@ impl Capture {
         let (tell, started) = channel();
         let (owner, running) = (listener.clone(), stream.clone());
         let done = RcBlock::new(move |error: *mut NSError| {
+            let tell = tell.clone();
             // SAFETY: o erro, quando existe, vale durante esta chamada.
             if let Some(error) = unsafe { error.as_ref() } {
                 owner.finish(reason(error));
-            } else if owner.is_closed() {
-                // Demorou tanto que ninguém esperou. Sem isto a captura ficaria sem dono.
-                // SAFETY: a captura é válida.
-                unsafe { running.stopCaptureWithCompletionHandler(None) };
+            } else if owner.is_over() {
+                // Acabou antes de começar, e talvez ninguém mais espere. Sem isto a captura ficaria sem dono.
+                let stopped = RcBlock::new(move |_: *mut NSError| {
+                    let _ = tell.send(());
+                });
+                // SAFETY: a captura é válida, e o bloco só leva o que pode ir para outra thread.
+                return unsafe { running.stopCaptureWithCompletionHandler(Some(&stopped)) };
             }
             let _ = tell.send(());
         });

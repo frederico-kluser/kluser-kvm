@@ -171,6 +171,42 @@ fn outra_escolha_no_meio_encerra() {
 }
 
 #[test]
+fn depois_do_fim_uma_escolha_nao_captura() {
+    if !is_disposable() {
+        return;
+    }
+    let left = autoreleasepool(|_| {
+        let (_sharing, outlet) = Sharing::new();
+        let listener = Listener::new(outlet);
+        listener.finish(End::Cancelled);
+        listener.begin(&main_display());
+        Weak::from_retained(&listener)
+    });
+    // A captura e a thread do laço ainda o segurariam.
+    assert!(left.load().is_none());
+}
+
+#[test]
+fn encerrar_antes_da_primeira_imagem_tambem_libera() {
+    if !is_disposable() {
+        return;
+    }
+    let filter = main_display();
+    for _ in 0..10 {
+        let left = autoreleasepool(|_| {
+            let (sharing, outlet) = Sharing::new();
+            let listener = Listener::new(outlet);
+            listener.begin(&filter);
+            listener.close();
+            let end = wait(LONG, sharing.next(true));
+            assert_eq!(end, Shared::Ended(End::Cancelled));
+            Weak::from_retained(&listener)
+        });
+        until(|| left.load().is_none());
+    }
+}
+
+#[test]
 fn encerrar_para_a_captura_e_libera_tudo() {
     if !is_disposable() {
         return;
