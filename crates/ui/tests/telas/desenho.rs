@@ -632,7 +632,7 @@ fn com_imagem_a_janela_se_arruma_antes_de_comecar() {
     // No fim, a janela volta ao tamanho de antes, e o motor esquece o da imagem.
     stand.state_mut().1 = named("controlando-com-imagem").view;
     stand.step();
-    assert_eq!(maximized(&stand), []);
+    assert!(maximized(&stand).is_empty());
     stand.state_mut().1 = named("controlar").view;
     stand.step();
     assert_eq!(maximized(&stand), [false]);
