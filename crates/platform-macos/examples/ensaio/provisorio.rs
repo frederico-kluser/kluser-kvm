@@ -229,8 +229,22 @@ pub fn bloqueio(platform: Box<dyn Platform>) {
     control(&mut *capture, &guard);
     println!("sessão: {}", session());
     let start = Instant::now();
-    press(&mut *inject, &[0xE0, 0xE3], 0x14);
+    // Ctrl+Cmd+Q, mantidas até a perda, como quem bloqueia o outro computador pelo atalho.
+    let keys = [0xE0, 0xE3, 0x14].map(KeyUsage::keyboard);
+    for key in keys {
+        println!("  desce: {:?}", inject.key(key, Phase::Down, false));
+    }
     let took = until("captura encerrada pelo bloqueio", || guard.lost().is_some());
+    let held = || {
+        [0x3B, 0x37, 0x0C]
+            .map(|c| CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, c))
+    };
+    println!("mantidas no bloqueio: {:?}", held());
+    for key in keys.into_iter().rev() {
+        println!("  sobe: {:?}", inject.key(key, Phase::Up, false));
+    }
+    sleep(Duration::from_millis(300));
+    println!("depois de soltar com a tela bloqueada: {:?}", held());
     println!(
         "captura: {:?} em {took:.0} ms (total {:?})",
         guard.lost(),
