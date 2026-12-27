@@ -1,0 +1,20 @@
+# Estado e evidências
+
+Esta página separa o que foi comprovado do que ainda não foi. “Comprovado” exige um teste que falharia
+se a afirmação fosse falsa, com o sistema em que rodou.
+
+| Parte | Situação | Evidência |
+|---|---|---|
+| Protocolo binário | comprovado em simulação | `crates/wire/tests` |
+| Máquina de estados da sessão | comprovado em simulação | `crates/session/tests` |
+| Cliques e arrastes com perda e reordenação | comprovado em simulação | `crates/input-flow/tests` |
+| Mapa de teclas contra as fontes dos sistemas | comprovado | `crates/input-map/tests` |
+| Tecla de saída e supervisão | comprovado em simulação | `crates/guard/tests` |
+| Soltura garantida e falha unilateral | comprovado em simulação | `crates/receiver/tests` |
+| Adaptadores de macOS, Windows, Wayland e X11 | pendente | |
+| Identidade, pareamento e negociação | pendente | |
+| Transporte, descoberta e modo somente LAN | pendente | |
+| Interface | pendente | |
+| Sinalizador e modo online | pendente | |
+| Retorno de tela | pendente | |
+| Instaladores | pendente | |

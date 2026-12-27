@@ -1,0 +1,20 @@
+/target/
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db
+
+# Notas, planos e configuração de cada pessoa: nunca entram no repositório.
+/.private/
+*.zip
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+/config.local.toml
+
+# Saídas geradas
+/dist/
+/reports/local/
+*.profraw

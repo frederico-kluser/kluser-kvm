@@ -1,0 +1,34 @@
+name: Versão
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versao
+  cancel-in-progress: false
+
+jobs:
+  versao:
+    name: Pull request de versão
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - id: versao
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      - name: Verificar o pull request de versão
+        if: steps.versao.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAMO: ${{ fromJSON(steps.versao.outputs.pr).headBranchName }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$RAMO"
