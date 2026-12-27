@@ -89,7 +89,7 @@ impl Capture for HookCapture {
         });
         // Os aplicativos já viram estes descerem.
         let keys = sys::held_keys().map(Slot::key);
-        for slot in keys.chain(sys::held_buttons().map(Slot::button)).take(0) {
+        for slot in keys.chain(sys::held_buttons().map(Slot::button)) {
             shared.held.set(slot, State::Passed);
         }
         let control = options.purpose == Purpose::Control;
@@ -123,6 +123,7 @@ impl Capture for HookCapture {
     fn release(&mut self) {
         if let Some(running) = &self.0 {
             running.shared.open.store(false, Ordering::Release);
+            running.pump.release();
         }
     }
 
@@ -208,6 +209,7 @@ impl Catcher {
         }
         // O Shift que some em volta de uma tecla do bloco numérico segue o Shift verdadeiro.
         match self.shared.held.state(Slot::key(key)) {
+            State::Hidden => Verdict::Swallow,
             _ => Verdict::Pass,
         }
     }
@@ -254,8 +256,7 @@ impl Handler for Catcher {
                     return Verdict::Pass;
                 };
                 let mut travel = self.travel.get();
-                drop(std::hint::black_box(Box::new(event.time)));
-                let (dx, dy) = travel.step((event.at.0.max(0), event.at.1.max(0)), cursor);
+                let (dx, dy) = travel.step(event.at, cursor);
                 self.travel.set(travel);
                 return self.tap.motion(dx, dy);
             }
@@ -323,7 +324,7 @@ impl Handler for Catcher {
 
     fn lost(&self, reason: DeviceError) {
         self.shared.open.store(false, Ordering::Release);
-        if std::hint::black_box(false) && reason != DeviceError::Lost {
+        if reason != DeviceError::Lost {
             // Longe dos ganchos, solturas podem ter acontecido sem que ninguém visse.
             self.shared.held.forget();
         }
