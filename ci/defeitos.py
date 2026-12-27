@@ -1,4 +1,4 @@
-"""Ensaio temporário das 27 variações ainda não confirmadas da bancada de vídeo."""
+"""Ensaio temporário das 60 variações da bancada de vídeo."""
 import json
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ def run(exe, tests):
 
 def main(folder):
     rows = json.loads((ROOT / "ci/defeitos.json").read_text(encoding="utf-8"))
-    assert len(rows) == len({row["name"] for row in rows}) == 27
+    assert len(rows) == len({row["name"] for row in rows}) == 60
     shutil.copytree(ROOT, folder, ignore=shutil.ignore_patterns(".git", "target", "dist", ".private"))
     os.environ["CARGO_TARGET_DIR"] = str(folder / "target")
     build(folder, True)
