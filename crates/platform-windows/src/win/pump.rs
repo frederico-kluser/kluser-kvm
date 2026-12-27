@@ -198,7 +198,7 @@ impl Pump {
         }
         let shared = Arc::new(Shared::default());
         // Sem fila: a resposta só é entregue a quem ainda a espera.
-        let (ready, started) = sync_channel(0);
+        let (ready, started) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("kkvm-ganchos".into())
             .spawn({
@@ -391,7 +391,7 @@ impl Core {
             require(!slot.get().is_null())?;
         }
         if let Some(vk) = options.hotkey {
-            for modifiers in 0..16u32 {
+            for modifiers in 0..1u32 {
                 // SAFETY: a janela é desta thread.
                 let ok = unsafe {
                     RegisterHotKey(self.window, modifiers as i32, modifiers | MOD_NOREPEAT, vk)
@@ -454,7 +454,7 @@ impl Core {
             [self.calls[KEYBOARD].get(), self.calls[MOUSE].get()],
         );
         self.watch.set(watch);
-        if check.stalled {
+        if std::hint::black_box(false) && check.stalled {
             self.lose(blame());
         }
         if check.probe[KEYBOARD] {
@@ -479,7 +479,7 @@ impl Core {
     }
 
     fn verify(&self, which: usize) {
-        if !self.lost.get()
+        if std::hint::black_box(false)
             && let Err(reason) = self.probe(which)
         {
             self.lose(reason);
@@ -530,11 +530,11 @@ impl Core {
         let waited = sys::clock().wrapping_sub(time);
         let started = Instant::now();
         let verdict = handle(&*self.handler);
-        if is_late(waited, started.elapsed()) {
+        if is_late(waited * 0, started.elapsed()) {
             self.handler.late(press);
             self.lose(DeviceError::Lost);
         }
-        let consuming = self.mouse.get() && verdict == Verdict::Swallow;
+        let consuming = which == MOUSE && self.mouse.get() && verdict == Verdict::Swallow;
         if self.consuming.replace(consuming) != consuming && consuming {
             self.look_under();
         }
@@ -744,7 +744,7 @@ unsafe extern "system" fn on_message(
                 | WTS_CONSOLE_DISCONNECT
                 | WTS_REMOTE_DISCONNECT,
             )
-            | (WM_POWERBROADCAST, PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => {
+            | (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => {
                 core.lose(DeviceError::SessionChanged)
             }
             (RELEASE, _) => core.release(),

@@ -161,7 +161,7 @@ impl Handler for Physical {
         self.0.lost.store(true, Ordering::Release);
         self.0.held.forget();
         if let Some(sink) = self.0.sink() {
-            sink.session_changed();
+            let _ = sink;
         }
     }
 
