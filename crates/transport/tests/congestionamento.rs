@@ -251,6 +251,7 @@ struct Rig {
     broken: bool,
     asked: Duration,
     ended: Option<String>,
+    traced: [u64; 4],
 }
 
 impl Rig {
@@ -286,6 +287,7 @@ impl Rig {
             broken: false,
             asked: Duration::ZERO,
             ended: None,
+            traced: [0; 4],
             pair,
         }
     }
@@ -416,8 +418,16 @@ impl Rig {
                     }
                     if TRACE.is_some_and(|t| t == all.mbps) {
                         let queue = self.pair.to_a.backlog(self.pair.now());
+                        let sums = [
+                            self.pair.a.data_bytes,
+                            self.pair.a.image_packets,
+                            self.pair.b.data_bytes,
+                            self.pair.b.image_packets,
+                        ];
+                        let news: Vec<_> = (0..4).map(|n| sums[n] - self.traced[n]).collect();
+                        self.traced = sums;
                         println!(
-                            "{:?}\tfila {:.0}\t{measure:?}\t{:?}\tprocura {}\tperdidos {}",
+                            "{:?}\tfila {:.0}\t{measure:?}\t{:?}\tprocura {}\tperdidos {}\t{news:?}",
                             self.pair.now() - begin,
                             queue.as_secs_f64() * 1e3,
                             self.policy.choice(),

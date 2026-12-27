@@ -56,8 +56,15 @@ const PAUSED: usize = STEPS.len();
 
 /// Parte da estimativa que a imagem usa, em centésimos. O resto é do teclado, do mouse e do erro da estimativa.
 const SHARE: u64 = 85;
-/// A parte dela enquanto há uma fila na rede, para a fila acabar logo.
-const SHARE_QUEUED: u64 = 50;
+/// Parte do que ela usaria, em centésimos, enquanto há uma fila na rede. Assim a fila acaba logo.
+const DRAIN: u64 = 60;
+/// A estimativa erra para mais, às vezes em um terço, e só a fila mostra isso. A taxa que formou uma fila vira um
+/// limite, com este desconto, em centésimos.
+const DISCOUNT: u64 = 90;
+/// O limite cresce tantos centésimos por segundo, até encontrar outra fila ou deixar de fazer diferença.
+const REGAIN: f64 = 0.03;
+/// Uma estimativa tantas vezes maior do que o limite, em centésimos, não é erro: a rede melhorou.
+const IMPROVED: u64 = 150;
 /// Folga que a rede precisa ter para um degrau melhor, em centésimos do mínimo dele.
 const MARGIN: u64 = 125;
 
@@ -74,8 +81,8 @@ const PROOF: u32 = 5;
 /// Um aumento de taxa espera isto depois do último. Uma redução não espera.
 const RAISE_EVERY: Duration = Duration::from_millis(500);
 
-/// Janela do menor valor recente.
-const RECENT: Duration = Duration::from_millis(500);
+/// Janela do menor valor recente. Cabem nela umas quatro medidas.
+const RECENT: Duration = Duration::from_millis(200);
 /// Janela do menor atraso da rede, que é o dela sem fila.
 const LONG: Duration = Duration::from_secs(60);
 /// Atraso a mais que indica uma fila.
@@ -125,6 +132,9 @@ pub struct Adaptation {
     trial: Option<Instant>,
     patience: Duration,
     budget: Option<u32>,
+    /// O que uma fila ensinou que é demais.
+    limit: Option<Limit>,
+    is_queued: bool,
     /// Ida e volta mais nova.
     last: Duration,
     /// Quando saiu o quadro mais antigo de que ainda não há notícia.
@@ -154,6 +164,8 @@ impl Default for Adaptation {
             trial: None,
             patience: PATIENCE,
             budget: None,
+            limit: None,
+            is_queued: false,
             last: Duration::ZERO,
             unheard: None,
             delay: Lowest::over(RECENT),
@@ -175,7 +187,10 @@ impl Default for Adaptation {
 impl Adaptation {
     /// Bits por segundo que a rede parece aguentar. A perda de pacotes já está na conta.
     pub fn budget(&mut self, bits: u32) {
-        self.budget = Some(bits);
+        // Até a medição recomeçar, a estimativa é a de antes de a rede encolher.
+        if self.restart.is_none() {
+            self.budget = Some(bits);
+        }
     }
 
     /// Ida e volta até quem assiste, uma vez por medida nova. O teclado e o mouse passam pelas mesmas filas.
@@ -232,10 +247,10 @@ impl Adaptation {
     /// enviar mais por um instante, e o teclado espera na mesma fila.
     pub fn goal(&self, now: Instant) -> u32 {
         let better = match self.step.checked_sub(1) {
-            Some(better) => u64::from(STEPS[better].least) * MARGIN,
-            None => u64::from(STEPS[0].most) * 100,
+            Some(better) => part(STEPS[better].least, MARGIN),
+            None => STEPS[0].most,
         };
-        let better = (better / SHARE) as u32;
+        let better = (u64::from(better) * 100 / SHARE) as u32;
         let cautious = |at: Instant| now.saturating_duration_since(at) < CAUTIOUS;
         match self.choice {
             Choice::Hold => 0,
@@ -266,12 +281,8 @@ impl Adaptation {
         if self.wait.is_some() {
             return None;
         }
-        let queue = self.queue(now);
-        let share = if queue > QUEUED { SHARE_QUEUED } else { SHARE };
-        let room = self.budget.map_or(Quality::FULL.bitrate, |b| {
-            (u64::from(b) * share / 100) as u32
-        });
-        let step = self.next_step(now, room, queue);
+        let room = self.room(now);
+        let step = self.next_step(now, room);
         if step != self.step {
             self.enter(now, step);
         }
@@ -288,6 +299,31 @@ impl Adaptation {
         self.choice = choice;
         self.chosen = Some(now);
         Some(choice)
+    }
+
+    /// Bits por segundo que a imagem pode usar.
+    fn room(&mut self, now: Instant) -> u32 {
+        let was_queued = std::mem::replace(&mut self.is_queued, self.queue(now) > QUEUED);
+        let room = self
+            .budget
+            .map_or(Quality::FULL.bitrate, |b| part(b, SHARE));
+        if self.is_queued {
+            if let Choice::Show(quality) = self.choice
+                && !was_queued
+            {
+                let bits = part(quality.bitrate, DISCOUNT);
+                self.limit = Some(Limit { bits, at: now });
+            }
+        } else {
+            let improved = |limit: &mut Limit| room >= part(limit.at(now), IMPROVED);
+            self.limit.take_if(improved);
+        }
+        let room = self.limit.as_ref().map_or(room, |l| room.min(l.at(now)));
+        if self.is_queued {
+            part(room, DRAIN)
+        } else {
+            room
+        }
     }
 
     /// Se a imagem encheu a rede. Um quadro de que não há notícia conta pelo que já demorou.
@@ -317,7 +353,8 @@ impl Adaptation {
         let first = wait.bitrate / SHRUNK;
         self.budget = Some(first);
         self.restart = Some(first);
-        if u64::from(first) * SHARE < u64::from(STEPS[LAST].least) * 100 {
+        self.limit = None;
+        if part(first, SHARE) < STEPS[LAST].least {
             self.enter(now, PAUSED);
         }
     }
@@ -343,17 +380,17 @@ impl Adaptation {
             && first.is_some_and(|at| now.saturating_duration_since(*at) < REFRESHES.1)
     }
 
-    fn next_step(&mut self, now: Instant, room: u32, queue: Duration) -> usize {
+    fn next_step(&mut self, now: Instant, room: u32) -> usize {
         // O melhor degrau que cabe com esta folga, em centésimos.
         let fit = |margin: u64| {
-            let fits = |step: &Step| u64::from(room) * 100 >= u64::from(step.least) * margin;
+            let fits = |step: &Step| room >= part(step.least, margin);
             STEPS.iter().position(fits).unwrap_or(LAST)
         };
         let age = self.age(now);
         let late = STEPS
             .get(self.step)
             .is_some_and(|step| age > Duration::from_secs(1) * LATE / step.rate);
-        let is_pressed = queue > QUEUED || late || self.is_broken(now);
+        let is_pressed = self.is_queued || late || self.is_broken(now);
 
         let tight = self.tight.track(now, fit(100) > self.step);
         let pressed = self.pressed.track(now, is_pressed);
@@ -408,6 +445,24 @@ impl Adaptation {
             .chosen
             .is_none_or(|at| now.saturating_duration_since(at) >= RAISE_EVERY);
         new * 100 < old * 95 || (new * 100 > old * 110 && waited)
+    }
+}
+
+/// Tantos centésimos de uma taxa.
+fn part(bits: u32, hundredths: u64) -> u32 {
+    (u64::from(bits) * hundredths / 100) as u32
+}
+
+/// Uma taxa que cresce devagar desde um instante.
+struct Limit {
+    bits: u32,
+    at: Instant,
+}
+
+impl Limit {
+    fn at(&self, now: Instant) -> u32 {
+        let grown = now.saturating_duration_since(self.at).as_secs_f64() * REGAIN;
+        (f64::from(self.bits) * (1.0 + grown)) as u32
     }
 }
 
