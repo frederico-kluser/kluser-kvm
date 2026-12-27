@@ -102,7 +102,7 @@ impl Control {
             (_, Order::Stop(reason)) => return Err(reason.into()),
             (_, Order::Packet(lane, bytes)) => return self.packet(now, lane, &bytes.0, out),
             (_, Order::View(view)) => self.pointer.show(view),
-            (_, Order::Say(body @ Body::Video { .. })) => self.talk.say(body, out),
+            (_, Order::Say(body @ Body::Video(_))) => self.talk.say(body, out),
             (Stage::Ready, Order::Rehearse) => {
                 if self.gate.rehearse() {
                     self.proof = Proof::Waiting;
@@ -152,7 +152,7 @@ impl Control {
                 }
                 self.accepted = true;
             }
-            body @ (Body::Geometry { .. } | Body::Video { .. }) => out.send(Event::Heard(body)),
+            body @ (Body::Geometry { .. } | Body::Video(_)) => out.send(Event::Heard(body)),
             _ => return Err(StopReason::Protocol.into()),
         }
         Ok(())

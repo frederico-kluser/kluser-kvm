@@ -55,7 +55,7 @@ Totais relativos contam 1/256 de pixel desde o início da geração. Posições 
 | `06` | Sync | 0 | contador `u32`, crescente |
 | `07` | Stop | 0 | motivo `u16` |
 | `08` | Geometry | 0 | geometria `u16`, quantidade `u8`, um monitor |
-| `09` | Video | 0 | operação `u8`, fluxo `u16`, largura `u16`, altura `u16` |
+| `09` | Video | 0 | passo `u8` e o que ele leva, descrito em [Imagem da tela](#imagem-da-tela) |
 | `20` | MotionRelative | 1 | última transição enviada `u32`, total X `i64`, total Y `i64` |
 | `21` | MotionAbsolute | 1 | última transição enviada `u32`, geometria `u16`, monitor `u8`, X `u32`, Y `u32` |
 | `30` | Pulse | 2 | desafio `u64`, eco `u64`, espera do eco em µs `u32`, Sync visto `u32`, transição aplicada `u32`, movimento aplicado `u32` |
@@ -78,6 +78,29 @@ intervalo depois do clique e diz isso no campo “última transição enviada = 
 
 Como os totais são cumulativos, perder um movimento não perde deslocamento: o próximo já o inclui. O
 último é reenviado algumas vezes até ser confirmado pelo pulso.
+
+## Imagem da tela
+
+Os quadros não passam por estas vias. Aqui só se combina quando eles existem, com quatro passos:
+
+| Passo | Quem envia | Corpo depois do passo |
+|---|---|---|
+| `1` Ask | quem controla | decodifica H.264 `u8`, decodifica VP8 `u8` |
+| `2` Show | quem recebe | número `u16`, formato `u8` (1 H.264, 2 VP8), tem lugar `u8` e, se tiver, X `i32`, Y `i32`, largura `u32` e altura `u32` |
+| `3` Ready | quem controla | número `u16` |
+| `4` End | os dois | número `u16`, falhou `u8` |
+
+- Cada `Ask` abre uma tentativa, que quem recebe numera a partir de 1. Um número não se repete na conexão, e um quadro
+  de um número encerrado é descartado, mesmo que chegue depois.
+- A tentativa só começa antes de o controle estar ativo. Depois disso, quem controla poderia clicar no seletor pela
+  pessoa.
+- A escolha do que mostrar é da pessoa em quem recebe, no seletor do sistema dela. Se ela o fecha, a resposta é `End`
+  sem falha, e não há `Show`.
+- Quem recebe usa o primeiro formato que sabe codificar entre os do `Ask`. Sem nenhum em comum, responde `End` com
+  falha, e o controle segue sem imagem.
+- Nenhum quadro sai antes de `Ready`, e o primeiro pode ser decodificado sozinho.
+- `Show` repetido com o mesmo número diz que só o lugar mudou. O lugar usa as unidades de `Geometry`. Sem ele, o ponteiro
+  continua relativo, porque não dá para saber onde um clique na imagem cairia.
 
 ## Prazos
 

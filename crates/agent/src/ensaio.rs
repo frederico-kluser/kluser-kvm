@@ -12,7 +12,7 @@ use kkvm_platform::{
     DeviceError, Function, Held, InjectError, KeyUsage, Monitor, Phase, ScrollUnit, TapState,
 };
 use kkvm_session::Role;
-use kkvm_wire::{Anchor, Body, Lane, Packet, PointerMode, StopReason, VideoOp};
+use kkvm_wire::{Anchor, Body, Formats, Lane, Packet, PointerMode, StopReason, VideoStep};
 
 use crate::line::{Inbox, Input, Outbox};
 use crate::{Core, Time};
@@ -694,12 +694,10 @@ fn ponteiro_absoluto_segue_a_imagem_e_para_sem_ela() {
 #[test]
 fn video_negociado_na_via_confiavel() {
     let mut pair = Pair::relative(Conditions::default());
-    let ask = Body::Video {
-        op: VideoOp::Ask,
-        stream: 1,
-        width: 0,
-        height: 0,
-    };
+    let ask = Body::Video(VideoStep::Ask(Formats {
+        h264: true,
+        vp8: true,
+    }));
     pair.a.order(Order::Say(ask));
     // Só mensagens de vídeo saem por este caminho.
     pair.a.order(Order::Say(Body::Sync { counter: 99 }));

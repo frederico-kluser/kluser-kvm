@@ -2,6 +2,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use kkvm_wire::*;
 use proptest::prelude::*;
@@ -52,14 +53,14 @@ fn valid(name: &str) -> Packet {
 
 #[test]
 fn vetores_validos_ida_e_volta() {
-    let mut count = 0;
+    let mut kinds = BTreeSet::new();
     for row in lines(include_str!("../../../fixtures/wire/validos.txt")) {
         let bytes = hex(row[1]);
         let packet = Packet::decode(&bytes).unwrap_or_else(|e| panic!("{}: {e}", row[0]));
         assert_eq!(packet.encode().unwrap().as_slice(), bytes, "{}", row[0]);
-        count += 1;
+        kinds.insert(bytes[1]);
     }
-    assert_eq!(count, 12, "um vetor por tipo de corpo");
+    assert_eq!(kinds.len(), 12, "ao menos um vetor por tipo de corpo");
 }
 
 #[test]
@@ -123,6 +124,42 @@ fn vetores_tem_o_significado_documentado() {
         (monitor.width, monitor.height, monitor.scale_milli),
         (1920, 1080, 1250)
     );
+    let left = Area {
+        x: -1920,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let (h264, vp8) = (true, true);
+    for (name, step) in [
+        ("video-pedido", VideoStep::Ask(Formats { h264, vp8 })),
+        (
+            "video-mostra-monitor-a-esquerda",
+            VideoStep::Show(Showing {
+                stream: 1,
+                format: Format::H264,
+                area: Some(left),
+            }),
+        ),
+        (
+            "video-mostra-sem-lugar",
+            VideoStep::Show(Showing {
+                stream: 2,
+                format: Format::Vp8,
+                area: None,
+            }),
+        ),
+        ("video-pronto", VideoStep::Ready { stream: 1 }),
+        (
+            "video-fim-por-falha",
+            VideoStep::End {
+                stream: 1,
+                failed: true,
+            },
+        ),
+    ] {
+        assert_eq!(valid(name).body, Body::Video(step), "{name}");
+    }
 }
 
 #[test]
@@ -186,6 +223,17 @@ fn valor_fora_do_contrato_nao_e_codificado() {
             total_y: 0,
         },
         Body::Pulse(Pulse::default()),
+        Body::Video(VideoStep::Ready { stream: 0 }),
+        Body::Video(VideoStep::Show(Showing {
+            stream: 1,
+            format: Format::H264,
+            area: Some(Area {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 0,
+            }),
+        })),
     ];
     for body in bad {
         assert_eq!(
@@ -255,6 +303,31 @@ fn anchor() -> impl Strategy<Value = Anchor> {
     ]
 }
 
+fn video() -> impl Strategy<Value = VideoStep> {
+    let stream = 1..=u16::MAX;
+    let format = prop_oneof![Just(Format::H264), Just(Format::Vp8)];
+    let size = 1..=u32::MAX;
+    let area = (any::<i32>(), any::<i32>(), size.clone(), size);
+    let area = area.prop_map(|(x, y, width, height)| Area {
+        x,
+        y,
+        width,
+        height,
+    });
+    prop_oneof![
+        any::<(bool, bool)>().prop_map(|(h264, vp8)| VideoStep::Ask(Formats { h264, vp8 })),
+        (stream.clone(), format, prop::option::of(area)).prop_map(|(stream, format, area)| {
+            VideoStep::Show(Showing {
+                stream,
+                format,
+                area,
+            })
+        }),
+        stream.clone().prop_map(|stream| VideoStep::Ready { stream }),
+        (stream, any::<bool>()).prop_map(|(stream, failed)| VideoStep::End { stream, failed }),
+    ]
+}
+
 fn body() -> impl Strategy<Value = Body> {
     let phase = prop_oneof![Just(Phase::Down), Just(Phase::Up)];
     let scroll = -MAX_SCROLL..=MAX_SCROLL;
@@ -292,6 +365,7 @@ fn body() -> impl Strategy<Value = Body> {
                 motion_applied: n
             }
         )),
+        video().prop_map(Body::Video),
     ]
 }
 
