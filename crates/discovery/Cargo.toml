@@ -1,0 +1,25 @@
+[package]
+name = "kkvm-discovery"
+description = "Anúncio e procura na rede local, por mDNS, só enquanto a pessoa pede"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-identity.workspace = true
+kkvm-net.workspace = true
+kkvm-pairing.workspace = true
+data-encoding = "2"
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
+socket2 = "0.6"
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+kkvm-lab.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

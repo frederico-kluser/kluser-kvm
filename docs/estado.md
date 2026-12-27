@@ -16,6 +16,7 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Cofre de senhas de cada sistema | pendente | ensaio em `crates/identity/examples/cofre.rs` |
 | Transporte com perda, corte e canal extra | comprovado em simulação | `crates/transport/tests` |
 | Transporte por soquetes reais | comprovado em um só computador | `crates/net/tests/loopback.rs` |
+| Descoberta e negociação direta, sem internet | comprovado em um só computador | `crates/{discovery,lan-signaling}/tests` |
 | Descoberta e modo somente LAN entre computadores | pendente | |
 | Interface | pendente | |
 | Sinalizador e modo online | pendente | |
