@@ -2648,6 +2648,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-coordinates"
+version = "0.0.0"
+dependencies = [
+ "kkvm-platform",
+ "kkvm-workbench",
+]
+
+[[package]]
 name = "kkvm-desktop"
 version = "0.0.0"
 dependencies = [
@@ -2983,12 +2991,14 @@ name = "kkvm-ui"
 version = "0.0.0"
 dependencies = [
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "kkvm-engine",
  "kkvm-identity",
  "kkvm-ipc",
  "kkvm-lab",
  "kkvm-lan-signaling",
+ "kkvm-media",
  "kkvm-net",
  "kkvm-platform",
  "kkvm-session",

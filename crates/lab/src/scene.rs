@@ -4,6 +4,10 @@
 //! não passa. As barras acusam troca de canais, de matriz e de faixa de valores. No meio há um número, que diz
 //! qual quadro está à vista, e o complemento dele, que acusa dois quadros misturados.
 
+use std::sync::Arc;
+
+use kkvm_media::{Colors, Layout, Matrix, Picture};
+
 /// Quadrados por linha e por coluna.
 const GRID: (u32, u32) = (16, 9);
 /// Diferença aceita em cada canal, por causa da compressão. Trocar a faixa de 16 a 235 pela de 0 a 255 muda
@@ -47,6 +51,54 @@ pub fn bgra(size: (u32, u32), number: u32) -> Vec<u8> {
         .flat_map(line)
         .flat_map(|[r, g, b]| [b, g, r, 255])
         .collect()
+}
+
+/// A cena como um decodificador a entregaria: com esta disposição, estas cores e uma sobra no fim das linhas.
+pub fn picture(size: (u32, u32), number: u32, layout: Layout, colors: Colors) -> Picture {
+    let (width, height) = size;
+    let (red, blue) = match colors.matrix {
+        Matrix::Bt601 => (0.299, 0.114),
+        Matrix::Bt709 => (0.212_6, 0.072_2),
+    };
+    // Quanto do alcance de um byte a luz e a cor ocupam, e onde o preto começa.
+    let (range, spread, black) = match colors.full {
+        true => (1.0, 1.0, 0.0),
+        false => (219.0 / 255.0, 224.0 / 255.0, 16.0),
+    };
+    let yuv = |x: u32, y: u32| {
+        let [r, g, b] = pixel(x, y, size, number).map(f64::from);
+        let light = red * r + (1.0 - red - blue) * g + blue * b;
+        let u = (b - light) / (2.0 - 2.0 * blue);
+        let v = (r - light) / (2.0 - 2.0 * red);
+        [
+            light * range + black,
+            u * spread + 128.0,
+            v * spread + 128.0,
+        ]
+        .map(|value| value.round() as u8)
+    };
+    let plane = |plane: usize| {
+        let (row, rows) = layout.size(plane, width, height);
+        let stride = row + 24;
+        let mut bytes = vec![0xAA; stride * rows];
+        for (y, line) in (0..).zip(bytes.chunks_exact_mut(stride)) {
+            for (x, byte) in (0..).zip(&mut line[..row]) {
+                *byte = match (layout, plane) {
+                    (_, 0) => yuv(x, y)[0],
+                    (Layout::Nv12, _) => yuv(x & !1, y * 2)[1 + (x & 1) as usize],
+                    (Layout::I420, _) => yuv(x * 2, y * 2)[plane],
+                };
+            }
+        }
+        (bytes, stride)
+    };
+    Picture {
+        width,
+        height,
+        layout,
+        colors,
+        planes: Arc::new((0..layout.planes()).map(plane).collect::<Vec<_>>()),
+    }
 }
 
 /// Confere uma imagem da cena e devolve o número dela, ou o que está errado. `rgb` dá a cor de um pixel.

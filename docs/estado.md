@@ -27,10 +27,11 @@ se a afirmação fosse falsa, com o sistema em que rodou.
 | Descoberta e modo somente LAN entre computadores | pendente | |
 | Telas, do pareamento à troca de papéis, operadas pelos nomes dos botões | comprovado em um só computador, com teclado e mouse simulados | `crates/ui/tests` |
 | Cem sessões seguidas alternando os papéis, com mais de cem mil descidas e subidas conferidas | comprovado em um só computador, com teclado, mouse e imagem simulados | `reports/lan-sim.md` |
-| Janela em cada sistema | pendente | |
+| Janela aberta em um monitor de verdade, em cada sistema | pendente | |
 | Sinalizador, com login e credenciais do relay | comprovado em um só computador | `apps/signal/tests` |
 | Cliente do modo online, contra o sinalizador e uma réplica do portão de entrada | comprovado em um só computador | `crates/online/tests` |
 | Modo online no aplicativo, com servidor e relay de verdade | pendente | |
 | Retorno de tela na sessão, do pedido ao fim, com captura, codificador e decodificador simulados | comprovado em um só computador | `crates/{media,transport,engine}/tests` |
-| Captura da tela, codificadores de cada sistema e a janela que mostra a imagem | pendente | |
+| Janela que mostra a imagem, com o ponteiro no lugar certo em monitores deitados, em pé e em quatro escalas | comprovado com imagens sintéticas, por software no Linux e no Windows e na placa de uma máquina virtual no macOS | `crates/ui/src/viewer.rs`, `tests/coordinates` |
+| Captura da tela e codificadores de cada sistema | pendente | |
 | Instaladores | pendente | |

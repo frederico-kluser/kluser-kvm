@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "window")]
+pub mod room;
 pub mod studio;
 #[cfg(feature = "window")]
 pub mod window;
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant};
 use kkvm_engine::{Config, Launcher, Settings, Spawned};
 use kkvm_identity::Identity;
 use kkvm_lab::{Desk, Seen};
+use kkvm_media::Area;
 use kkvm_net::Interface;
 use kkvm_pairing::{Peer, TrustStore};
 use kkvm_platform::{Held, KeyUsage, Phase};
@@ -195,6 +198,17 @@ impl Computer {
             ..Config::new(identity, peers, settings, Box::new(launcher))
         };
         (computer, config)
+    }
+
+    /// A pessoa escolhe mostrar este monitor, que o seletor do sistema oferece.
+    pub fn show(&self, monitor: u8) {
+        let at = self.desk.monitor(monitor).expect("monitor");
+        self.projector.choose(Some(Area {
+            x: at.x,
+            y: at.y,
+            width: at.width,
+            height: at.height,
+        }));
     }
 
     /// Mata o processo de entrada.

@@ -13,17 +13,19 @@ mod session;
 mod settings;
 mod text;
 mod theme;
+mod viewer;
 mod window;
 
 use std::time::{Duration, Instant};
 
-use egui::{Context, Ui};
+use egui::{Context, Ui, ViewportCommand};
 use kkvm_engine::{Command, Engine, Snapshot, Stage};
 use kkvm_session::{PeerId, Role};
 
 pub use report::{report, version};
 pub use text::parse_address;
 pub use theme::apply as apply_theme;
+pub use viewer::install_viewer;
 
 /// Tamanho inicial da janela, em pontos.
 pub const SIZE: [f32; 2] = [720.0, 640.0];
@@ -55,6 +57,12 @@ enum Scene {
 /// Pedidos feitos em um quadro.
 type Asks = Vec<Command>;
 
+/// Entre o clique em começar e o pedido ao motor, quando há imagem.
+struct Start {
+    since: Instant,
+    asked: bool,
+}
+
 /// Estado das telas entre um quadro e outro.
 #[derive(Default)]
 pub struct Screens {
@@ -73,22 +81,32 @@ pub struct Screens {
     allow_video: bool,
     /// A tecla de saída desceu com esta janela na frente.
     key_is_down: bool,
+    viewer: viewer::Viewer,
+    start: Option<Start>,
+    /// Começar não aumenta a janela.
+    keep_size: bool,
+    /// A janela foi aumentada daqui, e volta ao tamanho de antes no fim.
+    grown: bool,
 }
 
 impl Screens {
     /// Desenha a tela do momento e devolve o que a pessoa pediu.
     pub fn show(&mut self, ui: &mut Ui, view: &Snapshot) -> Vec<Command> {
-        self.follow(view);
+        self.follow(ui.ctx(), view);
         let mut asks = Asks::new();
         match (&view.session, &view.pairing) {
             (Some(session), _) => self.session(ui, view, session, &mut asks),
             (None, Some(pairing)) => self.pairing(ui, pairing, &mut asks),
             (None, None) => self.home(ui, view, &mut asks),
         }
+        if let Some([width, height]) = self.viewer.settle() {
+            // Antes dos outros: começar depende de o motor já saber o tamanho da imagem.
+            asks.insert(0, Command::Canvas { width, height });
+        }
         asks
     }
 
-    fn follow(&mut self, view: &Snapshot) {
+    fn follow(&mut self, ctx: &Context, view: &Snapshot) {
         let scene = match (&view.session, &view.pairing) {
             (Some(session), _) => Scene::Session(session.role, session.stage),
             (None, Some(pairing)) => Scene::Pairing(!pairing.number.is_empty()),
@@ -101,6 +119,11 @@ impl Screens {
         self.scene = scene;
         self.forgetting = None;
         self.key_is_down = false;
+        self.start = None;
+        if self.grown && view.session.is_none() {
+            self.grown = false;
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+        }
         if scene == Scene::Session(Role::Receiver, Stage::Invited) {
             self.allow_input = true;
             // A imagem só sai daqui se a pessoa marcar.
