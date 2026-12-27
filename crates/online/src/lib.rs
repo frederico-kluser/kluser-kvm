@@ -32,13 +32,31 @@
 //! # Ok(()) }
 //! ```
 //!
+//! Pular um passo não compila. Passar pela borda não mostra ninguém:
+//!
+//! ```compile_fail,E0599
+//! # async fn exemplo(borda: kkvm_online::OpenEdge) {
+//! let pares = borda.peers().await;
+//! # }
+//! ```
+//!
+//! E uma chave qualquer não é um par:
+//!
+//! ```compile_fail,E0308
+//! # async fn exemplo(aqui: kkvm_online::Installation, chave: kkvm_identity::PeerId) {
+//! let sessao = kkvm_signaling_protocol::SessionId([0; 16]);
+//! let resultado = aqui.send(chave, sessao, Vec::new()).await;
+//! # }
+//! ```
+//!
 //! # Cancelar e chamar de novo
 //!
 //! Toda operação pode ser cancelada em qualquer ponto e repetida quantas vezes for preciso, inclusive
 //! dentro de um `select!` que gira a cada tecla. Quem cancela só para de esperar: o pedido segue em
 //! uma tarefa própria, e a próxima chamada igual o encontra em andamento ou recém-terminado.
 //! [`Installation::next`] só dá por recebida a mensagem que entregou, e [`Installation::send`] não
-//! entrega a mesma duas vezes. Soltar a [`Installation`] cancela tudo.
+//! entrega a mesma duas vezes. Uma espera guardada e esquecida não trava as outras. Soltar a
+//! [`Installation`] cancela tudo.
 //!
 //! Basta um runtime Tokio de uma só thread, com tempo e E/S ligados. Quem chama não precisa entregar
 //! nada que seja `Send`.

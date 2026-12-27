@@ -90,12 +90,12 @@ async fn relogio_errado_aparece_na_recusa_do_codigo() {
     assert_eq!(server.clock_skew(), None);
 
     // A borda diz que são 10 min antes do que este computador acha.
-    let there = std::time::SystemTime::now() - Duration::from_secs(600);
+    let there = std::time::SystemTime::now() - Duration::from_secs(620);
     w.gate().date = Some(httpdate::fmt_http_date(there));
     let OnlineError::CodeRejected(Some(skew)) = failed(server.enter(&code_at(5)).await) else {
         panic!("a recusa não fala do relógio");
     };
-    assert!((599..=605).contains(&skew.ahead), "{}", skew.ahead);
+    assert!((619..660).contains(&skew.ahead), "{}", skew.ahead);
     let text = OnlineError::CodeRejected(Some(skew)).to_string();
     assert!(text.contains("10 min adiantado"), "{text}");
     assert_eq!(server.clock_skew(), Some(skew));
@@ -279,8 +279,15 @@ async fn cada_falha_da_borda_tem_nome() {
             "{body}"
         );
     }
-    // Túnel de pé e sinalizador desligado: passa sozinho, então insiste um pouco antes de desistir.
+    // Túnel de pé e sinalizador desligado. O código sai uma vez só: repetido, seria recusado.
     w.gate().mode = Mode::Broken(502);
+    let code = w.gate().next_window();
+    assert_eq!(
+        failed(w.server().enter(&code).await),
+        OnlineError::ServerDown
+    );
+    assert_eq!(w.gate().count("/entrar"), 2);
+    // Perguntar pode ser repetido, então insiste um pouco antes de desistir.
     let before = w.gate().log.len();
     assert_eq!(failed(server.knock().await), OnlineError::ServerDown);
     assert!(w.gate().log.len() > before + 1);

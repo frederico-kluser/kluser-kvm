@@ -6,8 +6,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -34,6 +35,25 @@ const FIELD: &str = "codigo";
 const PASS: &str = "porta";
 const REASON: &str = "motivo";
 const MAX_FAILURES: u32 = 5;
+
+/// Derruba o teste se ele parar de avançar, para que uma espera sem fim apareça como falha. Conta o tempo
+/// de verdade, porque os testes adiantam o do Tokio.
+struct Watchdog(Sender<()>);
+
+impl Watchdog {
+    fn start() -> Self {
+        let (alive, dropped) = channel();
+        let test = std::thread::current().name().map(str::to_owned);
+        std::thread::spawn(move || {
+            let end = dropped.recv_timeout(Duration::from_secs(120));
+            if end == Err(RecvTimeoutError::Timeout) {
+                eprintln!("{test:?} não terminou em 2 min");
+                std::process::exit(101);
+            }
+        });
+        Self(alive)
+    }
+}
 
 /// Como a borda está se comportando.
 #[derive(Clone, Default)]
@@ -260,6 +280,7 @@ pub struct World {
     pub b: Arc<Identity>,
     /// Registrado, mas sem permissão com ninguém.
     pub c: Arc<Identity>,
+    _watchdog: Watchdog,
 }
 
 impl World {
@@ -308,6 +329,7 @@ impl World {
             a,
             b,
             c,
+            _watchdog: Watchdog::start(),
         }
     }
 
@@ -379,6 +401,11 @@ pub async fn jump(time: Duration) {
     tokio::time::pause();
     tokio::time::advance(time).await;
     tokio::time::resume();
+}
+
+/// O instante de agora no relógio que [`jump`] adianta.
+pub fn clock() -> Instant {
+    tokio::time::Instant::now().into_std()
 }
 
 /// Próximo envelope, atravessando falhas passageiras.

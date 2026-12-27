@@ -3,11 +3,12 @@
 
 mod comum;
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::Method;
-use comum::{Mode, World, answered, failed, ids, jump, receive, silent};
+use comum::{Mode, World, answered, clock, failed, ids, jump, receive, silent};
 use kkvm_identity::{Identity, Moment, PeerId};
 use kkvm_online::{Installation, KnownPeer, OnlineError, RENEW_EVERY, RelayStatus, Server};
 use kkvm_signal::files::Registry;
@@ -169,23 +170,49 @@ async fn renovar_em_um_laco_que_nunca_para() {
     let second = hurried().await;
     assert_eq!(w.gate().count(route::LEASE), 2);
     assert!(second.until >= first.until + RENEW_EVERY - Duration::from_secs(1));
-    // O limite da sessão nunca anda para a frente.
-    assert!(second.hard_limit <= first.hard_limit);
 }
 
-/// Um servidor que prometesse mais do que o contrato não alonga a sessão, e um que inventasse mensagens de
-/// estranhos não as entrega.
+/// Sem resposta, a renovação insiste enquanto a validade dura, e não além dela.
+#[tokio::test]
+async fn renovacao_desiste_quando_a_validade_vence() {
+    let w = World::start().await;
+    let (a, _b, ..) = w.talk().await;
+    let first = a.renew(S).await.unwrap();
+    w.gate().mode = Mode::Broken(502);
+    let mut renewing = pin!(a.renew(S));
+    let error = loop {
+        jump(Duration::from_secs(1)).await;
+        let step = Duration::from_millis(20);
+        if let Ok(result) = timeout(step, renewing.as_mut()).await {
+            break failed(result);
+        }
+    };
+    assert!(error.is_temporary());
+    assert!(w.gate().count(route::LEASE) > 3);
+    // A maior pausa entre duas tentativas é de 5 s, e uma que passaria do prazo não é feita.
+    let margin = Duration::from_secs(2);
+    assert!(clock() < first.until + margin);
+    assert!(clock() > first.until - Duration::from_secs(5) - margin);
+}
+
+/// Um servidor que promete mais do que o contrato não alonga nada, e o que ele inventa sobre estranhos não
+/// chega a quem usa.
 #[tokio::test]
 async fn servidor_nao_pode_mais_do_que_o_contrato() {
     let w = World::start().await;
     let (a, _b, ..) = w.talk().await;
-    let asked = Instant::now();
+    let first = a.renew(S).await.unwrap();
+    jump(RENEW_EVERY).await;
     w.gate().mode =
         Mode::Forged(r#"{"valid_for_ms":99999999,"session_ends_in_ms":99999999}"#.into());
+    let asked = clock();
     let lease = a.renew(S).await.unwrap();
-    let answered = Instant::now();
-    assert!(lease.until <= answered + LEASE && lease.until >= asked + LEASE);
-    assert!(lease.hard_limit <= answered + SESSION_LIMIT);
+    assert!(lease.until <= clock() + LEASE && lease.until >= asked + LEASE);
+    assert!(first.hard_limit <= clock() + SESSION_LIMIT);
+    assert_eq!(lease.hard_limit, first.hard_limit);
+    w.gate().mode = Mode::Forged(r#"{"visible_for_ms":99999999}"#.into());
+    let until = a.announce(&[w.b.id()], true).await.unwrap().unwrap();
+    assert!(until <= clock() + VISIBILITY);
 
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let message = |cursor: u64, from: &Identity, envelope: &str| {
@@ -211,23 +238,34 @@ async fn servidor_nao_pode_mais_do_que_o_contrato() {
     let peers = [hex(&w.c.id()), hex(&w.b.id())];
     w.gate().mode = Mode::Forged(format!(r#"{{"peers":["{}"]}}"#, peers.join("\",\"")));
     assert_eq!(ids(&a.peers().await.unwrap()), [w.b.id()]);
+    // Nem uma resposta sem fim é guardada.
+    let endless = vec![hex(&w.b.id()); 4000].join("\",\"");
+    w.gate().mode = Mode::Forged(format!(r#"{{"peers":["{endless}"]}}"#));
+    assert_eq!(failed(a.peers().await), OnlineError::Protocol);
 }
 
-/// O que ainda não tinha saído quando a sessão foi encerrada não sai mais.
+/// O que ainda não tinha saído quando a sessão foi encerrada não sai mais, mesmo que alguém ainda espere.
 #[tokio::test]
 async fn encerrar_vence_o_que_estava_na_fila() {
     let w = World::start().await;
     let (a, b, to_b, _) = w.talk().await;
     w.gate().mode = Mode::Broken(502);
     let late = letter(&w.a, &w.b, 2);
-    let gave_up = timeout(Duration::from_millis(400), a.send(to_b, S, late.clone())).await;
-    assert!(gave_up.is_err());
+    let mut sending = pin!(a.send(to_b, S, late.clone()));
+    let waited = timeout(Duration::from_millis(400), sending.as_mut()).await;
+    assert!(waited.is_err());
     let ending = a.end(S);
     while w.gate().count(route::END) == 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     w.gate().mode = Mode::Gated;
+    assert_eq!(failed(sending.await), OnlineError::NotAvailable);
     ending.await.unwrap();
+    // Depois do pedido de encerrar, nenhuma mensagem saiu daqui.
+    let log = w.gate().log.clone();
+    let end = log.iter().position(|(_, path)| path == route::END).unwrap();
+    let message = (Method::POST, route::MESSAGES.to_owned());
+    assert!(!log[end..].contains(&message));
     assert!(silent(&b).await);
     assert_eq!(failed(b.renew(S).await), OnlineError::NotAvailable);
     // O mesmo identificador não ressuscita: seria preciso que B estivesse visível para um convite novo.
