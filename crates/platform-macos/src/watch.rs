@@ -89,6 +89,9 @@ mod tests {
                 Verdict::Pass
             }
         }
+        fn stop(&self) {
+            unreachable!("o macOS sempre diz a tecla");
+        }
         fn session_changed(&self) {}
     }
 

@@ -42,6 +42,10 @@ impl LocalSink for Desk {
         }
     }
 
+    fn stop(&self) {
+        unreachable!("o Windows sempre diz a tecla");
+    }
+
     fn session_changed(&self) {
         self.changed.fetch_add(1, Ordering::Relaxed);
     }

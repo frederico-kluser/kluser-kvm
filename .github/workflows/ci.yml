@@ -69,7 +69,7 @@ jobs:
         if: "!cancelled() && runner.os != 'Linux'"
         run: >-
           cargo clippy --locked --all-targets --keep-going -p kkvm-agent-app -p kkvm-desktop
-          -p kkvm-lab-window -p kkvm-media-windows -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
+          -p kkvm-lab-window -p kkvm-media-macos -p kkvm-media-windows -p kkvm-platform-macos -p kkvm-platform-windows -- -D warnings
       - name: Fechar a janela capturada em modo otimizado
         if: "!cancelled() && runner.os == 'Windows'"
         shell: bash
@@ -86,6 +86,10 @@ jobs:
           cargo build --locked -p kkvm-desktop -p kkvm-agent-app
           target/debug/kluser-kvm --version
           target/debug/kluser-kvm diagnostico
+      # No Linux, a resposta depende da sessão: sem nenhuma, como neste runner, e em um servidor X11.
+      - name: Diagnóstico no Linux, sem sessão gráfica e no X11
+        if: "!cancelled() && runner.os == 'Linux'"
+        run: ci/diagnostico-linux.sh
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
