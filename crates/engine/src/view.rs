@@ -142,6 +142,8 @@ pub struct SessionView {
     pub stage: Stage,
     /// O que foi pedido, até a decisão; depois, o que foi permitido.
     pub grants: Grants,
+    /// Se a tecla de saída já foi comprovada nesta sessão.
+    pub proven: bool,
     /// Andamento do ensaio da tecla de saída.
     pub rehearsal: Option<Rehearsal>,
     /// O que falta para começar.
@@ -203,15 +205,16 @@ impl std::fmt::Display for Outcome {
             return failure.fmt(f);
         }
         let other = &self.nickname;
-        let mine = |mine: &str, theirs: &str| {
-            if self.ending.is_some_and(|e| e.by_peer) || self.cause == Cause::PeerStop {
-                format!("{other} {theirs}")
-            } else {
-                mine.to_owned()
-            }
+        let by_peer = self.ending.is_some_and(|e| e.by_peer) || self.cause == Cause::PeerStop;
+        let mine = |mine: &str, theirs: &str| match by_peer {
+            true => format!("{other} {theirs}"),
+            false => mine.to_owned(),
         };
         let text = match self.ending.map(|e| (e.reason, e.device)) {
             Some((_, Some(error))) => format!("O controle terminou: {error}."),
+            _ if !self.started && self.is_expected() && self.cause != Cause::Refused => {
+                mine("Você cancelou a sessão.", "cancelou a sessão.")
+            }
             Some((StopReason::ControllerExit | StopReason::ReceiverStop, _)) => {
                 mine("Você encerrou o controle.", "encerrou o controle.")
             }
@@ -251,11 +254,11 @@ impl std::fmt::Display for Outcome {
                 "parou de responder.",
             ),
             None => match self.cause {
-                Cause::Refused => format!("{other} recusou o pedido."),
+                Cause::Refused => format!("Você recusou o pedido de {other}."),
                 Cause::Expired => "O prazo acabou sem o controle começar.".into(),
                 Cause::LinkLost => format!("A conexão com {other} caiu."),
                 Cause::ProcessLost => "O programa auxiliar parou, e o controle foi encerrado.".into(),
-                _ => mine("A sessão foi cancelada.", "cancelou a sessão."),
+                _ => mine("A sessão terminou.", "encerrou a sessão."),
             },
         };
         f.write_str(&text)?;
@@ -284,7 +287,7 @@ impl Outcome {
             )
             && matches!(
                 self.cause,
-                Cause::LocalStop | Cause::PeerStop | Cause::Cancelled
+                Cause::LocalStop | Cause::PeerStop | Cause::Cancelled | Cause::Refused
             )
     }
 }

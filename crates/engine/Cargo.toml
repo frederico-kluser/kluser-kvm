@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
 kkvm-agent.workspace = true
+kkvm-ipc.workspace = true
 kkvm-lab.workspace = true
 
 [lints]

@@ -152,19 +152,19 @@ async fn ask(
     wants: Grants,
     clock: Clock,
 ) -> Result<Accepted, Failure> {
-    let mut found = Err(Failure::NotFound);
+    let mut found = None;
+    let mut trouble = None;
     for address in addresses {
         match Client::connect(&interface, address, &me, Expect::Peer(peer)).await {
             Ok(client) => {
-                found = Ok(client);
+                found = Some(client);
                 break;
             }
             // O primeiro endereço é o mais provável, então o erro dele é o que mais explica.
-            Err(error) if found == Err(Failure::NotFound) => found = Err(error.into()),
-            Err(_) => {}
+            Err(error) => trouble = trouble.or(Some(error)),
         }
     }
-    let mut client = found?;
+    let mut client = found.ok_or_else(|| trouble.map_or(Failure::NotFound, Failure::Lan))?;
     let (inviting, invite) = Inviting::new(&me, peer, wants, Route::LanOnly, clock.now())?;
     let id = inviting.session();
     let answer = client.ask(Topic::Invite, invite).await?;
