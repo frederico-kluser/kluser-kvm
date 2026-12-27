@@ -1,0 +1,274 @@
+[
+  {
+    "name": "hora-de-agora",
+    "file": "crates/media-windows/src/win/capture.rs",
+    "before": "    now.checked_sub(age).unwrap_or(now)\n",
+    "after": "    let _ = age;\n    now\n",
+    "tests": [
+      "capture::o_instante_do_quadro"
+    ],
+    "helper": false
+  },
+  {
+    "name": "esquece-nada",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "            stage.forget();\n",
+    "after": "",
+    "tests": [
+      "share::o_monitor_muda"
+    ],
+    "helper": false
+  },
+  {
+    "name": "lugar-nao-muda",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "            outlet.chosen(place.area)?;\n            stage.forget();",
+    "after": "            stage.forget();",
+    "tests": [
+      "share::o_monitor_muda"
+    ],
+    "helper": false
+  },
+  {
+    "name": "captura-antes-da-vez",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "    let mut next = outlet.turn();\n    if next.is_none() {\n        return Ok(());\n    }\n    let _pace = Pace::keep();\n    let gpu = card().map_err(|e| end_of(&e))?;\n    let mut stage = Stage::open(gpu, &source, line, &place)?;\n",
+    "after": "    let gpu = card().map_err(|e| end_of(&e))?;\n    let mut stage = Stage::open(gpu, &source, line, &place)?;\n    let mut next = outlet.turn();\n    if next.is_none() {\n        return Ok(());\n    }\n",
+    "tests": [
+      "share::antes_da_vez"
+    ],
+    "helper": false
+  },
+  {
+    "name": "encerrar-espera-a-thread",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "            capture.close();\n",
+    "after": "            let _ = capture;\n",
+    "tests": [
+      "share::encerrar"
+    ],
+    "helper": false
+  },
+  {
+    "name": "abre-depois-de-parar",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "        !state.is_stopped\n",
+    "after": "        true\n",
+    "tests": [
+      "share::a_captura_que_abre"
+    ],
+    "helper": false
+  },
+  {
+    "name": "chave-espera",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "            Some(_) if key => Duration::ZERO,\n",
+    "after": "",
+    "tests": [
+      "share::a_tela_parada"
+    ],
+    "helper": false
+  },
+  {
+    "name": "parada-nao-repete",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "                (News::Nothing, Some((shot, _))) => return Ok(shot.content),\n",
+    "after": "                (News::Nothing, Some(_)) => {}\n",
+    "tests": [
+      "share::a_tela_parada"
+    ],
+    "helper": false
+  },
+  {
+    "name": "luz-nao-muda",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "        } else if stage.light.changes(&place) {\n",
+    "after": "        } else if stage.light.changes(&place) && false {\n",
+    "tests": [
+      "share::a_tela_sai"
+    ],
+    "helper": false
+  },
+  {
+    "name": "nao-cresce",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "        if content.0 > width || content.1 > height {\n",
+    "after": "        if content.0 > width && false || content.1 > height && false {\n",
+    "tests": [
+      "share::a_janela_esticada"
+    ],
+    "helper": false
+  },
+  {
+    "name": "desligado-continua",
+    "file": "crates/media-windows/src/win/share.rs",
+    "before": "ok_or(End::SourceGone)?;\n        Ok(std::mem::replace(&mut self.area, area) != area)",
+    "after": "unwrap_or(None);\n        Ok(std::mem::replace(&mut self.area, area) != area)",
+    "tests": [
+      "share::o_monitor_muda"
+    ],
+    "helper": false
+  },
+  {
+    "name": "sem-taxa",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "            encoder.tune(quality.bitrate);\n",
+    "after": "",
+    "tests": [
+      "share::a_qualidade",
+      "codec::a_taxa"
+    ],
+    "helper": false
+  },
+  {
+    "name": "taxa-ignorada",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "        if bitrate != self.bitrate {\n",
+    "after": "        if bitrate != self.bitrate && false {\n",
+    "tests": [
+      "codec::a_taxa"
+    ],
+    "helper": false
+  },
+  {
+    "name": "tamanho-ignorado",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "Some(encoder) if encoder.size == size => (encoder, false),",
+    "after": "Some(encoder) => (encoder, false),",
+    "tests": [
+      "share::a_qualidade",
+      "share::a_janela_esticada"
+    ],
+    "helper": false
+  },
+  {
+    "name": "placa-parada-encerra",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "                Err(_) if encoder.is_of_card => self.is_card_out = true,\n",
+    "after": "                Err(_) if encoder.is_of_card && false => self.is_card_out = true,\n",
+    "tests": [
+      "fake::a_placa"
+    ],
+    "helper": false
+  },
+  {
+    "name": "novo-sem-chave",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "            match encoder.press(gpu, image, key || is_new) {\n",
+    "after": "            let _ = is_new;\n            match encoder.press(gpu, image, key) {\n",
+    "tests": [
+      "fake::o_primeiro_quadro_depois_da_prova"
+    ],
+    "helper": false
+  },
+  {
+    "name": "sem-paciencia-com-mudo",
+    "file": "crates/media-windows/src/win/encoder.rs",
+    "before": "                return Err(E_FAIL.into());\n            }\n        }\n        self.waiting[place] -= 1;",
+    "after": "                continue;\n            }\n        }\n        self.waiting[place] -= 1;",
+    "tests": [
+      "encoder::o_erro_do_codificador"
+    ],
+    "helper": false
+  },
+  {
+    "name": "lugar-devolvido-cedo",
+    "file": "crates/media-windows/src/win/decoder.rs",
+    "before": "                if unsafe { buffer.0.Unlock() }.is_ok() {\n",
+    "after": "                if unsafe { buffer.0.Unlock() }.is_err() {\n",
+    "tests": [
+      "codec::o_lugar_volta_so_depois"
+    ],
+    "helper": false
+  },
+  {
+    "name": "morto-continua",
+    "file": "crates/media-windows/src/win/watch.rs",
+    "before": "            if !is_lost {\n",
+    "after": "            if !is_lost || true {\n",
+    "tests": [
+      "codec::um_decodificador_que_morre"
+    ],
+    "helper": false
+  },
+  {
+    "name": "placa-sem-conferir",
+    "file": "crates/media-windows/src/win/watch.rs",
+    "before": "        if !agrees {\n",
+    "after": "        if !agrees && false {\n",
+    "tests": [
+      "codec::a_placa_precisa"
+    ],
+    "helper": false
+  },
+  {
+    "name": "seletor-sem-frente",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "id != 0 && id == parent",
+    "after": "id != 0 || id == parent",
+    "tests": [
+      "picker::o_seletor"
+    ],
+    "helper": false
+  },
+  {
+    "name": "seletor-nao-fecha",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "            let _ = unsafe { PostMessageW(Some(frame), WM_CLOSE, WPARAM(0), LPARAM(0)) };\n",
+    "after": "            let _ = frame;\n",
+    "tests": [
+      "picker::o_seletor_fecha_se_o_painel_some"
+    ],
+    "helper": true
+  },
+  {
+    "name": "seletor-ainda-a-vista",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "while since.elapsed() < PATIENCE && shown() {\n        sleep(Duration::from_millis(5));",
+    "after": "while since.elapsed() < PATIENCE && shown() {\n        break;",
+    "tests": [
+      "picker::espera_a_moldura"
+    ],
+    "helper": false
+  },
+  {
+    "name": "teclado-nao-volta",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "let _ = SetForegroundWindow(open.front);",
+    "after": "let _ = open.front;",
+    "tests": [
+      "picker::desistir"
+    ],
+    "helper": true
+  },
+  {
+    "name": "escolha-tardia-vale",
+    "file": "crates/media-windows/src/win/picker.rs",
+    "before": "_ if line.is_stopped() => Err(End::Cancelled),",
+    "after": "",
+    "tests": [
+      "picker::encerrar_vence"
+    ],
+    "helper": false
+  },
+  {
+    "name": "chave-sem-pps",
+    "file": "crates/media-windows/src/annexb.rs",
+    "before": "[SPS, PPS]\n                .iter()",
+    "after": "[SPS]\n                .iter()",
+    "tests": [
+      "uma_chave_precisa_dos_dois_cabecalhos"
+    ],
+    "helper": false
+  },
+  {
+    "name": "textura-presa",
+    "file": "crates/media-windows/src/win/converter.rs",
+    "before": "            context.ClearState();\n",
+    "after": "",
+    "tests": [
+      "codec::o_conversor_devolve_a_textura"
+    ],
+    "helper": false
+  }
+]
