@@ -204,6 +204,9 @@ fn vitima() {
     injector.key(A, Phase::Down, false).unwrap();
     injector.button(1, Phase::Down).unwrap();
     injector.flush().unwrap();
+    // Perguntar algo pela mesma conexão garante que os pedidos já foram aplicados: o servidor
+    // descarta os que ainda estão na fila quando o processo morre.
+    assert_eq!(injector.held_locally(A), Some(false));
     let mut out = std::io::stdout();
     writeln!(out, "presa").and_then(|()| out.flush()).unwrap();
     std::thread::sleep(Duration::from_secs(60));
@@ -242,7 +245,7 @@ fn morte_do_processo_devolve_o_uso_local_e_deixa_teclas_orfas() {
         return;
     };
     let (app, hands) = (App::on(&server), Hands::on(&server));
-    let spent = (0..5)
+    let spent = (0..10)
         .map(|_| {
             let spent = kill_victim(&server.display, &app.client);
             // O servidor não solta o que o XTEST pressionou. Quem cuida disso é um processo novo,
