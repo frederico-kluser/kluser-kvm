@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::PATIENCE;
 
@@ -68,6 +68,14 @@ impl LabWindow {
                 Err(RecvTimeoutError::Disconnected) => panic!("a janela fechou depois de {seen:?}"),
             }
         }
+    }
+
+    /// Se uma linha que começa com `prefix` vem a tempo. As outras são descartadas.
+    pub fn sees(&self, prefix: &str, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        std::iter::from_fn(|| self.lines.recv_timeout(left()).ok())
+            .any(|line| line.starts_with(prefix))
     }
 }
 

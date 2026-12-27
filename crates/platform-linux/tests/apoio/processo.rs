@@ -88,6 +88,13 @@ impl Agent {
         }
     }
 
+    /// Se um acontecimento vem a tempo. Os outros são descartados.
+    pub fn sees(&self, wanted: &Event, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        std::iter::from_fn(|| self.events.recv_timeout(left()).ok()).any(|event| event == *wanted)
+    }
+
     pub fn saw(&self, wanted: &Event) {
         self.expect(&format!("{wanted:?}"), |event| {
             (event == wanted).then_some(())

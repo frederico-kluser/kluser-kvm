@@ -39,14 +39,14 @@ impl Kind {
         }
     }
 
-    fn of(device: &Device) -> Self {
+    /// Nada quando o dispositivo acabou de ser removido: o que ainda estava a caminho não conta.
+    fn of(device: &Device) -> Option<Self> {
         [Self::Keyboard, Self::Pointer, Self::Absolute]
             .into_iter()
             .find(|kind| {
                 let mut needs = kind.capabilities().iter();
                 needs.all(|need| device.has_capability(need))
             })
-            .expect("dispositivo que este compositor não criou")
     }
 }
 
@@ -223,6 +223,11 @@ pub fn serve(
     let note = |what| {
         let _ = did.send((Instant::now(), what));
     };
+    let about = |device: &Device, what: &dyn Fn(Kind) -> Did| {
+        if let Some(kind) = Kind::of(device) {
+            note(what(kind));
+        }
+    };
     loop {
         poll(&mut [PollFd::new(&context.as_fd(), PollFlags::IN)], None).unwrap();
         if context.read().is_err() {
@@ -271,21 +276,19 @@ pub fn serve(
                         let _ = streams.send(stream.clone());
                     }
                     EisRequest::Ready(ready) => {
-                        note(Did::Ready(Kind::of(&ready.device)));
+                        about(&ready.device, &Did::Ready);
                         ready.device.resumed();
                         stream.flush();
                     }
                     EisRequest::Disconnect => note(Did::Disconnect),
                     EisRequest::DeviceStartEmulating(start) => {
-                        note(Did::Start(Kind::of(&start.device), start.sequence));
+                        about(&start.device, &|kind| Did::Start(kind, start.sequence));
                     }
-                    EisRequest::DeviceStopEmulating(stop) => {
-                        note(Did::Stop(Kind::of(&stop.device)));
-                    }
+                    EisRequest::DeviceStopEmulating(stop) => about(&stop.device, &Did::Stop),
                     EisRequest::Frame(frame) => {
                         let age = super::monotonic().abs_diff(frame.time);
                         assert!(age < 60_000_000, "relógio errado: {age} µs de diferença");
-                        note(Did::Frame(Kind::of(&frame.device)));
+                        about(&frame.device, &Did::Frame);
                     }
                     EisRequest::KeyboardKey(key) => {
                         note(Did::Key(key.key, key.state == KeyState::Press));

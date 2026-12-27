@@ -6,6 +6,7 @@ pub mod compositor;
 pub mod desktop;
 pub mod janela;
 pub mod logind;
+pub mod plasma;
 pub mod processo;
 pub mod x;
 
@@ -157,6 +158,11 @@ impl Log {
                 Err(_) => panic!("a perda não foi avisada"),
             }
         }
+    }
+
+    /// O próximo acontecimento, se vier a tempo.
+    pub fn next(&self, within: Duration) -> Option<Seen> {
+        self.0.recv_timeout(within).ok()
     }
 
     pub fn rest(&self) -> Vec<Seen> {
