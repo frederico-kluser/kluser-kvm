@@ -25,6 +25,8 @@ kkvm-signaling-protocol = { path = "crates/signaling-protocol" }
 kkvm-transport = { path = "crates/transport" }
 kkvm-lab = { path = "crates/lab" }
 kkvm-net = { path = "crates/net" }
+kkvm-discovery = { path = "crates/discovery" }
+kkvm-lan-signaling = { path = "crates/lan-signaling" }
 
 minicbor = { version = "2.3", features = ["alloc", "derive"] }
 sha2 = "0.11"
