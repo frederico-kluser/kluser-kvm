@@ -1,6 +1,6 @@
 //! A captura do que a pessoa escolheu (`Windows.Graphics.Capture`).
 //!
-//! O sistema avisa de cada imagem em uma thread dele. Só a mais nova fica guardada, e quem comprime a busca
+//! O sistema entrega cada imagem em uma thread dele. Só a mais nova fica guardada, e quem comprime a busca
 //! quando tem a vez.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -13,7 +13,8 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -21,8 +22,8 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 use windows::core::{IInspectable, Interface, Ref, Result};
 
-use super::converter::extent;
 use super::gpu::{Gpu, Size};
+use super::monitors;
 
 /// Imagens que a captura tem em voo: a que está sendo comprimida, a mais nova e a que o sistema escreve.
 const BUFFERS: i32 = 3;
@@ -35,8 +36,10 @@ pub struct Shot {
     pub texture: ID3D11Texture2D,
     /// Parte da textura que tem imagem.
     pub size: Size,
-    /// Tamanho do que é mostrado. É outro quando acabou de mudar.
+    /// Tamanho do que é mostrado. É maior quando não cabe na textura.
     pub content: Size,
+    /// Se a luz veio linear.
+    pub is_hdr: bool,
     pub at: Instant,
     _frame: Direct3D11CaptureFrame,
 }
@@ -46,8 +49,6 @@ pub enum News {
     Shot(Shot),
     /// Nada mudou na tela.
     Nothing,
-    /// O que era mostrado deixou de existir.
-    Gone,
     /// Alguém encerrou a captura.
     Closed,
 }
@@ -61,9 +62,6 @@ struct Slot {
 #[derive(Default)]
 struct State {
     newest: Option<Direct3D11CaptureFrame>,
-    /// Imagens de antes disto não servem mais.
-    since: i64,
-    gone: bool,
     closed: bool,
 }
 
@@ -80,16 +78,15 @@ impl Slot {
 }
 
 /// Uma captura aberta. Descartar fecha.
-pub struct Capture {
-    device: IDirect3DDevice,
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
-    slot: Arc<Slot>,
-    size: Size,
-}
+///
+/// Ela não muda de tamanho nem de formato: para isso se abre outra e só depois se fecha esta. O sistema sabe
+/// ajustar uma captura aberta (`Recreate`), mas aí a imagem seguinte só vem quando algo muda na tela, e uma imagem
+/// de antes ainda pode chegar depois.
+pub struct Capture(Handle);
 
 impl Capture {
-    /// Abre a captura do que foi escolhido, com a luz linear se `is_hdr`. A borda do sistema aparece aqui.
+    /// Abre a captura do que foi escolhido, com lugar para imagens de até `size`, e com a luz linear se `is_hdr`.
+    /// A borda do sistema aparece aqui.
     pub fn open(gpu: &Gpu, item: &GraphicsCaptureItem, size: Size, is_hdr: bool) -> Result<Self> {
         let dxgi: IDXGIDevice = gpu.device.cast()?;
         // SAFETY: a placa está viva, e o que volta guarda uma referência a ela.
@@ -108,9 +105,8 @@ impl Capture {
             move |pool: Ref<Pool>, _| {
                 // Esvaziar até o fim: a que sobrasse seria entregue no lugar de uma mais nova.
                 while let Some(frame) = pool.as_ref().and_then(|p| p.TryGetNextFrame().ok()) {
-                    let at = frame.SystemRelativeTime()?.duration;
                     // A que sobra é solta fora da trava.
-                    let _old = to.change(|state| match state.closed || at < state.since {
+                    let _old = to.change(|state| match state.closed {
                         true => Some(frame),
                         false => state.newest.replace(frame),
                     });
@@ -118,36 +114,24 @@ impl Capture {
                 Ok(())
             },
         ))?;
-        let to = Arc::clone(&slot);
-        item.Closed(
-            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
-                to.change(|state| state.gone = true);
-                Ok(())
-            }),
-        )?;
         let session = pool.CreateCaptureSession(item)?;
         // Uma versão antiga do Windows não tem este ajuste, e usa o dela.
         let _ = session.SetMinUpdateInterval(INTERVAL);
-        let capture = Self {
-            device,
-            pool,
+        let capture = Self(Handle {
             session,
+            pool,
             slot,
-            size,
-        };
-        capture.session.StartCapture()?;
+        });
+        capture.0.session.StartCapture()?;
         Ok(capture)
     }
 
     /// Espera uma imagem mais nova que a última entregue.
     pub fn next(&self, until: Instant) -> Result<News> {
-        let mut state = self.slot.lock();
+        let mut state = self.0.slot.lock();
         loop {
             if state.closed {
                 return Ok(News::Closed);
-            }
-            if state.gone {
-                return Ok(News::Gone);
             }
             if let Some(frame) = state.newest.take() {
                 drop(state);
@@ -158,6 +142,7 @@ impl Capture {
                 return Ok(News::Nothing);
             }
             state = self
+                .0
                 .slot
                 .changed
                 .wait_timeout(state, left)
@@ -166,41 +151,20 @@ impl Capture {
         }
     }
 
-    /// Joga fora o que já foi capturado e recomeça com outro tamanho ou outra luz.
-    pub fn renew(&mut self, size: Size, is_hdr: bool) -> Result<()> {
-        let _old = {
-            let mut state = self.slot.lock();
-            // Uma imagem de antes pode estar a caminho em outra thread.
-            state.since = now();
-            state.newest.take()
-        };
-        self.size = size;
-        self.pool
-            .Recreate(&self.device, format(is_hdr), BUFFERS, whole(size))
-    }
-
-    /// Tamanho das imagens pedidas ao sistema.
-    pub fn size(&self) -> Size {
-        self.size
-    }
-
     /// Para fechar a captura de qualquer thread, mesmo com a dela ocupada.
     pub fn handle(&self) -> Handle {
-        Handle {
-            session: self.session.clone(),
-            pool: self.pool.clone(),
-            slot: Arc::clone(&self.slot),
-        }
+        self.0.clone()
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        self.handle().close();
+        self.0.close();
     }
 }
 
 /// Encerra uma captura.
+#[derive(Clone)]
 pub struct Handle {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
@@ -219,6 +183,14 @@ impl Handle {
     }
 }
 
+/// Se o que foi escolhido deixou de existir. Uma janela fechada perde o nome e o tamanho.
+///
+/// O sistema também avisa (`Closed`), mas só a uma thread que atende mensagens de janela. A da captura não atende:
+/// ela dorme até ter a vez ou uma imagem.
+pub fn is_gone(item: &GraphicsCaptureItem) -> bool {
+    monitors::size(item).is_none() && item.DisplayName().map_or(true, |name| name.is_empty())
+}
+
 impl Shot {
     fn of(frame: Direct3D11CaptureFrame) -> Result<Self> {
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
@@ -226,11 +198,13 @@ impl Shot {
         let texture: ID3D11Texture2D = unsafe { access.GetInterface() }?;
         let content = frame.ContentSize()?;
         let content = (content.Width.max(1) as u32, content.Height.max(1) as u32);
-        let (width, height) = extent(&texture);
+        let mut about = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a chamada só escreve a descrição.
+        unsafe { texture.GetDesc(&mut about) };
         Ok(Self {
-            // Enquanto a textura não acompanha o tamanho novo, só parte da imagem cabe nela.
-            size: (content.0.min(width), content.1.min(height)),
+            size: (content.0.min(about.Width), content.1.min(about.Height)),
             content,
+            is_hdr: about.Format == DXGI_FORMAT_R16G16B16A16_FLOAT,
             at: instant(frame.SystemRelativeTime()?.duration),
             texture,
             _frame: frame,

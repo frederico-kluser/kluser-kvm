@@ -55,14 +55,17 @@ Corner corner(uint n : SV_VertexID) {
     return c;
 }
 
-float3 look(float2 at) {
-    float3 c = screen.SampleLevel(smooth, at, 0).rgb;
+float3 tone(float3 c) {
 #ifdef HDR
     // A luz vem linear. O que passa do branco comum vira branco.
     c = saturate(c / white);
     c = c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055;
 #endif
     return c;
+}
+
+float3 look(float2 at) {
+    return tone(screen.SampleLevel(smooth, at, 0).rgb);
 }
 
 static const float3 weights = float3(0.2126, 0.7152, 0.0722);
@@ -72,7 +75,7 @@ float light(Corner c) : SV_Target {
     float2 other = float2(spread.x, -spread.y);
     float3 rgb = (look(c.at - spread) + look(c.at + spread) + look(c.at - other) + look(c.at + other)) / 4;
 #else
-    float3 rgb = look(c.at);
+    float3 rgb = tone(screen.Load(int3(c.position.xy, 0)).rgb);
 #endif
     return (16 + 219 * dot(rgb, weights)) / 255;
 }

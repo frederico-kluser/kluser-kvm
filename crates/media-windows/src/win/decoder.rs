@@ -103,9 +103,14 @@ impl Decoder {
         })
     }
 
-    #[cfg(test)]
     pub fn is_hardware(&self) -> bool {
         self.gpu.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn hurt(&self) {
+        // SAFETY: tira o formato de entrada, sem o qual nada mais é aceito.
+        unsafe { self.transform.SetInputType(0, None, 0) }.expect("sem formato");
     }
 
     /// Abre um quadro. `None` se ele não se entende, sozinho ou por faltar um anterior.

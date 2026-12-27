@@ -1,1 +1,3 @@
+lint: clippy --locked -p kkvm-media-windows --all-targets -- -D warnings
+amostra: test --locked --release -p kkvm-media-windows --lib -- --ignored --nocapture --test-threads=1 gravar_a_amostra
 medida: test --locked --release -p kkvm-media-windows --lib -- --ignored --nocapture --test-threads=1 medir

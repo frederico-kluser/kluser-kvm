@@ -21,9 +21,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect,
     GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursorPos,
-    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, WDA_MONITOR, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    PostQuitMessage, RegisterClassW, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+    WDA_MONITOR, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW,
+    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, factory, w};
 
@@ -110,6 +111,12 @@ impl Canvas {
             )
         }
         .expect("lugar");
+    }
+
+    /// Minimiza, esconde ou mostra outra vez.
+    pub fn change(&self, how: SHOW_WINDOW_CMD) {
+        // SAFETY: só muda a nossa janela.
+        let _ = unsafe { ShowWindow(self.window(), how) };
     }
 
     /// Traz para a frente. O Windows só obedece a quem recebeu a última entrada, e uma tecla nula basta para isso.

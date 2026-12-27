@@ -19,26 +19,14 @@ use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWin
 use windows::core::{BOOL, Interface, Result, factory};
 
 use super::gpu::Size;
-use crate::place::Offer;
+use crate::place::{Monitor, Offer};
 
-/// Um monitor ligado.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Monitor {
-    handle: HMONITOR,
-    /// Nome interno, como `\\.\DISPLAY1`.
-    device: [u16; 32],
-    /// Lugar em pixels de verdade, os mesmos do adaptador de entrada.
-    pub area: Area,
-}
-
-impl Monitor {
-    /// O que o seletor devolveria para ele. Não sai deste módulo: só diz o nome e o tamanho, e o que se captura é
-    /// sempre o que a pessoa escolheu.
-    fn item(&self) -> Result<GraphicsCaptureItem> {
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        // SAFETY: se o monitor já saiu, a chamada falha.
-        unsafe { interop.CreateForMonitor(self.handle) }
-    }
+/// O que o seletor devolveria para um monitor. Não sai deste módulo: só diz o nome e o tamanho, e o que se captura
+/// é sempre o que a pessoa escolheu.
+fn item(monitor: &Monitor) -> Result<GraphicsCaptureItem> {
+    let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+    // SAFETY: se o monitor já saiu, a chamada falha.
+    unsafe { interop.CreateForMonitor(HMONITOR(monitor.handle as *mut _)) }
 }
 
 /// Os monitores ligados agora. A thread precisa conhecer o DPI de cada monitor.
@@ -52,7 +40,7 @@ pub fn list() -> Vec<Monitor> {
             if GetMonitorInfoW(handle, base).as_bool() {
                 let all = &mut *(to.0 as *mut Vec<Monitor>);
                 all.push(Monitor {
-                    handle,
+                    handle: handle.0 as isize,
                     device: about.szDevice,
                     area: area(about.monitorInfo.rcMonitor),
                 });
@@ -82,23 +70,30 @@ fn area(rect: RECT) -> Area {
 /// título. Nada é capturado para saber isso.
 pub fn offers(monitors: &[Monitor]) -> Vec<Offer> {
     let named = |monitor: &Monitor| {
-        let item = monitor.item()?;
-        Ok::<_, windows::core::Error>(Offer::Monitor {
-            name: item.DisplayName()?.to_string_lossy(),
+        let item = item(monitor).ok()?;
+        Some(Offer::Monitor {
+            name: item.DisplayName().ok()?.to_string_lossy(),
             size: size(&item)?,
-            area: monitor.area,
+            monitor: *monitor,
         })
     };
-    let monitors = monitors.iter().filter_map(|monitor| named(monitor).ok());
+    let monitors = monitors.iter().filter_map(named);
     monitors
         .chain(titles().into_iter().map(Offer::Window))
         .collect()
 }
 
-/// Tamanho atual do que foi escolhido.
-pub fn size(item: &GraphicsCaptureItem) -> Result<Size> {
-    let size = item.Size()?;
-    Ok((size.Width.max(0) as u32, size.Height.max(0) as u32))
+/// Tamanho do maior monitor.
+pub fn largest(monitors: &[Monitor]) -> Size {
+    let side = |of: fn(&Area) -> u32| monitors.iter().map(|m| of(&m.area)).max().unwrap_or(0);
+    (side(|area| area.width), side(|area| area.height))
+}
+
+/// Tamanho atual do que foi escolhido. O que deixou de existir não tem nenhum.
+pub fn size(item: &GraphicsCaptureItem) -> Option<Size> {
+    let size = item.Size().ok()?;
+    let (width, height) = (size.Width.max(0) as u32, size.Height.max(0) as u32);
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 /// Títulos das janelas à vista.
@@ -144,7 +139,7 @@ fn is_hdr(monitor: &Monitor) -> bool {
             let card = factory.EnumAdapters1(card)?;
             for output in (0..).map_while(|n| card.EnumOutputs(n).ok()) {
                 let about = output.cast::<IDXGIOutput6>()?.GetDesc1()?;
-                if about.Monitor == monitor.handle {
+                if about.Monitor.0 as isize == monitor.handle {
                     return Ok(about.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
                 }
             }

@@ -112,23 +112,26 @@ fn check_shape(bytes: &[u8], key: bool, size: Size) {
     }
 }
 
-/// Todos os tamanhos que `fit` pode pedir, das janelas minúsculas às telas largas e em pé.
+/// Todos os tamanhos que [`crate::size::frame`] pode pedir, das janelas minúsculas às telas largas e em pé.
 #[test]
 fn todo_tamanho_abre() {
     let gpu = Gpu::open().expect("placa");
     let sizes = [
-        (32, 32),
-        (34, 38),
+        (64, 64),
+        (66, 98),
+        (64, 1080),
+        (1920, 64),
         (176, 144),
-        (100, 1080),
-        (640, 360),
         (1366, 768),
         (1080, 1920),
         (1920, 1080),
         (2714, 762),
-        (3324, 622),
+        (4096, 506),
+        (506, 4096),
+        (4096, 64),
     ];
     for size in sizes {
+        assert_eq!(crate::size::frame(size, Quality::FULL.pixels), size);
         let proven = Encoder::open(&gpu, size, Quality::FULL).and_then(|mut e| e.prove(&gpu));
         proven.unwrap_or_else(|e| panic!("{size:?}: {e}"));
     }
@@ -297,6 +300,25 @@ fn a_placa_precisa_concordar_com_o_processador() {
     assert!(!eyes.is_checking(), "ficou só o processador");
     for (n, bytes) in (1..).zip(&frames) {
         assert_eq!(see(&mut eyes, bytes), Some(Ok(n)));
+    }
+}
+
+/// O decodificador morre no meio: outro assume, e a imagem volta no próximo quadro que se decodifica sozinho.
+#[test]
+fn um_decodificador_que_morre_da_lugar_a_outro() {
+    let frames = clip(SMALL, 9, &[1, 4, 7]);
+    let mut eyes = Eyes::new(Decoder::software().expect("decodificador"), None);
+    let see = |eyes: &mut Eyes, n: usize| eyes.look(&frames[n - 1]).map(|p| number(&p));
+    assert_eq!(see(&mut eyes, 1), Some(Ok(1)));
+    eyes.hurt();
+    assert_eq!(see(&mut eyes, 2), None);
+    assert_eq!(see(&mut eyes, 3), None);
+    assert_eq!(see(&mut eyes, 4), Some(Ok(4)));
+    assert_eq!(see(&mut eyes, 5), Some(Ok(5)));
+    // Se morre bem em um desses, nem ele se perde.
+    eyes.hurt();
+    for n in 7..=9 {
+        assert_eq!(see(&mut eyes, n as usize), Some(Ok(n)));
     }
 }
 

@@ -3,27 +3,26 @@
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use kkvm_media::{Area, Coded, End, Outlet, STILL, Turn, fit};
+use kkvm_media::{Area, Coded, End, Outlet, STILL, Turn};
 use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Win32::Foundation::{E_ACCESSDENIED, E_UNEXPECTED, HWND};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::core::Error;
 
-use super::capture::{Capture, Handle, News, Shot};
+use super::capture::{Capture, Handle, News, Shot, is_gone};
 use super::converter::{Converter, Plan, extent};
 use super::encoder::{Encoder, system_encoder};
 use super::gpu::{Gpu, Size};
 use super::media::Media;
-use super::monitors::{self, Monitor};
+use super::monitors;
 use super::picker;
-use crate::place;
+use crate::place::{self, Monitor};
+use crate::size;
 
-/// Tempo para a captura entregar uma imagem, ao abrir ou ao mudar de tamanho. Mesmo uma tela parada dá uma.
+/// Tempo para uma captura nova entregar uma imagem. Mesmo uma tela parada dá uma.
 const FIRST: Duration = Duration::from_secs(5);
 /// Tempo para tudo fechar. Depois dele quem encerra não espera mais, mas a captura já parou.
 const CLOSING: Duration = Duration::from_secs(3);
-/// Nenhum codificador aceita um lado menor. Só uma janela minúscula chega aqui, e fica esticada.
-const SMALLEST: u32 = 32;
 /// De quanto em quanto tempo ver se a tela entrou em HDR ou mudou de branco. Nada avisa.
 const LIGHT: Duration = Duration::from_secs(1);
 
@@ -123,69 +122,66 @@ pub fn show(outlet: &Outlet, line: &Line) -> Result<(), End> {
 
 /// Captura, comprime e entrega o que foi escolhido.
 pub fn present(item: &GraphicsCaptureItem, outlet: &Outlet, line: &Line) -> Result<(), End> {
-    let mut place = Place::of(item).map_err(|e| end_of(&e))?;
+    let mut place = Place::of(item)?;
     outlet.chosen(place.area);
     // Sem quem veja, nada é capturado: a primeira vez só vem quando o outro lado está pronto.
     let mut next = outlet.turn();
     if next.is_none() {
         return Ok(());
     }
-    let mut stage = Stage::open(item, &place).map_err(|e| end_of(&e))?;
-    if !line.captures(stage.capture.handle()) {
-        return Ok(());
-    }
-    let mut has_skipped = false;
+    let mut stage = Stage::open(item, line, &place)?;
     while let Some(turn) = next.take().or_else(|| outlet.turn()) {
-        let content = match stage.look(turn.key)? {
-            Some(content) => content,
-            None => return Ok(()),
-        };
+        let content = stage.look(turn.key)?;
         // Uma imagem do lugar antigo nunca sai depois de o novo ser dito. A vez é largada: o quadro dela seria
         // descartado.
-        if place.moves(content) {
+        if place.moves(item, content)? {
             drop(turn);
             outlet.chosen(place.area);
-            stage.renew(&place).map_err(|e| end_of(&e))?;
+            stage.forget();
+            stage.renew(place.size)?;
             continue;
         }
-        // Uma janela mudou de tamanho, e a imagem veio cortada. Espera uma inteira, mas não duas vezes seguidas:
-        // enquanto a pessoa a estica, toda imagem vem assim.
-        let is_whole = content == stage.capture.size();
-        if !is_whole && !std::mem::replace(&mut has_skipped, true) {
-            stage.renew(&place).map_err(|e| end_of(&e))?;
-            continue;
-        }
-        has_skipped = false;
-        let coded = stage.press(&turn).map_err(|e| end_of(&e))?;
-        turn.give(coded);
-        if !is_whole || stage.light.changes(&place) {
-            stage.renew(&place).map_err(|e| end_of(&e))?;
+        turn.give(stage.press(&turn).map_err(|e| end_of(&e))?);
+        let (width, height) = stage.room;
+        if content.0 > width || content.1 > height {
+            // Uma janela cresceu, e a imagem veio cortada. Com lugar para uma tela inteira, isso não se repete a cada
+            // movimento de quem a estica.
+            let (most_width, most_height) = monitors::largest(&place.monitors);
+            stage.renew((content.0.max(most_width), content.1.max(most_height)))?;
+        } else if stage.light.changes(&place) {
+            stage.renew(stage.room)?;
         }
     }
     Ok(())
 }
 
 /// A captura e o que transforma as imagens dela em quadros.
-struct Stage {
+struct Stage<'a> {
+    item: &'a GraphicsCaptureItem,
+    line: &'a Line,
     gpu: Gpu,
-    capture: Capture,
     light: Light,
-    /// A última imagem, que se repete quando nada muda.
-    shot: Option<Shot>,
+    capture: Capture,
+    /// Maior imagem que cabe nela.
+    room: Size,
+    /// A última imagem, que se repete quando nada muda, e o branco dela, se veio com a luz linear.
+    shot: Option<(Shot, Option<f32>)>,
     /// Se ela já passou pelo conversor.
     is_drawn: bool,
     converter: Option<Converter>,
     encoder: Option<Encoder>,
 }
 
-impl Stage {
-    fn open(item: &GraphicsCaptureItem, place: &Place) -> windows::core::Result<Self> {
-        let gpu = Gpu::open()?;
-        let light = Light::of(place)?;
-        let capture = Capture::open(&gpu, item, place.size, light.white.is_some())?;
+impl<'a> Stage<'a> {
+    fn open(item: &'a GraphicsCaptureItem, line: &'a Line, place: &Place) -> Result<Self, End> {
+        let gpu = Gpu::open().map_err(|e| end_of(&e))?;
+        let light = Light::of(place).map_err(|e| end_of(&e))?;
         Ok(Self {
+            capture: capture(&gpu, item, line, place.size, &light)?,
+            room: place.size,
+            item,
+            line,
             gpu,
-            capture,
             light,
             shot: None,
             is_drawn: false,
@@ -195,43 +191,53 @@ impl Stage {
     }
 
     /// Espera uma imagem nova. Se nada muda por um tempo, ou se é preciso um quadro que se decodifique sozinho,
-    /// vale a última outra vez. Devolve o tamanho do que é mostrado, ou `None` se alguém encerrou.
-    fn look(&mut self, key: bool) -> Result<Option<Size>, End> {
+    /// vale a última outra vez. Devolve o tamanho do que é mostrado.
+    fn look(&mut self, key: bool) -> Result<Size, End> {
+        let since = Instant::now();
         let wait = match self.shot {
             Some(_) if key => Duration::ZERO,
-            Some(_) => STILL,
-            None => FIRST,
+            _ => STILL,
         };
-        let news = self.capture.next(Instant::now() + wait);
-        match news.map_err(|e| end_of(&e))? {
-            News::Shot(shot) => {
-                self.shot = Some(shot);
-                self.is_drawn = false;
+        loop {
+            let news = self.capture.next(Instant::now() + wait);
+            match (news.map_err(|e| end_of(&e))?, &self.shot) {
+                (News::Shot(shot), _) => {
+                    let content = shot.content;
+                    let white = self.light.white.filter(|_| shot.is_hdr);
+                    self.shot = Some((shot, white));
+                    self.is_drawn = false;
+                    return Ok(content);
+                }
+                (News::Closed, _) => return Err(End::Cancelled),
+                (News::Nothing, _) if is_gone(self.item) => return Err(End::SourceGone),
+                (News::Nothing, Some((shot, _))) => return Ok(shot.content),
+                // Nenhuma imagem em tanto tempo é uma captura que não funciona.
+                (News::Nothing, None) if since.elapsed() > FIRST => return Err(End::Failed),
+                (News::Nothing, None) => {}
             }
-            News::Nothing => {}
-            News::Gone => return Err(End::SourceGone),
-            News::Closed => return Ok(None),
         }
-        // Nenhuma imagem em tanto tempo é uma captura que não funciona.
-        let shot = self.shot.as_ref().ok_or(End::Failed)?;
-        Ok(Some(shot.content))
     }
 
-    /// Larga as imagens que tem e pede outras, do tamanho novo.
-    fn renew(&mut self, place: &Place) -> windows::core::Result<()> {
+    /// Larga a imagem que tem: ela não serve mais, nem repetida.
+    fn forget(&mut self) {
         self.shot = None;
-        self.capture.renew(place.size, self.light.white.is_some())
+    }
+
+    /// Troca a captura por outra do mesmo item, com lugar para imagens de até `room`. A última imagem ainda serve até
+    /// a nova trazer uma.
+    fn renew(&mut self, room: Size) -> Result<(), End> {
+        self.capture = capture(&self.gpu, self.item, self.line, room, &self.light)?;
+        self.room = room;
+        Ok(())
     }
 
     fn press(&mut self, turn: &Turn) -> windows::core::Result<Coded> {
-        let shot = self.shot.as_ref().ok_or(E_UNEXPECTED)?;
-        let (width, height) = shot.size;
-        let (width, height) = fit(width, height, turn.quality.pixels);
+        let (shot, white) = self.shot.as_ref().ok_or(E_UNEXPECTED)?;
         let plan = Plan {
             from: shot.size,
             texture: extent(&shot.texture),
-            to: (width.max(SMALLEST), height.max(SMALLEST)),
-            white: self.light.white,
+            to: size::frame(shot.size, turn.quality.pixels),
+            white: *white,
         };
         let converter = match &mut self.converter {
             Some(converter) if converter.plan == plan => converter,
@@ -266,6 +272,25 @@ impl Stage {
     }
 }
 
+/// Abre uma captura que `line` alcança. A anterior ainda está aberta: a borda do sistema não pisca.
+fn capture(
+    gpu: &Gpu,
+    item: &GraphicsCaptureItem,
+    line: &Line,
+    room: Size,
+    light: &Light,
+) -> Result<Capture, End> {
+    let new = Capture::open(gpu, item, room, light.white.is_some());
+    let new = new.map_err(|e| match is_gone(item) {
+        true => End::SourceGone,
+        false => end_of(&e),
+    })?;
+    match line.captures(new.handle()) {
+        true => Ok(new),
+        false => Err(End::Cancelled),
+    }
+}
+
 /// Se a tela está em HDR, e o valor do branco comum nela.
 struct Light {
     white: Option<f32>,
@@ -284,54 +309,63 @@ impl Light {
         })
     }
 
-    /// Vê de novo, se algo mudou. Em HDR a pessoa pode mudar o branco a qualquer hora, e nada avisa.
+    /// Vê de novo, se algo mudou, e diz se a captura precisa de outro formato. Em HDR a pessoa pode mudar o branco a
+    /// qualquer hora, e nada avisa.
     fn changes(&mut self, place: &Place) -> bool {
         // SAFETY: só pergunta.
         let is_current = unsafe { self.factory.IsCurrent() }.as_bool();
         if is_current && (self.white.is_none() || self.checked.elapsed() < LIGHT) {
             return false;
         }
-        let before = self.white;
+        let was_hdr = self.white.is_some();
         if let Ok(new) = Self::of(place) {
             *self = new;
         }
-        self.white != before
+        self.white.is_some() != was_hdr
     }
 }
 
 /// Onde está o que foi escolhido, e como os monitores estavam quando se viu isso.
 struct Place {
-    name: String,
-    size: Size,
     monitors: Vec<Monitor>,
+    size: Size,
+    /// O monitor escolhido, se é certo qual é. Uma janela nunca passa a ter lugar depois.
+    chosen: Option<Monitor>,
     area: Option<Area>,
 }
 
 impl Place {
-    fn of(item: &GraphicsCaptureItem) -> windows::core::Result<Self> {
-        let mut place = Self {
-            name: item.DisplayName()?.to_string_lossy(),
-            size: monitors::size(item)?,
-            monitors: monitors::list(),
-            area: None,
-        };
-        place.find();
-        Ok(place)
-    }
-
-    fn find(&mut self) {
-        self.area = place::find(&self.name, self.size, &monitors::offers(&self.monitors));
-    }
-
-    /// Vê de novo onde está, agora que uma imagem tem o tamanho `size`. Diz se mudou de lugar.
-    fn moves(&mut self, size: Size) -> bool {
+    fn of(item: &GraphicsCaptureItem) -> Result<Self, End> {
+        let name = item.DisplayName().map_err(|e| end_of(&e))?;
+        let name = name.to_string_lossy();
+        let size = monitors::size(item).ok_or(End::SourceGone)?;
         let monitors = monitors::list();
-        if (&monitors, size) == (&self.monitors, self.size) {
-            return false;
+        let chosen = place::find(&name, size, &monitors::offers(&monitors));
+        Ok(Self {
+            monitors,
+            size,
+            chosen,
+            area: chosen.map(|monitor| monitor.area),
+        })
+    }
+
+    /// Vê de novo onde está, agora que uma imagem tem o tamanho `content`. Diz se mudou de lugar.
+    fn moves(&mut self, item: &GraphicsCaptureItem, content: Size) -> Result<bool, End> {
+        let monitors = monitors::list();
+        let have_changed = monitors != self.monitors;
+        if !have_changed && content == self.size {
+            return Ok(false);
         }
-        (self.monitors, self.size) = (monitors, size);
-        let before = self.area;
-        self.find();
-        self.area != before
+        // Se os monitores mudaram, a imagem pode ser de antes, e quem sabe o tamanho é o sistema.
+        self.size = match have_changed {
+            true => monitors::size(item).ok_or(End::SourceGone)?,
+            false => content,
+        };
+        self.monitors = monitors;
+        let Some(chosen) = &self.chosen else {
+            return Ok(false);
+        };
+        let area = place::follow(chosen, self.size, &self.monitors).ok_or(End::SourceGone)?;
+        Ok(std::mem::replace(&mut self.area, area) != area)
     }
 }

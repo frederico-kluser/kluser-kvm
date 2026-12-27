@@ -1,7 +1,6 @@
 //! O seletor de verdade, aberto pelo contrato e respondido pela acessibilidade, como um leitor de tela faria.
 
 use kkvm_media::{Area, End, Format, Shared, Studio};
-use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
@@ -9,7 +8,6 @@ use windows::Win32::UI::Accessibility::{
     UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
     UIA_SelectionItemPatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 use super::canvas::{Canvas, monitor};
 use super::share::Show;
@@ -27,7 +25,6 @@ const PLACE: Area = Area {
 /// O seletor aberto por este programa.
 pub struct Picker {
     automation: IUIAutomation,
-    frame: HWND,
 }
 
 /// O que a pessoa pode escolher no filtro do alto.
@@ -46,24 +43,30 @@ impl Picker {
         let automation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) };
         let picker = Self {
             automation: automation.expect("acessibilidade"),
-            frame: frames()[0],
         };
-        eventually("botões do seletor", || {
-            picker.button("CancelButton").is_some()
-        });
+        let since = Instant::now();
+        while picker.button("CancelButton").is_none() {
+            if since.elapsed() > Duration::from_secs(5) {
+                for (kind, texts, _) in picker.parts() {
+                    report(format_args!("seletor: {kind} {texts:?}"));
+                }
+                panic!("sem botões; {} molduras", frames().len());
+            }
+            sleep(Duration::from_millis(5));
+        }
         picker
     }
 
     fn is_open(&self) -> bool {
-        // SAFETY: só pergunta.
-        unsafe { IsWindow(Some(self.frame)) }.as_bool()
+        !frames().is_empty()
     }
 
     /// O que há no seletor agora: tipo, classe, nome e identificador de cada parte.
     fn parts(&self) -> Vec<(i32, [String; 3], IUIAutomationElement)> {
         // SAFETY: só perguntas, a objetos vivos.
         let all = || unsafe {
-            let root = self.automation.ElementFromHandle(self.frame)?;
+            let frame = frames().first().copied().unwrap_or_default();
+            let root = self.automation.ElementFromHandle(frame)?;
             let any = self.automation.CreateTrueCondition()?;
             let all = root.FindAll(TreeScope_Descendants, &any)?;
             (0..all.Length()?)

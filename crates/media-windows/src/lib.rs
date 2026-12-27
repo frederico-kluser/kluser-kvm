@@ -24,6 +24,7 @@ mod annexb;
 mod bits;
 mod place;
 mod proof;
+mod size;
 mod sps;
 #[cfg(windows)]
 mod win;

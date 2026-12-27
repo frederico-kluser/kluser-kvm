@@ -2,10 +2,11 @@
 
 use kkvm_media::Area;
 use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_MINIMIZE, SW_SHOWNORMAL};
 
 use super::canvas::{Canvas, Pointer, monitor};
 use super::*;
-use crate::win::capture::{Capture, News, Shot};
+use crate::win::capture::{Capture, News, Shot, is_gone};
 use crate::win::monitors;
 
 const PLACE: Area = Area {
@@ -21,7 +22,6 @@ fn next(capture: &Capture) -> Shot {
     match capture.next(until).expect("captura viva") {
         News::Shot(shot) => shot,
         News::Nothing => panic!("nenhuma imagem em 5 s"),
-        News::Gone => panic!("a janela sumiu"),
         News::Closed => panic!("a captura fechou"),
     }
 }
@@ -72,7 +72,7 @@ fn a_imagem_e_a_mais_nova_e_diz_quando_foi() {
     let canvas = Canvas::open("Ensaio da captura", PLACE);
     canvas.show(1);
     let item = canvas.item();
-    assert_eq!(monitors::size(&item).expect("tamanho"), SIZE);
+    assert_eq!(monitors::size(&item), Some(SIZE));
     let opened = Instant::now();
     let capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
     let first = next(&capture);
@@ -131,39 +131,42 @@ fn fechar_acorda_quem_espera() {
     assert!(matches!(news, Ok(News::Closed)), "nada vem depois");
 }
 
+/// Uma janela fechada é notada sem que ninguém avise. Uma minimizada ou escondida ainda existe.
 #[test]
-fn a_janela_que_some_acaba_com_a_captura() {
+fn a_janela_que_some_e_notada() {
     let Some(_turn) = screen() else { return };
     let gpu = Gpu::open().expect("placa");
     let canvas = Canvas::open("Ensaio da captura", PLACE);
-    let capture = Capture::open(&gpu, &canvas.item(), SIZE, false).expect("captura");
-    next(&capture);
-    let closed = Instant::now();
-    drop(canvas);
-    let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        match capture.next(until).expect("captura viva") {
-            News::Gone => break,
-            News::Nothing => panic!("ninguém avisou que a janela sumiu"),
-            _ => {}
-        }
+    canvas.show(4);
+    let item = canvas.item();
+    let capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
+    wait_for(&gpu, &capture, 4);
+    assert!(!is_gone(&item));
+    for how in [SW_MINIMIZE, SW_HIDE] {
+        canvas.change(how);
+        sleep(Duration::from_millis(500));
+        assert!(!is_gone(&item), "{how:?}");
+        canvas.change(SW_SHOWNORMAL);
+        canvas.show(5);
+        wait_for(&gpu, &capture, 5);
+        canvas.show(4);
     }
-    report(format_args!(
-        "captura: a janela sumiu, e soube em {:?}",
-        closed.elapsed()
-    ));
+    drop(canvas);
+    let took = eventually("fim da janela", || is_gone(&item));
+    report(format_args!("captura: a janela sumiu, e soube em {took:?}"));
 }
 
-/// A janela muda de tamanho: a imagem diz o tamanho novo, e depois de pedir outro tamanho vem inteira.
+/// A janela muda de tamanho: a imagem diz o tamanho novo, e vem cortada só se não cabe.
 #[test]
 fn a_janela_muda_de_tamanho() {
     let Some(_turn) = screen() else { return };
     let gpu = Gpu::open().expect("placa");
     let canvas = Canvas::open("Ensaio da captura", PLACE);
     canvas.show(3);
-    let mut capture = Capture::open(&gpu, &canvas.item(), SIZE, false).expect("captura");
+    let item = canvas.item();
+    let capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
     next(&capture);
-    for (n, (width, height)) in (4..).zip([(800, 450), (400, 300), (1280, 720), (333, 222)]) {
+    for (n, (width, height)) in (4..).zip([(800, 450), (400, 300), (1000, 200), (333, 222)]) {
         canvas.place(Area {
             width,
             height,
@@ -172,36 +175,51 @@ fn a_janela_muda_de_tamanho() {
         canvas.show(n);
         let new = (width, height);
         let mut waited = 0;
-        while next(&capture).content != new {
+        let shot = loop {
+            let shot = next(&capture);
+            if shot.content == new {
+                break shot;
+            }
             waited += 1;
             assert!(waited < 100, "o tamanho novo não apareceu");
+        };
+        assert_eq!(shot.size, (width.min(SIZE.0), height.min(SIZE.1)));
+        drop(shot);
+        if width <= SIZE.0 && height <= SIZE.1 {
+            canvas.show(n + 10);
+            wait_for(&gpu, &capture, n + 10);
         }
-        capture.renew(new, false).expect("tamanho novo");
-        let shot = wait_for(&gpu, &capture, n);
+        // Em outra captura, com lugar de sobra, ela vem inteira.
+        let larger = Capture::open(&gpu, &item, (1024, 768), false).expect("captura");
+        canvas.show(n + 20);
+        let shot = wait_for(&gpu, &larger, n + 20);
         assert_eq!((shot.size, shot.content), (new, new));
-        assert_eq!(extent(&shot.texture), new);
     }
 }
 
-/// Recomeçar joga fora o que já foi capturado e dá outra imagem, mesmo com tudo parado.
+/// Outra captura do mesmo item dá uma imagem mesmo com tudo parado, e fechar a primeira não a atrapalha.
 #[test]
-fn recomecar_da_uma_imagem_nova() {
+fn uma_captura_da_lugar_a_outra() {
     let Some(_turn) = screen() else { return };
     let gpu = Gpu::open().expect("placa");
     let canvas = Canvas::open("Ensaio da captura", PLACE);
     canvas.show(8);
-    let mut capture = Capture::open(&gpu, &canvas.item(), SIZE, false).expect("captura");
+    let item = canvas.item();
+    let mut capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
     // Com uma imagem na mão, como na vida real.
     let mut held = wait_for(&gpu, &capture, 8);
-    for _ in 0..20 {
-        let before = Instant::now();
-        capture.renew(SIZE, false).expect("recomeço");
+    for n in 9..20 {
+        let opening = Instant::now();
+        capture = Capture::open(&gpu, &item, SIZE, false).expect("captura");
         let shot = next(&capture);
-        assert!(shot.at >= before, "uma imagem de antes não serve");
-        assert_eq!(read(&gpu, &shot), Ok(8));
-        held = shot;
+        let took = opening.elapsed();
+        assert_eq!(read(&gpu, &shot), Ok(n - 1), "a que já estava à vista");
+        // A imagem da captura fechada continua inteira.
+        assert_eq!(read(&gpu, &held), Ok(n - 1));
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        canvas.show(n);
+        held = wait_for(&gpu, &capture, n);
     }
-    drop(held);
 }
 
 /// O monitor inteiro, com o ponteiro desenhado e a borda do sistema enquanto dura.
@@ -220,7 +238,7 @@ fn o_monitor_tem_ponteiro_e_borda() {
     let edge = || on_screen(area.x + 1, area.y + area.height as i32 / 2);
     eventually("cena na tela", || edge()[0] == edge()[1]);
     let plain_edge = edge();
-    assert_eq!(monitors::size(&item).expect("tamanho"), size);
+    assert_eq!(monitors::size(&item), Some(size));
     let capture = Capture::open(&gpu, &item, size, false).expect("captura");
     wait_for(&gpu, &capture, 21);
     let shown = eventually("borda do sistema", || edge() != plain_edge);

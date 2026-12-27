@@ -200,6 +200,10 @@ fn medir_o_video() {
             },
         ),
     ] {
+        let gpu = Gpu::open().expect("placa");
+        let opening = Instant::now();
+        drop(Converter::new(&gpu, plain(size)).expect("conversor"));
+        let converter = opening.elapsed();
         let opening = Instant::now();
         let mut press = Press::new(size, quality);
         let opened = opening.elapsed();
@@ -223,7 +227,7 @@ fn medir_o_video() {
         }
         let rate = bytes as f64 * 8.0 / (300.0 * pace.as_secs_f64()) / 1e6;
         report(format_args!(
-            "{what}: {}; abrir {opened:.0?}; converter {}; comprimir {}; abrir o quadro {}; {rate:.1} Mb/s",
+            "{what}: {}; abrir {opened:.0?}, com {converter:.0?} do conversor; converter {}; comprimir {}; abrir o quadro {}; {rate:.1} Mb/s",
             press.encoder.name(),
             Times::new(draw),
             Times::new(code),
@@ -238,22 +242,27 @@ fn medir_o_video() {
 fn medir_o_compartilhamento() {
     let Some(_turn) = screen() else { return };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    for (what, quality) in [
-        ("1080p60", Quality::FULL),
-        (
-            "720p30",
-            Quality {
-                bitrate: 4_000_000,
-                rate: 30,
-                pixels: 1_280 * 720,
-            },
-        ),
+    let full = (1_920, 1_080);
+    let small = Quality {
+        bitrate: 4_000_000,
+        rate: 30,
+        pixels: 1_280 * 720,
+    };
+    for (what, (width, height), quality) in [
+        ("1080p60", full, Quality::FULL),
+        ("720p30", full, small),
+        ("360p60", (640, 360), Quality::FULL),
+        ("360p60 com relógio fino", (640, 360), Quality::FULL),
     ] {
+        if what.ends_with("fino") {
+            // SAFETY: só muda o relógio deste processo.
+            unsafe { windows::Win32::Media::timeBeginPeriod(1) };
+        }
         let place = Area {
             x: 0,
             y: 0,
-            width: 1_920,
-            height: 1_080,
+            width,
+            height,
         };
         let canvas = Arc::new(Canvas::open("Medida", place));
         let mut show = Show::of(canvas.item());

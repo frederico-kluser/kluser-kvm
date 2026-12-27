@@ -5,7 +5,7 @@ use windows::core::Result;
 
 use super::decoder::Decoder;
 use super::gpu::Gpu;
-use crate::proof;
+use crate::{annexb, proof};
 
 /// Quadros que a placa abre com o processador ao lado, conferindo.
 const CHECKED: u32 = 4;
@@ -66,21 +66,28 @@ impl Eyes {
         self.check.is_some()
     }
 
+    /// Faz o decodificador falhar daqui em diante, como o de uma placa que caiu.
+    #[cfg(test)]
+    pub fn hurt(&self) {
+        self.main.hurt();
+    }
+
     /// A imagem de um quadro, se ele abre.
     pub fn look(&mut self, bytes: &[u8]) -> Option<Picture> {
         let seen = self.main.open(bytes);
         let Some((mut software, left)) = self.check.take() else {
-            return match seen {
-                Ok(picture) => picture,
-                Err(_) => {
-                    // A placa caiu, ou o decodificador se perdeu. Um novo recomeça no próximo quadro que abra
-                    // sozinho.
-                    if let Ok(new) = Decoder::software() {
-                        self.main = new;
-                    }
-                    None
-                }
+            let is_lost = match &seen {
+                Ok(Some(_)) => false,
+                // O da placa provou que abre, e parou de abrir.
+                Ok(None) => self.main.is_hardware() && annexb::header(bytes).is_some(),
+                Err(_) => true,
             };
+            if !is_lost {
+                return seen.ok().flatten();
+            }
+            // Um novo no lugar dele já tenta este quadro, que pode abrir sozinho. Se não abre, o próximo abre.
+            self.main = Decoder::software().ok()?;
+            return self.main.open(bytes).ok().flatten();
         };
         let expected = software.open(bytes).ok().flatten();
         let agrees = match (&seen, &expected) {
