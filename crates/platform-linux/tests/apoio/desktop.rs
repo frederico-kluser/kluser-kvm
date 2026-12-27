@@ -94,6 +94,28 @@ impl Bus {
             address: address.trim().to_owned(),
         })
     }
+
+    /// Para o barramento sem fechá-lo, como em um sistema travado, até descartar a guarda.
+    pub fn freeze(&self) -> Frozen {
+        let process = self.child.id();
+        assert!(signal("-STOP", process));
+        Frozen(process)
+    }
+}
+
+/// Barramento parado.
+pub struct Frozen(u32);
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        signal("-CONT", self.0);
+    }
+}
+
+fn signal(name: &str, process: u32) -> bool {
+    let mut kill = Command::new("kill");
+    let sent = kill.args([name, &process.to_string()]).status();
+    sent.is_ok_and(|status| status.success())
 }
 
 impl Drop for Bus {

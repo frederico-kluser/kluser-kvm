@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use apoio::janela::LabWindow;
 use apoio::plasma::{HEIGHT, Hands, Plasma, WIDTH};
 use apoio::processo::controlling;
-use apoio::{A, B, F8, Log, SHIFT, Seen, recorder, report, until};
+use apoio::{A, B, F8, Log, PATIENCE, SHIFT, Seen, recorder, report, until};
 use kkvm_ipc::{Event, Order, Rehearsal, Waiting};
 use kkvm_platform::{
     Availability, Backend, Cancel, CaptureOptions, DeviceError, Function, KeyUsage, Limitation,
@@ -323,11 +323,34 @@ fn back(hands: &mut Hands, window: &LabWindow, free: impl FnOnce(&mut Hands)) ->
     while window.sees("", Duration::ZERO) {}
     let start = Instant::now();
     free(hands);
-    until("uso local de volta", || {
+    while start.elapsed() < PATIENCE {
         hands.tap(B);
-        window.sees("tecla KeyB desce", Duration::from_millis(2))
+        if window.sees("tecla KeyB desce", Duration::from_micros(200)) {
+            return start.elapsed();
+        }
+    }
+    panic!("o teclado não voltou para o aplicativo daqui");
+}
+
+/// O portal não está no caminho da saída: com o barramento parado, o fim do fluxo devolve tudo.
+#[test]
+fn a_saida_nao_depende_do_barramento() {
+    let _machine = shared();
+    let Some(plasma) = Plasma::start() else {
+        return;
+    };
+    let mut hands = plasma.hands();
+    let window = plasma.window();
+    let mut capture = plasma.platform().capture().unwrap();
+    let (tap, log) = recorder();
+    capture.start(CONTROL, tap).unwrap();
+    begin(&mut hands, &log);
+    window.until("foco 1");
+    let _frozen = plasma.freeze();
+    back(&mut hands, &window, |hands| {
+        hands.press(F8);
+        log.until(Seen::State(TapState::Disengaged));
     });
-    start.elapsed()
 }
 
 #[test]

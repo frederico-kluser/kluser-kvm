@@ -18,7 +18,7 @@ use zbus::Connection;
 use zbus::connection::Builder;
 use zbus::fdo::{DBusProxy, IntrospectableProxy};
 
-use super::desktop::Bus;
+use super::desktop::{Bus, Frozen};
 use super::janela::LabWindow;
 use super::{missing, until};
 
@@ -258,6 +258,11 @@ impl Plasma {
         let (_, child) = child.unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    /// Para o barramento da sessão até descartar a guarda.
+    pub fn freeze(&self) -> Frozen {
+        self.bus.freeze()
     }
 
     /// Se o portal já ligou a barreira de uma captura.
