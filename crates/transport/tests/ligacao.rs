@@ -7,7 +7,7 @@ use std::time::Duration;
 use comum::{A, B, Pair, lan, settings};
 use kkvm_lab::Conditions;
 use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, SendError, Sent, Settings, Subnet};
-use kkvm_wire::Lane;
+use kkvm_wire::{Lane, MAX_PACKET};
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -38,6 +38,22 @@ fn encerrar_avisa_o_outro_lado_sem_esperar_o_prazo() {
     assert_eq!(pair.b.down(), Some(Down::Remote));
     assert!(pair.now() - start < MS * 100, "{:?}", pair.now() - start);
     assert_eq!(pair.send_a(Lane::Input, b"x"), Err(SendError::NotUp));
+}
+
+/// As três vias são da entrada e dos avisos: um quadro da tela não passa por nenhuma, nem por engano.
+#[test]
+fn nenhuma_via_leva_mais_do_que_um_pacote() {
+    for lane in Lane::ALL {
+        let mut pair = Pair::connected(1, Conditions::default());
+        assert_eq!(pair.send_b(lane, &[7; MAX_PACKET]), Ok(Sent::Queued));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 1);
+        let sent = pair.send_b(lane, &[7; MAX_PACKET + 1]);
+        assert_eq!(sent, Err(SendError::TooBig));
+        assert_eq!(pair.b.down(), Some(Down::Malformed));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 0);
+    }
 }
 
 /// Perder qualquer datagrama da abertura só atrasa. Cada lado fala assim que pode, como faz o programa, e o

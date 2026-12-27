@@ -16,7 +16,7 @@ use kkvm_lab::{Conditions, Rng, Samples};
 use kkvm_media::{Adaptation, Choice, Coded, Format, Quality, STILL};
 use kkvm_receiver::{Health, HealthConfig, PeerProgress};
 use kkvm_transport::{LinkEvent, Pace};
-use kkvm_wire::{Body, KeyUsage, Lane, Packet, Phase, PointerMode};
+use kkvm_wire::{Body, KeyUsage, Packet, Phase, PointerMode};
 
 const MS: Duration = Duration::from_millis(1);
 const SECOND: Duration = Duration::from_secs(1);
@@ -211,6 +211,8 @@ struct Stretch {
     /// Quando a escolha mudou de cadência ou de tamanho, contado do começo da fase.
     changes: Vec<(Duration, Choice)>,
     choice: Choice,
+    /// O controle acabou, o que não pode acontecer: quando, e por quê.
+    ended: Option<(Duration, String)>,
 }
 
 struct Rig {
@@ -230,6 +232,7 @@ struct Rig {
     /// Quem assiste perdeu um quadro, e quando pediu outro pela última vez.
     broken: bool,
     asked: Duration,
+    ended: Option<String>,
 }
 
 impl Rig {
@@ -260,15 +263,20 @@ impl Rig {
             policy: Adaptation::default(),
             broken: false,
             asked: Duration::ZERO,
+            ended: None,
             pair,
         }
+    }
+
+    fn end(&mut self, why: impl std::fmt::Debug) {
+        self.ended.get_or_insert_with(|| format!("{why:?}"));
     }
 
     fn is_showing(&self) -> bool {
         self.source.screen != Screen::Off
     }
 
-    /// Uma fase inteira. O controle não pode acabar em nenhuma.
+    /// Uma fase inteira, ou até o controle acabar.
     fn run(&mut self, case: &Case, (mbps, seconds): (u64, u32)) -> Stretch {
         let begin = self.pair.now();
         self.pair.set(case.conditions(mbps));
@@ -284,9 +292,10 @@ impl Rig {
             lost: 0,
             changes: Vec::new(),
             choice: self.policy.choice(),
+            ended: None,
         };
         let end = begin + SECOND * seconds;
-        while self.pair.now() < end {
+        while self.pair.now() < end && self.ended.is_none() {
             self.pair.run(MS);
             let steady = self.pair.now() >= end - STEADY;
             self.hear(&mut all, steady);
@@ -295,6 +304,8 @@ impl Rig {
         }
         all.lost = lost(&self.pair) - before;
         all.choice = self.policy.choice();
+        let ended = self.ended.clone();
+        all.ended = ended.map(|why| (self.pair.now() - begin, why));
         all
     }
 
@@ -318,7 +329,9 @@ impl Rig {
                     self.inbound.input(&packet, &mut |_| {})
                 }
             };
-            result.expect("ordem");
+            if let Err(why) = result {
+                self.end(why);
+            }
             let applied = self.inbound.motion_applied();
             settle(&mut self.moves, applied, at, &mut motion);
             let applied = self.inbound.edge_applied();
@@ -330,6 +343,9 @@ impl Rig {
                 Body::Pulse(pulse) => {
                     if let Some(progress) = self.a.health.on_pulse(at, &pulse) {
                         self.a.flow.confirm_motion(progress.motion);
+                        if let Some(rtt) = self.a.health.rtt() {
+                            self.a.flow.pace(at, rtt);
+                        }
                     }
                 }
                 Body::Sync { counter } => self.a.health.on_sync(at, counter),
@@ -361,8 +377,11 @@ impl Rig {
                     self.policy.refreshed(at);
                 }
                 LinkEvent::Up => {}
-                event => panic!("{event:?}"),
+                event => self.end(event),
             }
+        }
+        if let Some(down) = self.pair.a.down() {
+            self.end(down);
         }
         all.worst.extend(&motion);
         if steady {
@@ -376,7 +395,9 @@ impl Rig {
     /// Quem controla: um mouse de 1000 Hz sem parar e uma tecla a cada quarenta milissegundos.
     fn control(&mut self) {
         let now = self.pair.now();
-        assert_eq!(self.a.health.stalled(now), None, "A parou em {now:?}");
+        if let Some(stall) = self.a.health.stalled(now) {
+            self.end(("A", stall));
+        }
         let x = (now.as_micros() as u32).wrapping_mul(1_000);
         self.a.flow.move_to(0, 0, x, !x);
         self.fresh.push(now);
@@ -404,7 +425,9 @@ impl Rig {
         out.extend(self.a.due(now, none));
         for packet in out {
             let bytes = packet.encode().expect("pacote").to_vec();
-            self.pair.send_a(packet.body.lane(), &bytes).expect("envia");
+            if let Err(why) = self.pair.send_a(packet.body.lane(), &bytes) {
+                self.end(why);
+            }
         }
     }
 
@@ -416,15 +439,21 @@ impl Rig {
     /// Quem recebe: responde aos pulsos, mede e mostra a tela.
     fn receive(&mut self, all: &mut Stretch, begin: Duration) {
         let now = self.pair.now();
-        self.inbound.check(now).expect("prazo");
-        assert_eq!(self.b.health.stalled(now), None, "B parou em {now:?}");
+        if let Err(why) = self.inbound.check(now) {
+            self.end(why);
+        }
+        if let Some(stall) = self.b.health.stalled(now) {
+            self.end(("B", stall));
+        }
         let applied = PeerProgress {
             edge: self.inbound.edge_applied(),
             motion: self.inbound.motion_applied(),
         };
         for packet in self.b.due(now, applied) {
             let bytes = packet.encode().expect("pacote").to_vec();
-            self.pair.send_b(packet.body.lane(), &bytes).expect("envia");
+            if let Err(why) = self.pair.send_b(packet.body.lane(), &bytes) {
+                self.end(why);
+            }
         }
         if !self.is_showing() {
             return;
@@ -507,6 +536,9 @@ impl Case {
             let written = file.and_then(|mut file| file.write_all(table.as_bytes()));
             written.expect("relatório");
         }
+        for stretch in result.iter().flatten() {
+            assert_eq!(stretch.ended, None, "{} Mbit/s", stretch.mbps);
+        }
         result
     }
 
@@ -544,6 +576,18 @@ impl Case {
                 .map(|(at, choice)| format!("{} em {:.1} s", name(*choice), at.as_secs_f64()))
                 .collect();
             let _ = writeln!(text, "\n{} Mbit/s: {}", stretch.mbps, steps.join(", "));
+        }
+        for (which, stretches) in [("Com", with), ("Sem", without)] {
+            for stretch in stretches {
+                if let Some((at, why)) = &stretch.ended {
+                    let at = at.as_secs_f64();
+                    let _ = writeln!(
+                        text,
+                        "\n**{which} imagem, a {} Mbit/s, o controle acabou em {at:.1} s: {why}**",
+                        stretch.mbps
+                    );
+                }
+            }
         }
         text + "\n"
     }

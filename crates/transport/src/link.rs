@@ -107,7 +107,7 @@ pub enum Down {
     PathLost,
     /// O par abriu um canal fora do combinado.
     ExtraChannel,
-    /// Mensagem fora do formato.
+    /// Mensagem fora do formato, daqui ou do par.
     Malformed,
     /// O par parou de confirmar a entrada.
     Stalled,
@@ -162,6 +162,9 @@ pub enum SendError {
     NotUp,
     /// A via confiável acumulou mais do que o limite. A conexão foi encerrada.
     Overload,
+    /// Maior do que um pacote. As vias só levam entrada e avisos, e um quadro da tela não passa por elas nem por
+    /// engano. A conexão foi encerrada.
+    TooBig,
 }
 
 /// Contagens da conexão. Nenhuma identifica conteúdo.
@@ -452,6 +455,10 @@ impl Link {
         }
         if !self.up {
             return Err(SendError::NotUp);
+        }
+        if bytes.len() > MAX_PACKET {
+            self.end(Down::Malformed);
+            return Err(SendError::TooBig);
         }
         if lane == Lane::Input {
             let Some(message) = self.arq.push(now, bytes).map(<[u8]>::to_vec) else {
