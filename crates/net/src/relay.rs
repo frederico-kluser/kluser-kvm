@@ -229,7 +229,7 @@ async fn attempt(
                 tunnel.signed.push(id);
             }
             let sent = tunnel.line.send(&message.data, false);
-            sent.map_err(|_| Trouble::Silent)?;
+            sent.map_err(|e| cut(way.via, &e))?;
         }
         while let Some(event) = tunnel.client.poll_event() {
             if let TurnEvent::AllocationCreated(_, at) = event {
@@ -248,11 +248,7 @@ async fn attempt(
         let Ok(received) = timeout_at(wake.into(), tunnel.line.receive()).await else {
             continue;
         };
-        let place = received.map_err(|e| match e.kind() {
-            // Respondeu, mas não como um relay.
-            ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Trouble::Refused,
-            _ => Trouble::Silent,
-        })?;
+        let place = received.map_err(|e| cut(way.via, &e))?;
         let bytes = &tunnel.line.bytes()[place];
         if let Some(trouble) = refusal(bytes, &tunnel.signed) {
             // Não há reserva a devolver.
@@ -264,6 +260,20 @@ async fn attempt(
         tunnel.client.recv(message, clock);
     }
     Err(Trouble::Silent)
+}
+
+/// O que quer dizer um fio que se rompe antes de a reserva sair.
+fn cut(via: RelayTransport, e: &io::Error) -> Trouble {
+    match e.kind() {
+        // Alguém atendeu, mas não como um relay.
+        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Trouble::Refused,
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe
+            if via != RelayTransport::Udp =>
+        {
+            Trouble::Refused
+        }
+        _ => Trouble::Silent,
+    }
 }
 
 /// Número do pedido, se ele leva a credencial.

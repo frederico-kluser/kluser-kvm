@@ -225,8 +225,10 @@ impl Online {
 
     /// Devolve a reserva e para de vigiar. O que se aprendeu continua valendo para quem perguntar.
     pub fn stop(&mut self) {
-        // Quem espera uma resposta do par desiste antes de o relay ser dado por perdido.
-        let relay = self.relay.take().filter(|_| self.relayed);
+        // Quem espera uma resposta do par desiste antes de o relay ser dado por perdido. Se foi a rede daqui que
+        // mudou, a culpa não é dele.
+        let blamed = self.relayed && !self.troubles.moved;
+        let relay = self.relay.take().filter(|_| blamed);
         if relay.is_some_and(|r| r.is_silent(Instant::now())) {
             self.troubles.relay = Some(Trouble::Lost);
         }

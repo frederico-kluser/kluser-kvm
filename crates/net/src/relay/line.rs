@@ -370,6 +370,10 @@ fn trouble(e: &io::Error) -> Trouble {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+    use tokio::time::timeout;
 
     #[test]
     fn o_tamanho_de_cada_mensagem_vem_do_cabecalho() {
@@ -386,5 +390,31 @@ mod tests {
         for first in [0x80, 0xc0, b'H' | 0x80] {
             assert!(message_size(&[first, 0, 0, 0]).is_err());
         }
+    }
+
+    /// Em TCP nada garante que uma mensagem chegue de uma vez.
+    #[tokio::test]
+    async fn o_enchimento_que_chega_depois_nao_desloca_o_pacote_seguinte() -> io::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (near, far) = tokio::join!(
+            TcpStream::connect(listener.local_addr()?),
+            listener.accept()
+        );
+        let (mut stream, (mut far, _)) = (Stream::new(near?), far?);
+        far.write_all(&[0x40, 0, 0, 5, 1, 2, 3, 4, 5]).await?;
+        let early = timeout(Duration::from_millis(50), next(&mut stream)).await;
+        assert!(early.is_err(), "faltam três bytes");
+        far.write_all(&[0, 0, 0, 0x40, 1, 0, 1, 9, 0, 0, 0]).await?;
+        assert_eq!(
+            next(&mut stream).await?,
+            [0x40, 0, 0, 5, 1, 2, 3, 4, 5, 0, 0, 0]
+        );
+        assert_eq!(next(&mut stream).await?, [0x40, 1, 0, 1, 9, 0, 0, 0]);
+        Ok(())
+    }
+
+    async fn next(stream: &mut Stream) -> io::Result<Vec<u8>> {
+        let place = poll_fn(|cx| stream.poll_receive(cx)).await?;
+        Ok(stream.inbox[place].to_vec())
     }
 }
