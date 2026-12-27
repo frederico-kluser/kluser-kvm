@@ -91,7 +91,7 @@ impl Lab {
         eventually("mouse na janela de ensaio", || {
             nudge(1, 0);
             put_cursor(left + 320, top + 200);
-            lab.lines().iter().any(|line| line.starts_with("ponteiro"))
+            lab.everything().iter().any(|line| is_pointer(line))
         });
         lab.lines();
         lab
@@ -118,12 +118,20 @@ impl Lab {
         (at.x, at.y)
     }
 
-    /// O que ela relatou desde a última consulta. Uma tecla digitada agora marca o fim.
+    /// Tudo o que ela relatou desde a última consulta. Uma tecla digitada agora marca o fim.
     #[track_caller]
-    fn lines(&self) -> Vec<String> {
+    fn everything(&self) -> Vec<String> {
         strike(SCAN_F13, false);
         let mut seen = self.until("tecla F13 sobe");
         seen.retain(|line| !line.starts_with("tecla F13"));
+        seen
+    }
+
+    /// O mesmo, sem o ponteiro: quando as janelas mudam, o Windows repete a posição dele mesmo parado.
+    #[track_caller]
+    fn lines(&self) -> Vec<String> {
+        let mut seen = self.everything();
+        seen.retain(|line| !is_pointer(line));
         seen
     }
 
@@ -136,6 +144,10 @@ impl Lab {
         };
         self.lines().iter().filter_map(quoted).collect()
     }
+}
+
+fn is_pointer(line: &str) -> bool {
+    line.starts_with("ponteiro")
 }
 
 impl Drop for Lab {
@@ -206,14 +218,15 @@ fn janela_de_ensaio_recebe_teclado_mouse_e_roda() {
         go(&mut injector, 100 + 10 * step, 90 + 5 * step);
     }
     injector.button(button::LEFT, Phase::Up).unwrap();
-    let lines = lab.lines();
-    let clicks: Vec<&String> = lines.iter().filter(|l| l.starts_with("botao")).collect();
+    let lines = lab.everything();
+    let clicks: Vec<&String> = lines.iter().filter(|l| !is_pointer(l)).collect();
     assert_eq!(
         clicks,
         ["botao Left desce 100.0 90.0", "botao Left sobe 300.0 190.0"]
     );
-    let from = lines.iter().position(|l| l.contains("desce")).unwrap();
-    assert!(lines[from..].iter().any(|l| l.starts_with("ponteiro")));
+    // Entre a descida e a subida, ela viu o ponteiro passar.
+    let at = |end: &str| lines.iter().position(|l| l.contains(end)).unwrap();
+    assert!(lines[at("desce")..at("sobe")].iter().any(|l| is_pointer(l)));
 
     for (button, name) in [
         (button::RIGHT, "Right"),

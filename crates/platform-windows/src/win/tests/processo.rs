@@ -16,6 +16,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use super::aplicacao::injector;
 use super::captura::start;
+use super::observacao::watch;
 use crate::win::Windows;
 
 const SHIFT: KeyUsage = KeyUsage::keyboard(0xE1);
@@ -161,6 +162,7 @@ fn serve() {
     see_real_pixels();
     let tap = Recorder::new(true);
     let mut capture = None;
+    let mut watching = None;
     let mut applier: Option<Box<dyn Injector>> = None;
     let mut window = None;
     for order in std::io::stdin().lines().map_while(Result::ok) {
@@ -191,6 +193,14 @@ fn serve() {
                 let partial = TapState::Lost(DeviceError::Partial);
                 tap.has(Got::State(partial)).to_string()
             }
+            "vigiar" => {
+                watching = Some(watch());
+                "ok".into()
+            }
+            "trocas" => watching
+                .as_ref()
+                .map_or(0, |(_, desk)| desk.changes())
+                .to_string(),
             "digitar" => apply(&mut applier, |it| {
                 it.key(A, Phase::Down, false)?;
                 it.key(A, Phase::Up, false)
@@ -302,9 +312,13 @@ fn janela_com_mais_privilegio_nao_vira_falso_sucesso() {
     // Ela vem para a frente no meio do uso, com uma tecla e um botão mantidos.
     put_cursor(common.0, common.1);
     assert_eq!(other.ask("capturar"), "ok");
+    assert_eq!(other.ask("vigiar"), "ok");
     assert_eq!(other.ask("segurar"), "ok");
+    assert_eq!(other.ask("trocas"), "0");
     bring_to_front(stage.witness.window as HWND);
     eventually("perda percebida", || other.ask("caiu") == "true");
+    // Quem recebe também é avisado: sem ver o teclado físico, a sessão não pode continuar.
+    eventually("sessão encerrada", || other.ask("trocas") == "1");
     assert_eq!(other.ask("digitar"), "Rejected");
     assert_eq!(other.ask("soltar"), "Rejected");
     assert!(sys::is_down(VK_LSHIFT), "ninguém comum solta com ela ali");

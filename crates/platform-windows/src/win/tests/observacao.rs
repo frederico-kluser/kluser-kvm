@@ -16,7 +16,7 @@ use crate::win::observer::{KeyboardWatch, Observer};
 
 /// Destino que anota as teclas físicas.
 #[derive(Default)]
-struct Desk {
+pub(super) struct Desk {
     seen: Mutex<Vec<(KeyUsage, Phase)>>,
     swallow: AtomicBool,
     changed: AtomicU32,
@@ -27,7 +27,7 @@ impl Desk {
         std::mem::take(&mut *self.seen.lock().unwrap())
     }
 
-    fn changes(&self) -> u32 {
+    pub(super) fn changes(&self) -> u32 {
         self.changed.load(Ordering::Relaxed)
     }
 }
@@ -47,7 +47,7 @@ impl LocalSink for Desk {
     }
 }
 
-fn watch() -> (KeyboardWatch, Arc<Desk>) {
+pub(super) fn watch() -> (KeyboardWatch, Arc<Desk>) {
     let desk = Arc::new(Desk::default());
     let mut watch = KeyboardWatch::default();
     watch.start(Arc::clone(&desk) as _).expect("observação");

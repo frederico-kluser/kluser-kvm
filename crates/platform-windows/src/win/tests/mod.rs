@@ -10,6 +10,7 @@ mod captura;
 mod fisico;
 mod observacao;
 mod processo;
+mod sonda;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
@@ -139,8 +140,10 @@ struct Stage {
     _turn: MutexGuard<'static, ()>,
 }
 
+/// Um ensaio por vez: todos usam o mesmo teclado e o mesmo mouse.
+static TURN: Mutex<()> = Mutex::new(());
+
 fn stage() -> Option<Stage> {
-    static TURN: Mutex<()> = Mutex::new(());
     if !is_allowed() {
         println!("pulado: usa teclado e mouse. Peça com KKVM_ENSAIO_REAL=1 em uma máquina livre.");
         return None;
