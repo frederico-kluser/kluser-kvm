@@ -63,14 +63,14 @@ jobs:
       - name: Compilar
         run: cargo test --workspace --locked --no-run
       - name: Testar
-        run: cargo test --workspace --locked
-      # Uma imagem de cada tela, desenhada por software, para quem revisa.
+        run: cargo test --workspace --locked --no-fail-fast
+      # Uma imagem de cada tela, desenhada por software, para quem revisa. Também quando algo falhou.
       - name: Desenhar as telas
-        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
         env:
           KKVM_TELAS: ${{ runner.temp }}/telas
         run: cargo test --locked -p kkvm-ui --test telas -- --ignored gravar_imagens
-      - if: runner.os == 'Linux' && github.event_name == 'pull_request'
+      - if: "!cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: telas

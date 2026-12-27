@@ -105,6 +105,13 @@ impl Side {
 
 impl Drop for Side {
     fn drop(&mut self) {
+        // Quem falhou nem sempre é quem se queixou.
+        if std::thread::panicking()
+            && say(&self.asks, &ToWindow::Read).is_ok()
+            && let Ok(Some(FromWindow::Texts(texts))) = hear(&mut self.answers)
+        {
+            eprintln!("Na tela de {}: {texts:#?}", self.name);
+        }
         // Só as janelas que este ensaio abriu.
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -214,15 +221,12 @@ fn pair(a: &mut Side, b: &mut Side) {
     b.see(format!("{} está pareado com este computador.", a.name));
     a.acknowledge();
     b.acknowledge();
+    b.click("Parar");
 }
 
-/// `b` fica visível.
+/// `b` fica visível, e só ele.
 fn appear(b: &mut Side, newcomers: bool) {
     b.click("Receber");
-    // Ainda visível de antes. O prazo pode estar no fim.
-    if b.shows("Visível como") {
-        b.click("Parar");
-    }
     if newcomers && b.shows("Aceitar um computador novo") {
         b.click("Aceitar um computador novo");
     }
@@ -258,6 +262,8 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     } else {
         find_by_address(a, b, false);
     }
+    // Um par também pode ser chamado sem estar à vista, no último endereço conhecido, que aqui já mudou.
+    a.see("Pronto para receber");
     let with_video = plot == Plot::ExitKey;
     if with_video {
         a.click("Pedir também a imagem da tela");
