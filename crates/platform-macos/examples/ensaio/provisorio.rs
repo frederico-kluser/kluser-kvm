@@ -2,20 +2,27 @@
 
 use crate::cenarios::{
     CAPS, COMMAND, DisableSecureEventInput, EnableSecureEventInput, F8, Guard, SPACE, Stop, TAB,
-    control, cursor, go, injector, leave, until, within,
+    control, cursor, describe, go, injector, leave, until, within,
 };
 use crate::fisico::Hardware;
 use crate::janela::{Lab, front};
 use kkvm_platform::{Cancel, Function, Injector, KeyUsage, Phase, Platform};
-use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFMachPort, CFNumber, CFRetained, CFRunLoop, CFString, CFType,
+    kCFRunLoopCommonModes,
+};
 use objc2_core_graphics::{
     CGDisplayCopyAllDisplayModes, CGDisplayCopyDisplayMode, CGDisplayIsAsleep, CGDisplayMode,
-    CGDisplaySetDisplayMode, CGEvent, CGEventSource, CGEventSourceStateID, CGMainDisplayID,
-    CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGDisplaySetDisplayMode, CGEvent, CGEventField, CGEventSource, CGEventSourceStateID,
+    CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
+    CGMainDisplayID, CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo,
+    CGWindowListOption,
 };
 use objc2_io_kit::{IOHIDGetModifierLockState, IOHIDSetModifierLockState, kIOHIDCapsLockState};
+use std::ffi::c_void;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
+use std::ptr::NonNull;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -156,6 +163,95 @@ pub fn trava(_: Box<dyn Platform>) {
     set(before);
     sleep(Duration::from_millis(300));
     println!("no fim: {}", get());
+}
+
+/// Mostra os eventos de modificador que passam pela sessão. Só ouve.
+fn spy() {
+    unsafe extern "C-unwind" fn look(
+        _: CGEventTapProxy,
+        kind: CGEventType,
+        event: NonNull<CGEvent>,
+        _: *mut c_void,
+    ) -> *mut CGEvent {
+        // SAFETY: o evento é válido durante a chamada.
+        let given = Some(unsafe { event.as_ref() });
+        let field = |f| CGEvent::integer_value_field(given, f);
+        println!(
+            "    tap: tipo {}, código {}, flags {:#x}, processo {}, estado {}, dados {:#x}",
+            kind.0,
+            field(CGEventField::KeyboardEventKeycode),
+            CGEvent::flags(given).0,
+            field(CGEventField::EventSourceUnixProcessID),
+            field(CGEventField::EventSourceStateID),
+            field(CGEventField::EventSourceUserData)
+        );
+        event.as_ptr()
+    }
+    std::thread::spawn(|| {
+        // SAFETY: o tratador não usa o contexto, e a constante vem do sistema.
+        let (port, modes) = unsafe {
+            let port = CGEvent::tap_create(
+                CGEventTapLocation::SessionEventTap,
+                CGEventTapPlacement::HeadInsertEventTap,
+                CGEventTapOptions::ListenOnly,
+                1 << CGEventType::FlagsChanged.0,
+                Some(look),
+                std::ptr::null_mut(),
+            );
+            (port.expect("tap"), kCFRunLoopCommonModes)
+        };
+        let source = CFMachPort::new_run_loop_source(None, Some(&port), 0).expect("fonte");
+        CFRunLoop::current()
+            .expect("laço")
+            .add_source(Some(&source), modes);
+        CFRunLoop::run();
+    });
+    sleep(Duration::from_millis(300));
+}
+
+/// O que a troca da trava pelo IOKit faz aparecer para quem observa e para quem captura.
+pub fn eco(platform: Box<dyn Platform>) {
+    let hardware = Hardware::open();
+    let _lab = Lab::open();
+    spy();
+    let mut inject = injector(&*platform);
+    let mut watch = platform.local_watch().expect("observação");
+    let sink = Arc::new(Stop::default());
+    watch.start(Arc::clone(&sink) as _).expect("observação");
+    for turn in ["liga", "desliga"] {
+        for phase in [Phase::Down, Phase::Up] {
+            println!("  Caps Lock aplicado, {turn}, {phase:?}");
+            inject.key(CAPS, phase, false).expect("trava");
+            sleep(Duration::from_millis(300));
+        }
+        let seen: Vec<_> = sink.keys.lock().unwrap().drain(..).collect();
+        println!("observação viu como daqui: {seen:x?}");
+    }
+    for phase in [Phase::Down, Phase::Up] {
+        println!("  Shift aplicado, {phase:?}");
+        let shift = KeyUsage::keyboard(0xE1);
+        inject.key(shift, phase, false).expect("tecla");
+        sleep(Duration::from_millis(100));
+    }
+    let seen: Vec<_> = sink.keys.lock().unwrap().drain(..).collect();
+    println!("observação viu como daqui: {seen:x?}");
+    watch.stop();
+
+    let selector = kIOHIDCapsLockState as i32;
+    let state = || CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0;
+    let mut capture = platform.capture().expect("captura");
+    let (guard, mut reader) = Guard::new();
+    control(&mut *capture, &guard);
+    println!("  a trava muda durante o controle, como o teclado faria");
+    IOHIDSetModifierLockState(hardware.0, selector, true);
+    sleep(Duration::from_millis(300));
+    println!("trava: {:#x}", state());
+    let mut seen = Vec::new();
+    reader.drain(&mut |c| seen.push(describe(&c)));
+    println!("captura viu: {seen:?}");
+    leave(&mut *capture, &guard, hardware);
+    sleep(Duration::from_millis(300));
+    println!("trava depois de sair: {:#x}", state());
 }
 
 /// O segundo caminho da tecla de saída com Caps Lock ligado.
@@ -464,10 +560,10 @@ pub fn tela_apagada(platform: Box<dyn Platform>) {
         *sink.changed.lock().unwrap()
     );
     println!("solta: {:?}", inject.key(shift, Phase::Up, false));
-    println!(
-        "mantida depois: {}",
-        CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, 0x38)
-    );
+    let held = || CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, 0x38);
+    let start = Instant::now();
+    let free = within(Duration::from_secs(3), || !held());
+    println!("solta de verdade: {free} em {:?}", start.elapsed());
     println!("mover: {:?}", inject.move_by(2_560, 0));
     let start = Instant::now();
     while asleep() && start.elapsed() < Duration::from_secs(5) {

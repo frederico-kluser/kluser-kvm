@@ -30,7 +30,8 @@ const SCENARIOS: [(&str, Scenario); 8] = [
     ("parada", parada),
 ];
 
-const OTHERS: [(&str, Scenario); 18] = [
+const OTHERS: [(&str, Scenario); 19] = [
+    ("x-eco", crate::provisorio::eco),
     ("x-trava", crate::provisorio::trava),
     ("x-caps", crate::provisorio::caps),
     ("x-janelas", crate::provisorio::janelas),
@@ -445,7 +446,7 @@ fn pessoa(platform: Box<dyn Platform>) {
     println!("3. Confira: o cursor não saiu do lugar, e o teclado e o mouse voltaram.");
 }
 
-fn describe(captured: &Captured) -> String {
+pub fn describe(captured: &Captured) -> String {
     let sign = |phase: &Phase| if *phase == Phase::Down { '+' } else { '-' };
     match captured {
         Captured::Engaged => "efetiva".into(),
@@ -868,7 +869,7 @@ fn presa(platform: Box<dyn Platform>) {
 /// Consome só F9, a tecla de parada deste ensaio.
 #[derive(Default)]
 pub struct Stop {
-    keys: Mutex<Vec<(KeyUsage, Phase)>>,
+    pub keys: Mutex<Vec<(KeyUsage, Phase)>>,
     pub changed: Mutex<u32>,
 }
 

@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         .args(["--all-targets", "--", "-D", "warnings"])
         .status();
     println!("=== clippy no macOS: {lint:?}");
-    run("x-trava");
+    run("x-eco");
     let fingers = Command::new(examples.join("ensaio"))
         .arg("x-dedos")
         .env("KKVM_ENSAIO_SEGUIDO", "1")
@@ -44,16 +44,7 @@ fn main() -> ExitCode {
     run("pessoa");
     let _ = fingers.and_then(|mut f| f.wait());
     let good = [lint.is_ok_and(|s| s.success()), run("todos"), run("editor")];
-    for name in [
-        "x-atalhos",
-        "x-caps",
-        "x-midia",
-        "x-sem-permissao",
-        "x-geometria",
-        "x-telas",
-        "x-tela-apagada",
-        "x-bloqueio",
-    ] {
+    for name in ["x-tela-apagada", "x-bloqueio"] {
         run(name);
     }
     if good == [true; 3] {
