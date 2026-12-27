@@ -143,7 +143,7 @@ fn quem_recebe_encerra_pelo_proprio_teclado() {
 }
 
 #[test]
-fn rolagem_e_texto_chegam_ao_aplicativo() {
+fn rolagem_chega_ao_aplicativo() {
     let Some(server) = Server::start() else {
         return;
     };

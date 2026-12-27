@@ -6,25 +6,28 @@
 mod apoio;
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use apoio::janela::LabWindow;
 use apoio::plasma::{HEIGHT, Hands, Plasma, WIDTH};
 use apoio::processo::controlling;
 use apoio::{A, B, F8, Log, SHIFT, Seen, recorder, report, until};
 use kkvm_ipc::{Event, Order, Rehearsal, Waiting};
 use kkvm_platform::{
-    Availability, Backend, Cancel, CaptureOptions, DeviceError, Function, KeyUsage, Phase, Purpose,
-    ScrollUnit, SessionKind, TapState,
+    Availability, Backend, Cancel, CaptureOptions, DeviceError, Function, KeyUsage, Limitation,
+    Phase, Purpose, ScrollUnit, SessionKind, TapState, denormalize,
 };
 use kkvm_platform_linux::detect::Environment;
-use kkvm_wire::StopReason;
+use kkvm_wire::{SUBPIXEL, StopReason};
 
 const CONTROL: CaptureOptions = CaptureOptions {
     purpose: Purpose::Control,
     exit_key: F8,
 };
 const ESCAPE: KeyUsage = KeyUsage::keyboard(0x29);
+const QUOTE: KeyUsage = KeyUsage::keyboard(0x34);
 const META: KeyUsage = KeyUsage::keyboard(0xE3);
 
 fn begin(hands: &mut Hands, log: &Log) {
@@ -49,6 +52,9 @@ fn portais_de_verdade_sao_reconhecidos() {
         ));
     }
 
+    // Sem um aplicativo instalado por trás do processo, o KDE não registra o atalho da parada.
+    assert_eq!(platform.local_watch().err(), Some(DeviceError::Unsupported));
+
     // Só com o XWayland à vista, a sessão continua sendo Wayland, e ninguém usa o caminho do X11.
     let environment = Environment {
         display: Some(plasma.xwayland()),
@@ -67,7 +73,7 @@ fn entrada_aplicada_chega_ao_aplicativo() {
     let _others = plasma.hands();
     let window = plasma.window();
     let mut injector = plasma.platform().injector(&Cancel::default()).unwrap();
-    eprintln!("{:?}", injector.limitations());
+    assert_eq!(injector.limitations(), [Limitation::LocalStateUnknown]);
     let monitors = injector.monitors();
     assert_eq!(monitors.len(), 1);
     assert_eq!(
@@ -75,15 +81,41 @@ fn entrada_aplicada_chega_ao_aplicativo() {
         (WIDTH as u32, HEIGHT as u32)
     );
 
+    let (x, y) = denormalize(&monitors[0], 1 << 31, 1 << 31);
+    let (x, y) = (x + 40.0, y + 30.0);
     injector.move_to(0, 1 << 31, 1 << 31).unwrap();
-    injector.move_by(40 * 256, 30 * 256).unwrap();
+    injector.move_by(40 * SUBPIXEL, 30 * SUBPIXEL).unwrap();
     injector.button(3, Phase::Down).unwrap();
     injector.button(3, Phase::Up).unwrap();
+    // Arraste.
+    injector.button(1, Phase::Down).unwrap();
+    injector.move_by(SUBPIXEL * 5 / 2, 0).unwrap();
+    injector.button(1, Phase::Up).unwrap();
     injector.scroll(0, 120, ScrollUnit::Notch120).unwrap();
+    // Tecla morta: o mapa é do compositor, e quem compõe a letra é o aplicativo.
+    for key in [QUOTE, A] {
+        injector.key(key, Phase::Down, false).unwrap();
+        injector.key(key, Phase::Up, false).unwrap();
+    }
     injector.key(SHIFT, Phase::Down, false).unwrap();
     injector.key(A, Phase::Down, false).unwrap();
     // Quem repete é o compositor.
-    window.until("tecla KeyA desce 1");
+    let seen = window.until("tecla KeyA desce 1");
+    let mut left = seen.iter();
+    for expected in [
+        format!("botao Middle desce {x:.1} {y:.1}"),
+        format!("botao Middle sobe {x:.1} {y:.1}"),
+        format!("botao Left desce {x:.1} {y:.1}"),
+        format!("botao Left sobe {:.1} {y:.1}", x + 2.5),
+        "roda linhas 0 1".into(),
+        "tecla KeyA desce 0 \"á\"".into(),
+        "tecla KeyA desce 0 \"A\"".into(),
+    ] {
+        assert!(
+            left.any(|line| *line == expected),
+            "{expected}, nesta ordem, em {seen:?}"
+        );
+    }
     drop(injector);
     window.until("tecla KeyA sobe");
 }
@@ -95,28 +127,71 @@ fn a_captura_retem_tudo_e_a_saida_devolve() {
     };
     let mut hands = plasma.hands();
     let window = plasma.window();
-    hands.tap(B);
-    window.until("tecla KeyB sobe");
-
     let mut capture = plasma.platform().capture().unwrap();
     let (tap, log) = recorder();
     capture.start(CONTROL, tap).unwrap();
     begin(&mut hands, &log);
     hands.tap(A);
     hands.motion(-30, 5);
+    hands.wheel(1);
     hands.click(1);
-    log.until(Seen::Button(1, Phase::Up));
+    let seen = log.until(Seen::Button(1, Phase::Up));
+    let expected = [
+        Seen::Key(A, Phase::Down, Some(false)),
+        Seen::Key(A, Phase::Up, Some(false)),
+        Seen::Motion(-30 * SUBPIXEL as i32, 5 * SUBPIXEL as i32),
+        Seen::Scroll(0, 120, ScrollUnit::Notch120),
+        Seen::Button(1, Phase::Down),
+        Seen::Button(1, Phase::Up),
+    ];
+    assert!(seen.ends_with(&expected), "{seen:?}");
     hands.press(F8);
     log.until(Seen::State(TapState::Disengaged));
     hands.release(F8);
 
-    // Cruzar de novo não recomeça nada, e o teclado é do aplicativo.
-    hands.cross();
-    hands.tap(B);
-    let seen = window.until("tecla KeyB sobe");
-    assert!(!seen.iter().any(|line| line.contains("KeyA")), "{seen:?}");
+    // Cruzar de novo não recomeça nada, e o teclado volta a ser do aplicativo.
+    until("uso local de volta", || {
+        hands.cross();
+        hands.tap(B);
+        window.sees("tecla KeyB sobe", Duration::from_millis(20))
+    });
+    assert!(!window.saw("KeyA"), "o que foi capturado não aparece aqui");
     assert!(log.rest().is_empty());
-    capture.stop();
+}
+
+/// Com dois monitores, só a borda de fora serve para começar. A do meio continua sendo passagem.
+#[test]
+fn a_borda_entre_monitores_nao_captura() {
+    let Some(plasma) = Plasma::with_monitors(2) else {
+        return;
+    };
+    let mut hands = plasma.hands();
+    let window = plasma.window();
+    let places: Vec<_> = hands
+        .0
+        .monitors()
+        .iter()
+        .map(|one| (one.x, one.y))
+        .collect();
+    assert_eq!(places, [(0, 0), (WIDTH as i32, 0)]);
+
+    let mut capture = plasma.platform().capture().unwrap();
+    let (tap, log) = recorder();
+    capture.start(CONTROL, tap).unwrap();
+    until("barreira ligada", || {
+        hands.accept();
+        std::thread::sleep(Duration::from_millis(50));
+        plasma.armed()
+    });
+    hands.0.move_to(0, u32::MAX, 1 << 31).unwrap();
+    for _ in 0..3 {
+        hands.motion(5, 0);
+    }
+    hands.tap(B);
+    window.until("tecla KeyB sobe");
+    assert!(log.rest().is_empty());
+    hands.cross();
+    log.engaged();
 }
 
 /// O KDE reserva Meta+Shift+Esc para tomar a entrada de volta de qualquer programa.
@@ -183,71 +258,141 @@ fn um_computador_controla_o_outro() {
     assert!(!seen.iter().any(|line| line.contains("KeyA")), "{seen:?}");
 }
 
-const VICTIM: &str = "KKVM_TESTE_VITIMA_KDE";
-
-/// Processo que opera a entrada e nunca termina sozinho. Só roda quando o teste seguinte o chama.
+/// Da tecla de saída até o aplicativo daqui voltar a receber o teclado.
 #[test]
-#[ignore = "auxiliar do teste de morte do processo"]
-fn vitima() {
-    let Ok(address) = std::env::var(VICTIM) else {
-        return;
-    };
-    let platform = kkvm_platform_linux::open(Environment {
-        session_type: Some("wayland".into()),
-        session_bus: Some(address),
-        ..Environment::default()
-    });
-    let mut out = std::io::stdout();
-    let mut say = |line: &str| writeln!(out, "{line}").and_then(|()| out.flush()).unwrap();
-    let mut injector = platform.injector(&Cancel::default()).unwrap();
-    let mut capture = platform.capture().unwrap();
-    let (tap, log) = recorder();
-    capture.start(CONTROL, tap).unwrap();
-    say("esperando");
-    until("captura", || log.next(Duration::from_secs(1)).is_some());
-    injector.key(A, Phase::Down, false).unwrap();
-    injector.flush().unwrap();
-    log.until(Seen::Key(A, Phase::Down, Some(false)));
-    say("presa");
-    std::thread::sleep(Duration::from_secs(60));
-}
-
-#[test]
-fn morte_do_processo_devolve_o_uso_local() {
+fn a_saida_e_rapida() {
     let Some(plasma) = Plasma::start() else {
         return;
     };
     let mut hands = plasma.hands();
     let window = plasma.window();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "vitima", "--ignored", "--nocapture"])
-        .env(VICTIM, plasma.environment().session_bus.unwrap())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let output = BufReader::new(child.stdout.take().unwrap());
-    let (sender, lines) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in output.lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    hands.begin(|within| {
-        let deadline = Instant::now() + within;
-        let left = || deadline.saturating_duration_since(Instant::now());
-        std::iter::from_fn(|| lines.recv_timeout(left()).ok()).any(|line| line.ends_with("presa"))
-    });
-    let start = Instant::now();
-    child.kill().unwrap();
-    until("uso local de volta", || {
-        hands.tap(B);
-        window.sees("tecla KeyB desce", Duration::from_millis(20))
+    let mut capture = plasma.platform().capture().unwrap();
+    let spent = (0..10).map(|_| {
+        let (tap, log) = recorder();
+        capture.start(CONTROL, tap).unwrap();
+        begin(&mut hands, &log);
+        let spent = back(&mut hands, &window, |hands| hands.press(F8));
+        hands.release(F8);
+        spent
     });
     report(
-        "KDE, morte do processo até o uso local",
-        vec![start.elapsed()],
+        "KDE, tecla de saída até o aplicativo daqui",
+        spent.collect(),
     );
-    child.wait().unwrap();
+}
+
+/// Quanto o aplicativo daqui demora a receber teclas depois de `free`.
+fn back(hands: &mut Hands, window: &LabWindow, free: impl FnOnce(&mut Hands)) -> Duration {
+    // O que ele já tinha recebido não conta.
+    while window.sees("", Duration::ZERO) {}
+    let start = Instant::now();
+    free(hands);
+    until("uso local de volta", || {
+        hands.tap(B);
+        window.sees("tecla KeyB desce", Duration::from_millis(2))
+    });
+    start.elapsed()
+}
+
+#[test]
+fn queda_do_compositor_encerra_os_dois_lados() {
+    let Some(mut plasma) = Plasma::start() else {
+        return;
+    };
+    let mut hands = plasma.hands();
+    let mut capture = plasma.platform().capture().unwrap();
+    let (tap, log) = recorder();
+    capture.start(CONTROL, tap).unwrap();
+    begin(&mut hands, &log);
+    plasma.kill("kwin");
+    assert_eq!(log.lost(), DeviceError::Lost);
+    until("fim da aplicação", || {
+        hands.0.key(A, Phase::Down, false).is_err()
+    });
+}
+
+const VICTIM: &str = "KKVM_TESTE_VITIMA_KDE";
+const BUS: &str = "DBUS_SESSION_BUS_ADDRESS";
+
+/// Processo que nunca termina sozinho, preso à entrada de um dos dois jeitos. Só roda quando os
+/// testes seguintes o chamam.
+#[test]
+#[ignore = "auxiliar dos testes de morte do processo"]
+fn vitima() {
+    let Ok(role) = std::env::var(VICTIM) else {
+        return;
+    };
+    let platform = kkvm_platform_linux::open(Environment {
+        session_type: Some("wayland".into()),
+        session_bus: std::env::var(BUS).ok(),
+        ..Environment::default()
+    });
+    if role == "aplica" {
+        let mut injector = platform.injector(&Cancel::default()).unwrap();
+        injector.key(A, Phase::Down, false).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+    }
+    let mut capture = platform.capture().unwrap();
+    let (tap, log) = recorder();
+    capture.start(CONTROL, tap).unwrap();
+    until("captura", || log.next(Duration::from_secs(1)).is_some());
+    let mut out = std::io::stdout();
+    writeln!(out, "presa").and_then(|()| out.flush()).unwrap();
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+fn victim(plasma: &Plasma, role: &str) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "vitima", "--ignored", "--nocapture"])
+        .env(VICTIM, role)
+        .env(BUS, plasma.environment().session_bus.unwrap())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn morte_de_quem_controla_devolve_o_uso_local() {
+    let Some(plasma) = Plasma::start() else {
+        return;
+    };
+    let mut hands = plasma.hands();
+    let window = plasma.window();
+    let spent = (0..5).map(|_| {
+        let mut child = victim(&plasma, "captura");
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let (sender, held) = channel();
+        std::thread::spawn(move || {
+            let mut lines = output.lines().map_while(Result::ok);
+            lines.any(|line| line.ends_with("presa")) && sender.send(()).is_ok()
+        });
+        hands.begin(|within| held.recv_timeout(within).is_ok());
+        let spent = back(&mut hands, &window, |_| child.kill().unwrap());
+        child.wait().unwrap();
+        spent
+    });
+    report(
+        "KDE, morte de quem controla até o aplicativo daqui",
+        spent.collect(),
+    );
+}
+
+#[test]
+fn morte_de_quem_recebe_solta_as_teclas() {
+    let Some(plasma) = Plasma::start() else {
+        return;
+    };
+    let _hands = plasma.hands();
+    let window = plasma.window();
+    let spent = (0..5).map(|_| {
+        let mut child = victim(&plasma, "aplica");
+        window.until("tecla KeyA desce");
+        let start = Instant::now();
+        child.kill().unwrap();
+        window.until("tecla KeyA sobe");
+        let spent = start.elapsed();
+        child.wait().unwrap();
+        spent
+    });
+    report("KDE, morte de quem recebe até a soltura", spent.collect());
 }

@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use kkvm_platform::{Cancel, Injector, KeyUsage, Phase, Platform};
+use kkvm_platform::{Cancel, Injector, KeyUsage, Phase, Platform, ScrollUnit};
 use kkvm_platform_linux::detect::Environment;
 use kkvm_wire::SUBPIXEL;
 use tokio::runtime::Runtime;
@@ -93,6 +93,11 @@ fn vars(home: &Path, bus: &Bus) -> Vec<(&'static str, String)> {
 
 impl Plasma {
     pub fn start() -> Option<Self> {
+        Self::with_monitors(1)
+    }
+
+    /// Vários monitores ficam lado a lado, todos do mesmo tamanho.
+    pub fn with_monitors(monitors: u8) -> Option<Self> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let (Some(store), Some(kde), Some(portal)) = (
             service(STORE),
@@ -115,6 +120,11 @@ impl Plasma {
                 "[preferred]\ndefault=kde\n",
             ),
             ("kwinrc", "[Windows]\nFocusStealingPreventionLevel=0\n"),
+            // Um teclado com teclas mortas.
+            (
+                "kxkbrc",
+                "[Layout]\nUse=true\nLayoutList=us\nVariantList=intl\n",
+            ),
             ("kdeglobals", "[KDE]\nAnimationDurationFactor=0\n"),
         ] {
             std::fs::write(config.join(file), text).unwrap();
@@ -134,10 +144,13 @@ impl Plasma {
         };
         plasma.spawn("permissoes", &store, &[]);
         plasma.serves(STORE);
-        let (width, height) = (WIDTH.to_string(), HEIGHT.to_string());
-        let size = ["--width", &width, "--height", &height];
+        let [width, height, monitors] =
+            [WIDTH, HEIGHT, monitors.into()].map(|number| number.to_string());
+        let screen = ["--width", &width, "--height", &height];
+        let screens = ["--output-count", monitors.as_str()];
         let options = ["--virtual", "--no-lockscreen", "--socket", SOCKET];
-        plasma.spawn("kwin", "kwin_wayland", &[&options[..], &size].concat());
+        let options = [&options[..], &screen, &screens].concat();
+        plasma.spawn("kwin", "kwin_wayland", &options);
         plasma.serves(KWIN);
         plasma.offers(
             KWIN,
@@ -239,6 +252,19 @@ impl Plasma {
         kkvm_platform_linux::open(self.environment())
     }
 
+    /// Derruba um dos programas da sessão.
+    pub fn kill(&mut self, name: &str) {
+        let child = self.children.iter_mut().find(|(other, _)| *other == name);
+        let (_, child) = child.unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// Se o portal já ligou a barreira de uma captura.
+    pub fn armed(&self) -> bool {
+        read_to_string(self.log("portal-kde")).is_ok_and(|log| log.contains("Enable called"))
+    }
+
     /// Teclado e mouse da pessoa. O KWin só anuncia que há teclado depois disto.
     pub fn hands(&self) -> Hands {
         Hands(self.platform().injector(&Cancel::default()).unwrap())
@@ -318,16 +344,26 @@ impl Hands {
         self.0.move_by(dx * SUBPIXEL, dy * SUBPIXEL).unwrap();
     }
 
-    /// Leva o ponteiro à borda direita e insiste nela.
+    pub fn wheel(&mut self, notches: i32) {
+        let turn = self.0.scroll(0, notches * 120, ScrollUnit::Notch120);
+        turn.unwrap();
+    }
+
+    /// Leva o ponteiro à última borda direita e insiste nela.
     pub fn cross(&mut self) {
-        self.motion(WIDTH, 0);
+        self.motion(10 * WIDTH, 0);
         self.motion(5, 0);
     }
 
-    /// Aceita o pedido do sistema com Enter e cruza a borda, até `begun` dizer que começou.
+    /// Aceita o pedido do sistema, se ele está na tela.
+    pub fn accept(&mut self) {
+        self.tap(ENTER);
+    }
+
+    /// Aceita o pedido do sistema e cruza a borda, até `begun` dizer que começou.
     pub fn begin(&mut self, mut begun: impl FnMut(Duration) -> bool) {
         until("captura no KDE", || {
-            self.tap(ENTER);
+            self.accept();
             self.cross();
             begun(Duration::from_millis(200))
         });
