@@ -180,6 +180,7 @@ impl Screens {
             asks.push(Command::Receive {
                 pairing: self.newcomers || !known,
             });
+            self.newcomers = false;
         }
         weak(
             ui,

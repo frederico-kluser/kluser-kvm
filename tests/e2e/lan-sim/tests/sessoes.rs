@@ -124,6 +124,11 @@ impl Hands {
         self.ask(ToHands::Tap(key));
     }
 
+    /// Sem esperar: o processo de entrada pode terminar antes de responder.
+    fn tell(&mut self, ask: ToHands) {
+        let _ = say(&self.asks, &ask);
+    }
+
     /// Espera o processo terminar e devolve o que os aplicativos receberam. Nada pode ficar pressionado.
     fn over(mut self) -> Vec<Edge> {
         loop {
@@ -214,6 +219,10 @@ fn pair(a: &mut Side, b: &mut Side) {
 /// `b` fica visível.
 fn appear(b: &mut Side, newcomers: bool) {
     b.click("Receber");
+    // Ainda visível de antes. O prazo pode estar no fim.
+    if b.shows("Visível como") {
+        b.click("Parar");
+    }
     if newcomers && b.shows("Aceitar um computador novo") {
         b.click("Aceitar um computador novo");
     }
@@ -288,8 +297,7 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     let (held, (here, away)) = match plot {
         Plot::ExitWhileDragging => {
             hands.ask(ToHands::Button(1, true));
-            hands.tap(EXIT);
-            hands.ask(ToHands::Button(1, false));
+            hands.tell(ToHands::Tap(EXIT));
             (Some(1), by_a())
         }
         Plot::ReceiverStops => {
@@ -306,16 +314,17 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
             )
         }
         Plot::ExitKey | Plot::Refused => {
-            hands.tap(EXIT);
+            hands.tell(ToHands::Tap(EXIT));
             (None, by_a())
         }
     };
-    // Quem recebe solta o que ficou pressionado.
-    if let Some(button) = held {
-        expected.extend([Edge::Button(button, true), Edge::Button(button, false)]);
-    }
     a.see(here);
     b.see(away);
+    if let Some(button) = held {
+        // Quem recebe já soltou por conta própria, e só agora a pessoa solta de verdade.
+        expected.extend([Edge::Button(button, true), Edge::Button(button, false)]);
+        hands.tell(ToHands::Button(button, false));
+    }
     let received = there.over();
     if received != expected {
         let place = received.iter().zip(&expected).position(|(a, b)| a != b);

@@ -402,7 +402,7 @@ impl Core {
     }
 
     /// Anuncia, ou refaz o anúncio. Sem ele a recepção continua valendo, e o outro lado digita o endereço.
-    fn announce(&mut self) {
+    pub(crate) fn announce(&mut self) {
         if let Some(reception) = &mut self.reception
             && let Err(failure) = reception.announce(&self.settings.nickname)
         {

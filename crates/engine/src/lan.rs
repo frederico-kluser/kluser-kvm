@@ -53,6 +53,12 @@ impl Reception {
         self.until = Instant::now() + LIFETIME;
     }
 
+    /// Continua valendo só para quem já foi pareado.
+    pub fn close_to_strangers(&mut self) {
+        self.admission.set_pairing(false);
+        self.pairing = false;
+    }
+
     /// Anuncia, no lugar do anúncio anterior.
     pub fn announce(&mut self, nickname: &str) -> Result<(), Failure> {
         self.announcement = None;
