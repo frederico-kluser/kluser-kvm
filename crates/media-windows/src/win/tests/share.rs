@@ -700,7 +700,10 @@ fn uma_falha_na_thread_vira_fim() {
 
 #[test]
 fn so_ha_h264() {
-    assert_eq!(System.encodes(), [Format::H264]);
+    assert!(crate::win::share::is_possible());
+    // Em cargo test --lib isolado o auxiliar pode não ter sido construído.
+    let installed = crate::win::process::program().is_some();
+    assert_eq!(System.encodes(), crate::win::offer(installed));
     assert_eq!(System.decodes(), [Format::H264]);
     let show = Show::with(|outlet| System.share(Format::Vp8, outlet));
     assert_eq!(show.next(), Shared::Ended(End::Unsupported));

@@ -33,7 +33,7 @@ pub struct System;
 
 impl Studio for System {
     fn encodes(&self) -> Vec<Format> {
-        offer(share::is_possible())
+        offer(process::program().is_some() && share::is_possible())
     }
 
     fn decodes(&self) -> Vec<Format> {

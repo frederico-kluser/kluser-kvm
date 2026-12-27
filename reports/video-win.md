@@ -37,6 +37,29 @@ Quando um decodificador por software aceita a primeira chave sem devolver a imag
 tenta a mesma chave em um decodificador novo uma vez. Um quadro dependente sem imagem não
 provoca a troca. O CI simula o primeiro resultado vazio e confere também o quadro seguinte.
 
+## Ciclo de vida do seletor
+
+No Windows Server do ensaio, [consultar a disponibilidade da captura](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52177289718/job/161346387732)
+elevou a contagem de handles de 377 para 392 entre a quinta e a vigésima consulta. Guardamos
+a disponibilidade da API por processo. Cada compartilhamento continua pedindo uma escolha explícita.
+Mesmo com a consulta corrigida, [abrir o seletor no painel](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52178153183/job/161349318189)
+deixou mais 35 handles entre a quinta e a quadragésima vez (377 para 412).
+
+O executável `kluser-kvm-captura.exe`, ao lado do painel, atende uma escolha por processo.
+Recebe a ordem pelo canal privado e espera o painel em primeiro plano. A captura só começa
+depois da escolha e do primeiro pedido de quadro. O canal aceita um pedido por vez, valida
+tamanho e formato e transporta o instante da captura. Perder o canal manda encerrar.
+Se o auxiliar não estiver instalado, o painel continua podendo receber imagem e usar a entrada.
+
+Na [prova com o auxiliar](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52179171208/job/161352411978),
+as três execuções otimizadas repetiram 55 consultas e 40 aberturas cada. A contagem do
+processo do painel ficou estável entre as medições. Cada coluna pertence a uma execução.
+
+| Handles no painel | 1 | 2 | 3 |
+| --- | ---: | ---: | ---: |
+| 5ª e 55ª consultas | 316 → 316 | 310 → 310 | 310 → 310 |
+| 5ª, 20ª e 40ª aberturas | 337 → 337 → 337 | 331 → 331 → 331 | 331 → 331 → 331 |
+
 ## Critérios
 
 ### Mostrar
@@ -59,7 +82,7 @@ provoca a troca. O CI simula o primeiro resultado vazio e confere também o quad
 | Uma rede parada por 2 s não acumula: saem os dois quadros que já tinham a vez, e o seguinte é de agora | comprovado no runner | `a_rede_parada_nao_acumula` |
 | Uma tela parada se repete a cada 250 ms, e um pedido de quadro-chave não espera uma mudança | comprovado no runner | `a_tela_parada_se_repete` |
 | Uma janela esticada sem parar continua à vista | comprovado no runner | `a_janela_esticada_continua_a_vista` |
-| Abrir e fechar 50 vezes a captura, e 20 vezes o seletor, não deixa thread, handle, memória nem borda | comprovado no runner | `abrir_e_fechar_nao_deixa_nada`, `abrir_e_fechar_o_seletor_nao_deixa_nada` |
+| Abrir e fechar 50 vezes a captura, e 40 vezes o seletor, mantém o uso de recursos nos limites do ensaio | comprovado no runner | `abrir_e_fechar_nao_deixa_nada`, `abrir_e_fechar_o_seletor_nao_deixa_nada` |
 | Mais de um monitor, rotação, escalas diferentes, HDR de verdade e troca de placa | não verificado | Precisa de um Windows 11. |
 
 ### Comprimir e abrir
@@ -107,7 +130,7 @@ codificador dela, no mesmo modo, também devolve cada quadro na hora. Se uma ima
 ## Tempos
 
 Medições do passo `medir_o_compartilhamento` do [ensaio de Windows](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52087435344)
-com janela sintética. Os três números de cada coluna são mediana, p95 e p99 em milissegundos.
+com janela sintética e captura direta no processo de teste. Não incluem o canal do auxiliar. Os três números de cada coluna são mediana, p95 e p99 em milissegundos.
 Este passo produziu as medidas abaixo. A execução experimental completa teve falhas em outros passos.
 
 | Pedido | Primeiro quadro | Quadros/s | Captura até o quadro comprimido | Abrir o quadro | CPU em núcleos |
@@ -170,8 +193,9 @@ muda o branco, a captura se acerta em até um segundo.
    espera até a pessoa abrir a janela, sem dizer nada. A interface deveria trazer a janela para a frente antes.
 2. **`encodes()` e `decodes()` carregam a biblioteca de vídeo.** Na medição acima, a primeira consulta para abrir
    demorou 8,66 ms e a de mostrar, 32,42 ms. Faça a consulta fora da thread da janela.
-3. **Descartar o `Closer` espera a thread acabar**, até 3 s se um codificador travou. A captura já parou no começo dessa
-   espera. Fora da thread da interface, ninguém nota.
+3. **Descartar o `Closer` encerra a entrega de quadros** e fecha o canal do auxiliar. A supervisão
+   dá 2 s para a saída e força a parada se necessário. O painel espera no máximo 2,5 s pela supervisão.
+   Essa espera ocorre fora do caminho da tecla de saída.
 4. Um pedido de quadro-chave com a tela parada pode esperar até 250 ms, porque quem captura só olha o pedido quando tem a vez.
 5. Uma janela minimizada continua com a última imagem.
 6. O programa fica com o COM ligado depois da primeira consulta, em modo de várias threads. As threads que o iniciam de
@@ -183,7 +207,7 @@ muda o branco, a captura se acerta em até um segundo.
 
 ## Outras decisões
 
-- **Uma thread só para mostrar**, do seletor ao último quadro, e uma para assistir.
+- **Um auxiliar por escolha** mantém o seletor e a captura na mesma thread. A recepção usa uma thread do painel.
 - **O ritmo não depende do relógio comum do Windows**, em que uma espera acaba de 16 em 16 ms, o tempo de um quadro inteiro.
   O pedido de 1 ms começa com `timeBeginPeriod(1)` e termina com `timeEndPeriod(1)` se foi aceito.
   A captura e a aplicação da entrada fazem o próprio pedido durante a sessão, inclusive sem vídeo. O Windows 11

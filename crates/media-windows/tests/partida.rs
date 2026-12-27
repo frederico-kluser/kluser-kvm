@@ -24,9 +24,15 @@ fn nada_de_video_e_carregado_antes_da_hora() {
     let opens = asking.elapsed();
     assert_eq!(late.map(is_loaded), [true, false]);
     let asking = Instant::now();
-    assert_eq!(studio.encodes(), [Format::H264]);
+    // O Cargo executa este teste em deps, separado do executável de captura.
+    // Uma instalação sem o auxiliar ainda recebe, mas não oferece a própria tela.
+    let helper = std::env::current_exe()
+        .unwrap()
+        .with_file_name("kluser-kvm-captura.exe");
+    assert!(!helper.is_file());
+    assert!(studio.encodes().is_empty());
     let shows = asking.elapsed();
     println!(
-        "medida: a primeira pergunta sobre abrir leva {opens:?}, e a sobre mostrar, {shows:?}"
+        "medida: a primeira pergunta sobre abrir leva {opens:?}, e a sobre mostrar sem o auxiliar, {shows:?}"
     );
 }

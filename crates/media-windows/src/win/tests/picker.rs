@@ -303,3 +303,40 @@ fn o_seletor_espera_a_janela_do_programa() {
     show.closer = None;
     assert!(!picker.is_open());
 }
+
+/// O sistema fecha o pipe quando o painel morre. Simular a perda do canal
+/// sem enviar nenhuma ordem final, com o seletor ainda à vista.
+#[test]
+fn o_seletor_fecha_se_o_painel_some() {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do seletor", PLACE);
+    canvas.come_forward();
+    let mut helper = Command::new(crate::win::process::program().expect("auxiliar"))
+        .arg("mostrar")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .expect("abrir o auxiliar");
+    // SAFETY: como no painel, só o processo que acabamos de iniciar.
+    let _ =
+        unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(helper.id()) };
+    let mut pipe = helper.stdin.take().unwrap();
+    crate::pipe::hello(&mut pipe, std::process::id()).unwrap();
+    let picker = Picker::appears();
+    let start = Instant::now();
+    drop(pipe);
+    let finished = eventually("fim do auxiliar", || helper.try_wait().unwrap().is_some());
+    assert!(finished < Duration::from_secs(3));
+    eventually("seletor fechado", || !picker.is_open());
+    report(format_args!(
+        "canal interrompido, fechamento em {:?}",
+        start.elapsed()
+    ));
+    nothing_opens();
+}
