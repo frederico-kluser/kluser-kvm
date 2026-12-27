@@ -44,7 +44,7 @@ enum Side {
     Guest {
         /// Onde o anfitrião atende.
         place: (Interface, SocketAddr),
-        client: Option<Client>,
+        client: Option<Box<Client>>,
         /// Conversa em andamento. Soltar desiste, e o anfitrião percebe.
         task: Option<Task>,
     },
@@ -157,7 +157,7 @@ impl Core {
                     client: slot, task, ..
                 } = &mut meeting.side
                 {
-                    (*slot, *task) = (Some(client), None);
+                    (*slot, *task) = (Some(Box::new(client)), None);
                 }
             }
             Err(failure) => self.end_meeting(failure),
@@ -238,7 +238,7 @@ impl Core {
                             Some(client) => client,
                             None => {
                                 let host = Expect::Peer(peer);
-                                Client::connect(&interface, address, &me, host).await?
+                                Box::new(Client::connect(&interface, address, &me, host).await?)
                             }
                         };
                         client.ask(Topic::Decide, message).await
