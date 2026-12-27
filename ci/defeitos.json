@@ -5,8 +5,7 @@
     "before": "        let _ = self.session.Close();\n        let _ = self.pool.Close();\n",
     "after": "",
     "tests": [
-      "capture::a_janela_que_some_e_notada",
-      "share::a_janela_que_some_na_thread_do_seletor_encerra"
+      "win::tests::share::encerrar_nao_espera_a_thread_ocupada"
     ],
     "helper": false
   },
@@ -16,7 +15,7 @@
     "before": "if std::mem::replace(&mut state.closed, true) {",
     "after": "if state.closed {",
     "tests": [
-      "win::tests::capture::fechar_acorda_quem_espera"
+      "win::capture::a_fila_so_concede_um_fechamento"
     ],
     "helper": false
   },

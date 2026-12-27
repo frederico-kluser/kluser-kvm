@@ -78,6 +78,30 @@ impl Slot {
         self.changed.notify_all();
         result
     }
+
+    /// Só a primeira chamada ganha o direito de fechar os objetos do sistema.
+    fn close(&self) -> bool {
+        // A sessão pode esperar a devolução da última textura. Ela precisa ser solta antes
+        // de Close e fora do mutex que o aviso de chegada usa.
+        let Some(last) = self.change(|state| {
+            if std::mem::replace(&mut state.closed, true) {
+                return None;
+            }
+            Some(state.newest.take())
+        }) else {
+            return false;
+        };
+        drop(last);
+        true
+    }
+}
+
+#[test]
+fn a_fila_so_concede_um_fechamento() {
+    let slot = Slot::default();
+    assert!(slot.close());
+    assert!(slot.lock().closed);
+    assert!(!slot.close());
 }
 
 /// Uma captura aberta. Descartar fecha.
@@ -182,17 +206,9 @@ pub struct Handle {
 impl Handle {
     /// Depois disto nada mais é capturado, e a borda do sistema some. Repetir não faz nada.
     pub fn close(&self) {
-        // A sessão pode esperar a devolução da última textura. Ela precisa ser solta antes
-        // de Close e fora do mutex que o aviso de chegada usa. Só a primeira chamada fecha.
-        let Some(last) = self.slot.change(|state| {
-            if std::mem::replace(&mut state.closed, true) {
-                return None;
-            }
-            Some(state.newest.take())
-        }) else {
+        if !self.slot.close() {
             return;
-        };
-        drop(last);
+        }
         // Não deixar novos avisos entrarem durante o encerramento da sessão.
         // O que já estava em curso vê `closed` e também devolve seu quadro.
         let _ = self.pool.RemoveFrameArrived(self.arrival);
