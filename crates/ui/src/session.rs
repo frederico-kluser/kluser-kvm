@@ -1,14 +1,29 @@
 //! Telas de uma sessão, do pedido ao fim.
 
-use egui::{CentralPanel, EventFilter, Frame, Key, Panel, RichText, Sense, Ui};
+use std::time::{Duration, Instant};
+
+use egui::accesskit::Role as Kind;
+use egui::{
+    Align, CentralPanel, Color32, Context, CursorIcon, EventFilter, Frame, Key, Layout, Margin,
+    Panel, Rect, RichText, Sense, Ui, UiBuilder, ViewportCommand, WidgetInfo, vec2,
+};
 use kkvm_engine::{Command, ImageEnd, ImageStage, SessionView, Snapshot, Stage};
 use kkvm_ipc::{Rehearsal, Waiting};
+use kkvm_media::Screen;
 use kkvm_platform::{Function, KeyUsage, Limitation};
 use kkvm_session::{Grants, Role};
 
-use crate::parts::{self, Look, Tone, button, card, section, weak};
+use crate::parts::{self, Look, Tone, beside, button, card, section, weak};
 use crate::theme::{self, palette};
-use crate::{Asks, Screens, text};
+use crate::viewer::mouse_unit;
+use crate::{Asks, SETTLE, Screens, Start, text};
+
+/// Tempo para a janela crescer antes de o controle começar.
+const GROW: Duration = Duration::from_millis(350);
+/// Sem resposta do motor até aqui, ele não aceitou começar.
+const ANSWER: Duration = Duration::from_secs(2);
+/// Largura da miniatura, antes de começar.
+const PREVIEW: f32 = 220.0;
 
 impl Screens {
     pub(crate) fn session(
@@ -19,8 +34,15 @@ impl Screens {
         asks: &mut Asks,
     ) {
         let name = &session.nickname;
-        if session.role == Role::Controller && session.stage == Stage::Active {
-            return controlling(ui, view, session, asks);
+        let in_place = session.role == Role::Controller
+            && match session.stage {
+                Stage::Active => true,
+                Stage::Arming => picture(session).is_some(),
+                Stage::Ready => self.is_starting(ui.ctx(), session, asks),
+                _ => false,
+            };
+        if in_place {
+            return self.controlling(ui, view, session, asks);
         }
         // Sair fica sempre no mesmo lugar, longe dos botões que autorizam, e nunca espera.
         Panel::bottom("sair").show(ui, |ui| {
@@ -158,7 +180,7 @@ impl Screens {
         });
         let image = session.image.stage;
         if session.grants.video || session.image.ended.is_some() {
-            card(ui, |ui| watched(ui, session, asks));
+            card(ui, |ui| self.watched(ui, view, session, asks));
         }
         card(ui, |ui| {
             ui.label(RichText::new("2. Comece").strong());
@@ -166,11 +188,28 @@ impl Screens {
                 ui,
                 format!("O que você digitar e o ponteiro vão para {name}, até você apertar {key}."),
             );
+            let grows = picture(session).is_some() && !is_large(ui.ctx());
+            if grows {
+                ui.checkbox(&mut self.keep_size, "Começar sem aumentar esta janela");
+            }
             // Começar agora seria começar sem a imagem que está para chegar.
-            let coming = matches!(image, ImageStage::Choosing | ImageStage::Opening);
-            let ready = session.proven && !coming && self.is_settled(ui.ctx());
+            let whole = matches!(image, ImageStage::Off | ImageStage::Live);
+            let ready = session.proven && whole && self.is_settled(ui.ctx());
             if button(ui, Look::Primary, ready, "Começar a controlar") {
-                asks.push(Command::Arm(session.mode));
+                if grows && !self.keep_size {
+                    self.grown = true;
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(true));
+                }
+                match picture(session) {
+                    Some(_) => {
+                        self.start = Some(Start {
+                            since: Instant::now(),
+                            asked: false,
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                    None => asks.push(Command::Arm(session.mode)),
+                }
             }
         });
         exceptions(ui, view, session);
@@ -187,10 +226,217 @@ impl Screens {
         self.key_is_down = down && !released;
         down && released
     }
+
+    /// Com imagem, começar tem um passo antes: a janela cresce e a imagem vai para o lugar em que fica. Com o
+    /// teclado já preso, uma janela parada enquanto cresce encerraria o controle, e o ponteiro daria um salto
+    /// quando o tamanho da imagem mudasse.
+    fn is_starting(&mut self, ctx: &Context, session: &SessionView, asks: &mut Asks) -> bool {
+        let Some(start) = &mut self.start else {
+            return false;
+        };
+        let waited = start.since.elapsed();
+        let live = session.image.stage == ImageStage::Live && picture(session).is_some();
+        // A imagem caiu ou o motor não aceitou. A pessoa decide de novo, e um clique atrasado não decide por ela.
+        if !live || waited > GROW + ANSWER {
+            self.start = None;
+            self.calm = Some(Instant::now() + SETTLE);
+            return false;
+        }
+        if waited >= GROW && !start.asked {
+            start.asked = true;
+            asks.push(Command::Arm(session.mode));
+        }
+        ctx.request_repaint_after(GROW.saturating_sub(waited).max(Duration::from_millis(30)));
+        true
+    }
+
+    /// A imagem da tela do outro computador, antes de começar.
+    fn watched(&mut self, ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
+        let Some(screen) = picture(session) else {
+            return about_image(ui, session, asks);
+        };
+        let width = PREVIEW.min(ui.available_width() * 0.45);
+        let preview = |ui: &mut Ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, width * 0.6), Sense::hover());
+            ui.painter().rect_filled(rect, 6.0, theme::NEUTRAL);
+            self.draw(ui, view, session, screen, rect);
+        };
+        beside(ui, preview, |ui| about_image(ui, session, asks));
+    }
+
+    /// Desenha a tela do outro computador no meio deste espaço, com um nome para o leitor de tela. Devolve onde
+    /// ela ficou.
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        view: &Snapshot,
+        session: &SessionView,
+        screen: &Screen,
+        within: Rect,
+    ) -> Option<Rect> {
+        let unit = mouse_unit(ui.ctx(), view);
+        let place = self.viewer.show(ui.painter(), screen, within, unit)?;
+        let shown = ui.interact(place, ui.scope_id().with("imagem"), Sense::hover());
+        let name = format!("Tela de {}", session.nickname);
+        shown.widget_info(|| WidgetInfo::labeled(Kind::Image, true, &name));
+        Some(place)
+    }
+
+    /// Quem controla vê o outro computador, ou uma superfície neutra.
+    fn controlling(
+        &mut self,
+        ui: &mut Ui,
+        view: &Snapshot,
+        session: &SessionView,
+        asks: &mut Asks,
+    ) {
+        let active = session.stage == Stage::Active;
+        let pressed = |key| ui.input(|i| i.key_pressed(key));
+        // A tecla nem deveria chegar aqui: quem a trata é o processo de entrada. Se chegar, vale do mesmo jeito.
+        let back = text::window_key(view.me.exit_key).is_some_and(pressed);
+        // Durante o controle, Esc é do outro computador.
+        if back || (!active && pressed(Key::Escape)) {
+            asks.push(Command::Stop);
+        }
+        let frame = Frame::new().fill(theme::NEUTRAL);
+        CentralPanel::no_frame().frame(frame).show(ui, |ui| {
+            if active {
+                take_keyboard(ui);
+            }
+            ui.visuals_mut().override_text_color = Some(theme::ON_NEUTRAL);
+            match picture(session) {
+                Some(screen) => self.over_image(ui, view, session, screen, asks),
+                None => without_image(ui, view, session, asks),
+            }
+        });
+    }
+
+    /// A tela do outro computador, com a saída sempre à vista.
+    fn over_image(
+        &mut self,
+        ui: &mut Ui,
+        view: &Snapshot,
+        session: &SessionView,
+        screen: &Screen,
+        asks: &mut Asks,
+    ) {
+        let name = &session.nickname;
+        let crossing = session.stage == Stage::Arming
+            && limitations(view, session).contains(&Limitation::CrossEdge);
+        let title = match session.stage {
+            Stage::Active => {
+                let key = text::key_name(view.me.exit_key);
+                format!("Controlando {name} · {key} para voltar")
+            }
+            Stage::Arming => missing(session),
+            _ => "Um instante…".into(),
+        };
+        let detail = match crossing {
+            true => Limitation::CrossEdge.describe().into(),
+            false => connection(session),
+        };
+        let bar = Frame::new().inner_margin(Margin::symmetric(12, 8));
+        let stop = bar.show(ui, |ui| {
+            beside(
+                ui,
+                |ui| button(ui, Look::Danger, true, "Encerrar"),
+                |ui| {
+                    ui.label(RichText::new(title).size(17.0));
+                    ui.label(quiet(detail));
+                },
+            )
+        });
+        if stop.inner {
+            asks.push(Command::Stop);
+        }
+        let within = ui.available_rect_before_wrap();
+        let Some(place) = self.draw(ui, view, session, screen, within) else {
+            return;
+        };
+        if session.stage == Stage::Active {
+            // O ponteiro que vale é o de lá, que já vem na imagem.
+            ui.ctx().set_cursor_icon(CursorIcon::None);
+        }
+        if let Some(text) = on_hold(session) {
+            if session.image.stage == ImageStage::Stalled {
+                ui.painter()
+                    .rect_filled(place, 0.0, Color32::from_black_alpha(150));
+            }
+            over(ui, within, &text);
+        }
+    }
 }
 
-/// A imagem da tela do outro computador, antes de começar.
-fn watched(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
+/// O teclado fica com a superfície inteira, e nenhum botão reage a ele.
+fn take_keyboard(ui: &mut Ui) {
+    let surface = ui.interact(
+        ui.max_rect(),
+        ui.scope_id().with("superfície"),
+        Sense::focusable_noninteractive(),
+    );
+    surface.request_focus();
+    ui.memory_mut(|memory| {
+        let all = EventFilter {
+            tab: true,
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: true,
+        };
+        memory.set_focus_lock_filter(surface.id, all);
+    });
+}
+
+/// A tela do outro computador, se alguma imagem dela já chegou.
+fn picture(session: &SessionView) -> Option<&Screen> {
+    let screen = session.image.screen.as_ref();
+    screen.filter(|screen| screen.latest().is_some())
+}
+
+/// Se a janela já ocupa a tela.
+fn is_large(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        let window = i.viewport();
+        window.maximized == Some(true) || window.fullscreen == Some(true)
+    })
+}
+
+/// Um aviso no meio da imagem, em um fundo que deixa ler.
+fn over(ui: &mut Ui, within: Rect, text: &str) {
+    let width = (within.width() - 24.0).min(420.0);
+    let area = Rect::from_center_size(within.center(), vec2(width, within.height()));
+    let builder = UiBuilder::new()
+        .max_rect(area)
+        .layout(Layout::top_down(Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.add_space(area.height() * 0.35);
+        let frame = Frame::new()
+            .fill(theme::NEUTRAL)
+            .corner_radius(8)
+            .inner_margin(14);
+        frame.show(ui, |ui| ui.label(text));
+    });
+}
+
+/// Por que o mouse não faz efeito agora, se não faz.
+fn on_hold(session: &SessionView) -> Option<String> {
+    let name = &session.nickname;
+    match session.image.stage {
+        ImageStage::Stalled => Some(format!(
+            "A imagem parou de chegar. O mouse espera por ela, e o teclado continua em {name}."
+        )),
+        ImageStage::Live if session.image.held => Some(format!(
+            "O monitor de {name} mudou. O mouse espera a imagem acompanhar."
+        )),
+        _ => None,
+    }
+}
+
+fn quiet(text: impl Into<String>) -> RichText {
+    RichText::new(text).color(theme::WEAK_ON_NEUTRAL)
+}
+
+/// Em que pé está a imagem da tela do outro computador, e o que fazer com ela.
+fn about_image(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
     let name = &session.nickname;
     ui.label(RichText::new("Imagem da tela").strong());
     let ended = session.image.ended;
@@ -254,60 +500,37 @@ fn tone_of(end: ImageEnd) -> Tone {
     }
 }
 
-fn arming(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
-    let name = &session.nickname;
-    let status = match session.waiting {
+/// O que falta para o controle começar.
+fn missing(session: &SessionView) -> String {
+    match session.waiting {
         Some(Waiting::Neutral) => "Solte todas as teclas e os botões do mouse.".into(),
-        Some(Waiting::Peer) => format!("Esperando {name} confirmar."),
+        Some(Waiting::Peer) => format!("Esperando {} confirmar.", session.nickname),
         // Em alguns sistemas aparece um pedido de autorização, ou é preciso levar o ponteiro até a borda.
         Some(Waiting::Capture) | None => "Esperando o sistema liberar o teclado e o mouse.".into(),
-    };
-    parts::heading(ui, "Quase lá", &status);
+    }
+}
+
+fn arming(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
+    parts::heading(ui, "Quase lá", &missing(session));
     if limitations(view, session).contains(&Limitation::CrossEdge) {
         parts::note(ui, Tone::Warning, Limitation::CrossEdge.describe());
     }
 }
 
-/// Quem controla vê uma superfície neutra, e nada nela reage ao teclado.
-fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
-    let key = view.me.exit_key;
-    // A tecla nem deveria chegar aqui: quem a trata é o processo de entrada. Se chegar, vale do mesmo jeito.
-    if text::window_key(key).is_some_and(|key| ui.input(|i| i.key_pressed(key))) {
-        asks.push(Command::Stop);
-    }
-    let frame = Frame::new().fill(theme::NEUTRAL).inner_margin(24);
-    CentralPanel::no_frame().frame(frame).show(ui, |ui| {
-        let everywhere = ui.max_rect();
-        let surface = ui.interact(
-            everywhere,
-            ui.scope_id().with("superfície"),
-            Sense::focusable_noninteractive(),
-        );
-        surface.request_focus();
-        ui.memory_mut(|memory| {
-            let all = EventFilter {
-                tab: true,
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                escape: true,
-            };
-            memory.set_focus_lock_filter(surface.id, all);
-        });
-        ui.visuals_mut().override_text_color = Some(theme::ON_NEUTRAL);
+/// Sem imagem, uma superfície que não disputa atenção com o outro computador.
+fn without_image(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
+    let name = &session.nickname;
+    Frame::new().inner_margin(24).show(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space(everywhere.height() * 0.28);
-            let title = format!("Controlando {}", session.nickname);
-            ui.label(RichText::new(title).size(28.0));
-            let back = format!("{} para voltar", text::key_name(key));
+            ui.add_space(ui.available_height() * 0.28);
+            ui.label(RichText::new(format!("Controlando {name}")).size(28.0));
+            let back = format!("{} para voltar", text::key_name(view.me.exit_key));
             ui.label(RichText::new(back).size(20.0));
             ui.add_space(12.0);
-            let quiet = |text: String| RichText::new(text).color(theme::WEAK_ON_NEUTRAL);
             ui.label(quiet(connection(session)));
-            ui.label(quiet(match (session.image.stage, session.image.ended) {
-                (ImageStage::Off, Some(end)) => end.describe(session.role, &session.nickname),
-                (ImageStage::Off, None) => "Sem imagem da tela de lá.".into(),
-                (ImageStage::Stalled, _) => "A imagem da tela de lá parou de chegar.".into(),
-                _ => "A imagem da tela de lá está chegando.".into(),
+            ui.label(quiet(match session.image.ended {
+                Some(end) => end.describe(session.role, name),
+                None => "Sem imagem da tela de lá.".into(),
             }));
             ui.add_space(24.0);
             if button(ui, Look::Danger, true, "Encerrar") {

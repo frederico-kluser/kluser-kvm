@@ -71,7 +71,7 @@ fn attempt(window: &mut Window, computer: &Computer, ask: &ToWindow) -> Option<F
         ToWindow::Choose => {
             let asking = computer.projector.is_asking();
             if asking {
-                computer.projector.choose(None);
+                computer.show(0);
             }
             asking
         }

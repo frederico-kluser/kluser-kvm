@@ -174,6 +174,11 @@ impl Desk {
         self.state().cursor
     }
 
+    /// Um dos monitores.
+    pub fn monitor(&self, index: u8) -> Option<Monitor> {
+        self.state().monitors.get(usize::from(index)).copied()
+    }
+
     /// Se o programa tem uma captura ou uma observação instalada.
     pub fn is_watched(&self) -> bool {
         let state = self.state();

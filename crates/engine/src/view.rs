@@ -197,6 +197,8 @@ pub struct ImageView {
     pub screen: Option<Screen>,
     /// Número do monitor mostrado, se deu para reconhecer.
     pub monitor: Option<u8>,
+    /// Clicar espera: a imagem parou, ou ainda não mostra os monitores como eles estão agora.
+    pub held: bool,
     /// Por que a última acabou, ou não chegou a aparecer.
     pub ended: Option<ImageEnd>,
 }
@@ -291,6 +293,8 @@ pub enum Notice {
 pub struct Outcome {
     /// Papel deste computador nela.
     pub role: Role,
+    /// O par.
+    pub peer: PeerId,
     /// Nome do par.
     pub nickname: String,
     /// Se o controle chegou a começar.
@@ -379,6 +383,13 @@ impl std::fmt::Display for Outcome {
 }
 
 impl Outcome {
+    /// Se quem controlava parou só porque a imagem caiu. Continuar sem ela é uma escolha dessa pessoa, em uma
+    /// sessão nova.
+    pub fn lost_sight(&self) -> bool {
+        let reason = self.ending.map(|e| e.reason);
+        self.role == Role::Controller && reason == Some(StopReason::ImageLost)
+    }
+
     /// Se foi uma saída normal, pedida por alguém.
     pub fn is_expected(&self) -> bool {
         let reason = self.ending.map(|e| (e.reason, e.device));
