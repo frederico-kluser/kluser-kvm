@@ -15,6 +15,10 @@ const QUIET: Duration = Duration::from_millis(3);
 struct Shower {
     policy: Adaptation,
     now: Instant,
+    /// A última imagem escolhida. Uma freada não a muda.
+    shape: Shape,
+    /// Quando houve uma freada.
+    holds: Vec<Instant>,
     /// Bits por segundo que a rede aguenta.
     budget: u32,
     /// Ida e volta do teclado e do mouse.
@@ -30,6 +34,8 @@ impl Shower {
         Self {
             policy: Adaptation::default(),
             now: Instant::now(),
+            shape: FULL,
+            holds: Vec::new(),
             budget: 20_000_000,
             delay: QUIET,
             age: 20 * MS,
@@ -42,27 +48,32 @@ impl Shower {
         self.now += TICK;
         self.policy.budget(self.budget);
         self.policy.delay(self.now, self.delay);
-        if self.policy.choice() != Choice::Pause {
+        if let Choice::Show(_) = self.policy.choice() {
             self.policy.leaves(self.now - self.age);
             self.policy.left(self.now);
         }
         if self.broken {
             self.policy.refreshed(self.now);
         }
-        self.policy.decide(self.now)
+        let choice = self.policy.decide(self.now);
+        match choice {
+            Some(Choice::Show(quality)) => self.shape = shape(quality),
+            Some(Choice::Pause) => self.shape = None,
+            Some(Choice::Hold) => self.holds.push(self.now),
+            None => {}
+        }
+        choice
     }
 
     /// O mesmo por um tempo. Devolve cada mudança de cadência ou de tamanho, e quando.
     fn run(&mut self, time: Duration) -> Vec<(Duration, Shape)> {
         let start = self.now;
         let mut changes = Vec::new();
-        let mut last = shape(self.policy.choice());
         while self.now - start < time {
-            if let Some(choice) = self.tick()
-                && shape(choice) != last
-            {
-                last = shape(choice);
-                changes.push((self.now - start, last));
+            let before = self.shape;
+            self.tick();
+            if self.shape != before {
+                changes.push((self.now - start, self.shape));
             }
         }
         changes
@@ -77,22 +88,15 @@ impl Shower {
     fn quality(&self) -> Quality {
         match self.policy.choice() {
             Choice::Show(quality) => quality,
-            Choice::Pause => panic!("pausada"),
+            other => panic!("{other:?}"),
         }
-    }
-
-    fn shape(&self) -> Shape {
-        shape(self.policy.choice())
     }
 }
 
 /// Altura de uma tela de 16 por 9 e quadros por segundo. Nada, se pausada.
 type Shape = Option<(u32, u32)>;
 
-fn shape(choice: Choice) -> Shape {
-    let Choice::Show(quality) = choice else {
-        return None;
-    };
+fn shape(quality: Quality) -> Shape {
     let height = (f64::from(quality.pixels) * 9.0 / 16.0).sqrt().round();
     Some((height as u32, quality.rate))
 }
@@ -134,7 +138,7 @@ fn a_estimativa_da_rede_escolhe_o_degrau() {
         let mut s = Shower::new();
         s.budget = budget;
         let changes = s.run(60 * SECOND);
-        assert_eq!(s.shape(), expected, "{budget}");
+        assert_eq!(s.shape, expected, "{budget}");
         assert!(changes.len() <= 1, "{budget}: {changes:?}");
         assert!(changes.iter().all(|(at, _)| *at < SECOND), "{changes:?}");
         // Sobra para o teclado, o mouse e o erro da estimativa.
@@ -168,16 +172,21 @@ fn desce_logo_e_volta_aos_poucos() {
     assert!(changes[2].0 <= 10 * SECOND, "{changes:?}");
 }
 
-/// Uma oscilação curta da estimativa, ou um pulso atrasado, não muda a imagem.
+/// Uma oscilação curta da estimativa, um pulso atrasado ou um quadro que demorou não mudam a imagem.
 #[test]
 fn um_valor_ruim_isolado_nao_custa_nada() {
     let mut s = Shower::new();
-    for n in 0..600 {
+    for n in 1..6_000 {
         s.budget = if n % 10 == 0 { 1_000_000 } else { 20_000_000 };
-        s.delay = if n % 7 == 0 { 300 * MS } else { QUIET };
+        s.delay = match n {
+            _ if n % 70 == 0 => QUIET + 300 * MS,
+            _ if n % 7 == 0 => QUIET + 100 * MS,
+            _ => QUIET,
+        };
         s.age = if n % 5 == 0 { 400 * MS } else { 20 * MS };
         s.tick();
-        assert_eq!(s.shape(), FULL, "{n}");
+        assert_eq!(s.shape, FULL, "{n}");
+        assert_eq!(s.policy.restart(), None, "{n}");
     }
 }
 
@@ -192,16 +201,132 @@ fn com_fila_na_rede_a_imagem_cede() {
     assert_eq!(shapes, [HALF, SMALL, LEAST]);
     // A menor continua: 60 ms de atraso incomodam, mas dá para trabalhar.
     assert_eq!(s.quality().bitrate, 2_000_000);
+    s.stays(30 * SECOND);
+    assert!(s.holds.is_empty());
 
-    s.delay = QUIET + 200 * MS;
-    let changes = s.run(2 * SECOND);
-    assert_eq!(changes.len(), 1);
-    assert_eq!(s.shape(), None);
-    // Enquanto o aperto durar, ela não volta.
-    s.stays(40 * SECOND);
     s.delay = QUIET;
     s.run(60 * SECOND);
-    assert_eq!(s.shape(), FULL);
+    assert_eq!(s.shape, FULL);
+}
+
+/// Uma rede que encolhe enche em um décimo de segundo. A imagem para na mesma medida que mostra isso, espera a fila
+/// acabar e recomeça bem menor, sem voltar a encher a rede.
+#[test]
+fn uma_rede_que_encolhe_freia_a_imagem() {
+    let mut s = Shower::new();
+    s.run(10 * SECOND);
+    let wanted = s.policy.goal(s.now);
+    assert!(wanted > Quality::FULL.bitrate, "{wanted}");
+
+    for left in [180, 120, 60] {
+        s.delay = QUIET + left * MS;
+        s.tick();
+        assert_eq!(s.policy.choice(), Choice::Hold, "{left}");
+        // Procurar mais seria encher a rede de novo.
+        assert_eq!(s.policy.goal(s.now), 0);
+        assert_eq!(s.policy.restart(), None);
+    }
+    assert_eq!(s.holds.len(), 1);
+
+    s.delay = QUIET;
+    // A estimativa antiga ainda jura que cabe tudo.
+    assert!(matches!(s.tick(), Some(Choice::Show(_))));
+    assert_eq!(s.quality().bitrate, 3_400_000);
+    assert_eq!(s.policy.restart(), Some(4_000_000));
+    assert_eq!(s.policy.restart(), None);
+    // Por um segundo, só o que ela já usa.
+    assert_eq!(s.policy.goal(s.now), 4_000_000);
+    s.budget = 4_000_000;
+    s.run(2 * SECOND);
+    assert!(s.policy.goal(s.now) > 5_000_000);
+    assert_eq!(s.shape, HALF);
+}
+
+/// O Wi-Fi vive tropeçando. Uma fila que some logo não diz nada sobre a rede. Duas seguidas dizem.
+#[test]
+fn um_tropeco_nao_custa_nada_e_dois_custam() {
+    let mut s = Shower::new();
+    s.run(10 * SECOND);
+    for (wait, expected) in [(10, FULL), (1, HALF)] {
+        s.run(wait * SECOND);
+        s.delay = QUIET + 150 * MS;
+        assert_eq!(s.tick(), Some(Choice::Hold));
+        s.delay = QUIET;
+        assert!(matches!(s.tick(), Some(Choice::Show(_))));
+        if expected == HALF {
+            s.budget = s.policy.restart().expect("mede de novo");
+            assert_eq!(s.budget, 4_000_000);
+        }
+        assert_eq!(s.policy.restart(), None);
+        s.run(SECOND);
+        assert_eq!(s.shape, expected);
+    }
+}
+
+/// Se nada volta, a notícia do atraso também não. O silêncio conta pelo que já durou.
+#[test]
+fn sem_noticia_dos_quadros_a_imagem_para() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    let start = s.now;
+    let held = (1..)
+        .map(|n| start + n * 10 * MS)
+        .find(|now| {
+            s.policy.left(*now);
+            s.policy.decide(*now) == Some(Choice::Hold)
+        })
+        .map(|now| now - start);
+    assert!(
+        held.is_some_and(|t| (120 * MS..150 * MS).contains(&t)),
+        "{held:?}"
+    );
+    // E só uma notícia a traz de volta.
+    for n in 1..1_000 {
+        assert_eq!(s.policy.decide(start + SECOND + n * MS), None);
+    }
+    s.now = start + 2 * SECOND;
+    assert!(matches!(s.tick(), Some(Choice::Show(_))));
+}
+
+/// Quando ninguém mais envia nada e o atraso continua, a fila é de outro programa. Esperar não adianta.
+#[test]
+fn uma_fila_alheia_nao_para_a_imagem_para_sempre() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    s.delay = QUIET + 200 * MS;
+    let start = s.now;
+    while !matches!(s.tick(), Some(Choice::Show(_))) {
+        assert!(s.now - start < SECOND);
+    }
+    assert!(s.now - start >= 500 * MS);
+    s.run(60 * SECOND);
+    assert_eq!(s.holds.len(), 1);
+    assert_eq!(s.shape, FULL);
+}
+
+/// Se nem a menor imagem cabe, ela para, e quem assiste fica sabendo. Depois tenta de novo, cada vez mais raramente.
+#[test]
+fn uma_rede_que_quase_nada_leva_para_a_imagem() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    let (mut queue, mut shown) = (Duration::ZERO, Duration::ZERO);
+    let (mut news, start) = (0, s.now);
+    while s.now - start < 600 * SECOND {
+        // Qualquer imagem enche esta rede em um décimo de segundo.
+        let shows = matches!(s.policy.choice(), Choice::Show(_));
+        queue = match shows {
+            true => 200 * MS,
+            false => queue.saturating_sub(TICK),
+        };
+        shown += if shows { TICK } else { Duration::ZERO };
+        s.delay = QUIET + queue;
+        let before = s.shape;
+        s.tick();
+        s.budget = s.policy.restart().unwrap_or(s.budget);
+        news += u32::from(s.shape != before);
+    }
+    assert!(shown < 3 * SECOND, "{shown:?} de imagem em dez minutos");
+    assert!((2..30).contains(&news), "{news} mudanças em dez minutos");
 }
 
 /// Um atraso que já existia sem a imagem é da distância, e não de uma fila.
@@ -220,9 +345,9 @@ fn uma_rota_mais_longa_e_aceita_com_o_tempo() {
     s.run(5 * SECOND);
     s.delay = QUIET + 80 * MS;
     s.run(50 * SECOND);
-    assert_eq!(s.shape(), LEAST);
+    assert_eq!(s.shape, LEAST);
     s.run(300 * SECOND);
-    assert_eq!(s.shape(), FULL);
+    assert_eq!(s.shape, FULL);
 }
 
 /// Um codificador que não acompanha também é um aperto, sem que a rede tenha nada com isso.
@@ -232,10 +357,10 @@ fn quadros_velhos_pedem_menos_do_codificador() {
     s.age = 100 * MS;
     let changes = s.run(20 * SECOND);
     // A 30 quadros por segundo, a mesma demora cabe em quatro intervalos.
-    assert_eq!(s.shape(), HALF, "{changes:?}");
+    assert_eq!(s.shape, HALF, "{changes:?}");
     s.age = 700 * MS;
     s.run(5 * SECOND);
-    assert_eq!(s.shape(), None);
+    assert_eq!(s.shape, None);
 }
 
 /// Um quadro que nunca termina de sair conta pelo que já demorou.
@@ -268,10 +393,10 @@ fn pedidos_repetidos_de_quadro_novo_tambem_apertam() {
 
     s.broken = true;
     s.run(10 * SECOND);
-    assert_eq!(s.shape(), LEAST);
+    assert_eq!(s.shape, LEAST);
     s.broken = false;
     s.run(60 * SECOND);
-    assert_eq!(s.shape(), FULL);
+    assert_eq!(s.shape, FULL);
 }
 
 /// Se o degrau de cima não se sustenta, as tentativas ficam cada vez mais raras.
@@ -283,13 +408,13 @@ fn uma_subida_que_nao_da_certo_espera_mais_da_proxima_vez() {
     let start = s.now;
     while s.now - start < 1_800 * SECOND {
         // A rede só aguenta 30 quadros por segundo, e a estimativa jura que aguenta 60.
-        s.delay = match s.shape() {
+        s.delay = match s.shape {
             FULL => QUIET + 60 * MS,
             _ => QUIET,
         };
-        let before = s.shape();
+        let before = s.shape;
         s.tick();
-        if (before, s.shape()) == (HALF, FULL) {
+        if (before, s.shape) == (HALF, FULL) {
             ups.push(s.now - start);
         }
     }
@@ -307,11 +432,11 @@ fn uma_queda_de_dois_degraus_nao_apaga_a_desconfianca() {
     let (mut changes, mut bad) = (0, 0);
     for _ in 0..12_000 {
         // Depois de cada tentativa, a rede leva dois segundos para se recuperar.
-        bad = if s.shape() == FULL { 20 } else { bad - 1 };
+        bad = if s.shape == FULL { 20 } else { bad - 1 };
         s.delay = if bad > 0 { QUIET + 60 * MS } else { QUIET };
-        let before = s.shape();
+        let before = s.shape;
         s.tick();
-        changes += u32::from(s.shape() != before);
+        changes += u32::from(s.shape != before);
     }
     assert!(changes < 60, "{changes} em vinte minutos");
 }
@@ -323,7 +448,7 @@ fn uma_subida_que_dura_apaga_o_passado() {
     for _ in 0..4 {
         s.budget = 4_000_000;
         s.run(5 * SECOND);
-        assert_eq!(s.shape(), HALF);
+        assert_eq!(s.shape, HALF);
         s.budget = 20_000_000;
         let changes = s.run(120 * SECOND);
         assert_eq!(changes.len(), 1, "{changes:?}");

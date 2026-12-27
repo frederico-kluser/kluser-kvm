@@ -27,6 +27,9 @@ const VP8: u8 = 98;
 /// Quem envia imagem mede o caminho neste intervalo. Quem assiste diz o que recebeu a cada 50 ms.
 const MEASURE_EVERY: Duration = Duration::from_millis(25);
 
+/// Pacotes guardados para reenviar o que se perder, por quanto tempo, e a parte da rede que os reenvios podem ocupar.
+const RESENDS: (usize, Duration, f32) = (1_024, Duration::from_secs(1), 0.15);
+
 /// Quanto a imagem pode ocupar da rede, em bits por segundo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pace {
@@ -41,7 +44,7 @@ pub struct Pace {
 pub struct Measure {
     /// Quanto a rede parece aguentar, em bits por segundo.
     pub budget: u32,
-    /// Ida e volta do pacote mais novo que se sabe que chegou.
+    /// Ida e volta do pacote mais novo que se sabe que chegou, se houve notícia desde a última medida.
     pub delay: Option<Duration>,
 }
 
@@ -61,6 +64,8 @@ pub(super) struct Images {
     sends: bool,
     last: u16,
     track: Option<Track>,
+    /// A última ida e volta medida.
+    delay: Option<Duration>,
 }
 
 struct Track {
@@ -80,6 +85,7 @@ impl Images {
             sends,
             last: 0,
             track: None,
+            delay: None,
         }
     }
 
@@ -130,6 +136,19 @@ impl Link {
     pub fn pace(&mut self, now: Instant, pace: Pace) {
         self.rtc.bwe().reset(Bitrate::bps(pace.first.into()));
         self.seek(now, pace.most);
+    }
+
+    /// Deixa a rede se esvaziar: nada do que já saiu é reenviado, e nada mais é procurado. Só faz sentido se o
+    /// próximo quadro se decodifica sozinho.
+    pub fn hold(&mut self, now: Instant) {
+        if let Some(track) = &self.images.track {
+            let mut api = self.rtc.direct_api();
+            if let Some(stream) = api.stream_tx_by_mid(track.mid, None) {
+                let (packets, age, share) = RESENDS;
+                stream.set_rtx_cache(packets, age, Some(share));
+            }
+        }
+        self.seek(now, 0);
     }
 
     /// Muda quanto procurar na rede, sem recomeçar.
@@ -256,7 +275,8 @@ impl Link {
 
     /// Trata o que a pilha diz da imagem. O que não é do compartilhamento atual é ignorado.
     pub(super) fn handle_image(&mut self, event: Event) {
-        let Some(track) = &self.images.track else {
+        let Images { track, delay, .. } = &mut self.images;
+        let Some(track) = track else {
             return;
         };
         let event = match event {
@@ -272,7 +292,8 @@ impl Link {
                 ..
             }) => LinkEvent::Measure(Measure {
                 budget: u32::try_from(estimate.as_u64()).unwrap_or(u32::MAX),
-                delay: rtt,
+                // Sem notícia, a pilha repete a última. Duas medidas de verdade nunca são iguais.
+                delay: rtt.filter(|_| std::mem::replace(delay, rtt) != rtt),
             }),
             _ => return,
         };

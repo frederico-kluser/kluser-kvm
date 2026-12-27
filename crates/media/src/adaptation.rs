@@ -6,7 +6,7 @@
 //! subindo e descendo.
 //!
 //! Uma rede que encolhe de repente não espera por essas contas. Em um décimo de segundo a imagem enche a fila dela,
-//! e as teclas se perdem ali. Por isso há também um freio: a imagem para até a fila acabar, e recomeça pela metade.
+//! e as teclas se perdem ali. Por isso há também um freio: a imagem para até a fila acabar, e recomeça bem menor.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -80,11 +80,22 @@ const RECENT: Duration = Duration::from_millis(500);
 const LONG: Duration = Duration::from_secs(60);
 /// Atraso a mais que indica uma fila.
 const QUEUED: Duration = Duration::from_millis(25);
-/// Com um atraso a mais destes, o que se digita já espera atrás da imagem. Ela para na hora.
-const FLOODED: Duration = Duration::from_millis(80);
+/// Com um atraso a mais destes, o que se digita já espera atrás da imagem. Ela para na hora. Menos do que isto
+/// confundiria: quem assiste junta 50 ms de notícias em cada resposta, e uma delas pode se perder.
+const FLOODED: Duration = Duration::from_millis(120);
 /// Uma fila que para de diminuir por este tempo, sem a imagem, não é dela: é de outro programa, ou o caminho ficou
 /// mais longo.
 const DRAINING: Duration = Duration::from_millis(500);
+/// Uma ida e volta precisa ser menor do que a anterior por isto para mostrar que a fila diminui.
+const NOISE: Duration = Duration::from_millis(5);
+/// Uma fila que acaba em menos tempo do que isto foi só um tropeço, como os do Wi-Fi: a rede continua a mesma. Se
+/// ela encolheu, a fila demora a acabar tanto quanto é longa.
+const HICCUP: Duration = Duration::from_millis(100);
+/// Outro tropeço antes disto não é tropeço.
+const AGAIN: Duration = Duration::from_secs(5);
+/// Em quantas partes se divide a taxa de antes quando a rede encolhe. Errar para menos custa uns segundos de imagem
+/// pior. Errar para mais custa outra freada.
+const SHRUNK: u32 = 3;
 /// Depois do freio, por este tempo só se procura o que a imagem já usa.
 const CAUTIOUS: Duration = Duration::from_secs(1);
 /// Idade de um quadro ao terminar de sair, em intervalos entre quadros, que mostra que algo não acompanha.
@@ -99,9 +110,8 @@ const REFRESHES: (usize, Duration) = (3, Duration::from_secs(3));
 pub enum Choice {
     /// Continuar, assim.
     Show(Quality),
-    /// Há uma fila na rede. Nada mais sai até ela acabar, o que dura pouco, e o que se sabia da rede não vale mais:
-    /// ela é medida de novo a partir destes bits por segundo.
-    Hold(u32),
+    /// Há uma fila na rede. Nada mais sai até ela acabar, o que dura pouco.
+    Hold,
     /// Nem a menor cabe. Quem assiste vê que a imagem parou, e o teclado continua.
     Pause,
 }
@@ -116,13 +126,15 @@ pub struct Adaptation {
     patience: Duration,
     budget: Option<u32>,
     /// Ida e volta mais nova.
-    last: Option<Duration>,
+    last: Duration,
+    /// Quando saiu o quadro mais antigo de que ainda não há notícia.
+    unheard: Option<Instant>,
     delay: Lowest,
     base: Lowest,
-    /// Enquanto a imagem espera a fila acabar, a menor ida e volta desde então, e quando ela foi vista.
-    held: Option<(Instant, Duration)>,
-    /// Quando a última espera dessas acabou.
+    wait: Option<Wait>,
+    /// Quando a última espera acabou.
     released: Option<Instant>,
+    restart: Option<u32>,
     age: Lowest,
     /// Captura do quadro que está saindo.
     leaving: Option<Instant>,
@@ -142,11 +154,13 @@ impl Default for Adaptation {
             trial: None,
             patience: PATIENCE,
             budget: None,
-            last: None,
+            last: Duration::ZERO,
+            unheard: None,
             delay: Lowest::over(RECENT),
             base: Lowest::over(LONG),
-            held: None,
+            wait: None,
             released: None,
+            restart: None,
             age: Lowest::over(RECENT),
             leaving: None,
             refreshes: VecDeque::with_capacity(REFRESHES.0),
@@ -164,11 +178,25 @@ impl Adaptation {
         self.budget = Some(bits);
     }
 
-    /// Ida e volta até quem assiste. O teclado e o mouse passam pelas mesmas filas.
+    /// Ida e volta até quem assiste, uma vez por medida nova. O teclado e o mouse passam pelas mesmas filas.
     pub fn delay(&mut self, now: Instant, delay: Duration) {
-        self.last = Some(delay);
+        self.last = delay;
+        self.unheard = None;
         self.delay.add(now, delay);
         self.base.add(now, delay);
+        let base = self.base.get(now).unwrap_or(delay);
+        let Some(wait) = &mut self.wait else {
+            return;
+        };
+        if delay.saturating_sub(base) <= QUEUED {
+            self.release(now);
+        } else if delay + NOISE < wait.least {
+            (wait.least, wait.seen) = (delay, now);
+        } else if now.saturating_duration_since(wait.seen) >= DRAINING {
+            self.base.clear();
+            self.base.add(now, delay);
+            self.release(now);
+        }
     }
 
     /// Um quadro começa a sair. `at` é quando ele foi capturado.
@@ -178,6 +206,7 @@ impl Adaptation {
 
     /// O último pacote dele saiu.
     pub fn left(&mut self, now: Instant) {
+        self.unheard.get_or_insert(now);
         if let Some(at) = self.leaving.take() {
             self.age.add(now, now.saturating_duration_since(at));
         }
@@ -209,22 +238,33 @@ impl Adaptation {
         let better = (better / SHARE) as u32;
         let cautious = |at: Instant| now.saturating_duration_since(at) < CAUTIOUS;
         match self.choice {
-            Choice::Hold(_) => 0,
+            Choice::Hold => 0,
             _ if self.released.is_some_and(cautious) => better.min(self.budget.unwrap_or(0)),
             _ => better,
         }
     }
 
+    /// O que se sabia da rede não vale mais: ela precisa ser medida de novo, a partir destes bits por segundo.
+    pub fn restart(&mut self) -> Option<u32> {
+        self.restart.take()
+    }
+
     /// Refaz as contas. Devolve a escolha se ela mudou.
     pub fn decide(&mut self, now: Instant) -> Option<Choice> {
-        if self.is_held(now) {
-            let Choice::Show(quality) = self.choice else {
-                return None;
-            };
-            let half = quality.bitrate / 2;
-            self.budget = Some(half);
-            self.choice = Choice::Hold(half);
+        if let Choice::Show(quality) = self.choice
+            && self.is_flooded(now)
+        {
+            self.wait = Some(Wait {
+                since: now,
+                bitrate: quality.bitrate,
+                least: self.last,
+                seen: now,
+            });
+            self.choice = Choice::Hold;
             return Some(self.choice);
+        }
+        if self.wait.is_some() {
+            return None;
         }
         let queue = self.queue(now);
         let share = if queue > QUEUED { SHARE_QUEUED } else { SHARE };
@@ -250,34 +290,34 @@ impl Adaptation {
         Some(choice)
     }
 
-    /// Se a imagem precisa esperar a fila da rede acabar.
-    fn is_held(&mut self, now: Instant) -> bool {
-        let Some(last) = self.last.filter(|_| self.step != PAUSED) else {
-            return false;
-        };
-        let extra = last.saturating_sub(self.base.get(now).unwrap_or(last));
-        match self.held {
-            None if extra > FLOODED => self.held = Some((now, last)),
-            None => {}
-            Some(_) if extra <= QUEUED => self.release(now),
-            Some((_, least)) if last < least => self.held = Some((now, last)),
-            Some((since, _)) if now.saturating_duration_since(since) >= DRAINING => {
-                self.base.clear();
-                self.base.add(now, last);
-                self.release(now);
-            }
-            Some(_) => {}
-        }
-        self.held.is_some()
+    /// Se a imagem encheu a rede. Um quadro de que não há notícia conta pelo que já demorou.
+    fn is_flooded(&mut self, now: Instant) -> bool {
+        let silence = self
+            .unheard
+            .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+        self.base
+            .get(now)
+            .is_some_and(|base| self.last.max(silence) > base + FLOODED)
     }
 
+    /// A fila acabou, ou não é da imagem.
     fn release(&mut self, now: Instant) {
-        self.held = None;
+        let Some(wait) = self.wait.take() else {
+            return;
+        };
+        let again = |at: Instant| wait.since.saturating_duration_since(at) < AGAIN;
+        let again = self.released.is_some_and(again);
         self.released = Some(now);
         // Quem assiste pediu quadros novos enquanto nada chegava. A imagem já recomeça por um.
         self.refreshes.clear();
         self.forget();
-        if u64::from(self.budget.unwrap_or(0)) * SHARE < u64::from(STEPS[LAST].least) * 100 {
+        if !again && now.saturating_duration_since(wait.since) <= HICCUP {
+            return;
+        }
+        let first = wait.bitrate / SHRUNK;
+        self.budget = Some(first);
+        self.restart = Some(first);
+        if u64::from(first) * SHARE < u64::from(STEPS[LAST].least) * 100 {
             self.enter(now, PAUSED);
         }
     }
@@ -369,6 +409,16 @@ impl Adaptation {
             .is_none_or(|at| now.saturating_duration_since(at) >= RAISE_EVERY);
         new * 100 < old * 95 || (new * 100 > old * 110 && waited)
     }
+}
+
+/// A imagem espera a fila da rede acabar.
+struct Wait {
+    since: Instant,
+    /// A taxa que encheu a rede.
+    bitrate: u32,
+    /// A menor ida e volta desde então, e quando ela foi vista.
+    least: Duration,
+    seen: Instant,
 }
 
 /// O menor valor de uma janela de tempo. Um valor alto isolado não aparece nele: só uma demora que não passa.

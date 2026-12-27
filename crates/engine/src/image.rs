@@ -77,6 +77,8 @@ struct Show {
     room: bool,
     /// Até quantos bits por segundo a conexão procura.
     goal: u32,
+    /// A última ida e volta do teclado e do mouse.
+    felt: Duration,
 }
 
 struct Watch {
@@ -185,6 +187,16 @@ impl Image {
         }
         show.adapt(wire)
     }
+
+    /// Ida e volta do teclado e do mouse. Enquanto nenhuma imagem sai, é a única notícia do caminho.
+    pub fn feel(&mut self, delay: Duration) {
+        if let Work::Showing(show) = &mut self.work
+            // Sem resposta nova, a última vem de novo.
+            && std::mem::replace(&mut show.felt, delay) != delay
+        {
+            show.adaptation.delay(Instant::now(), delay);
+        }
+    }
 }
 
 impl Show {
@@ -211,10 +223,9 @@ impl Show {
                 self.sharing.tune(quality);
                 ImageStage::Live
             }
-            Some(Choice::Hold(first)) => {
+            Some(Choice::Hold) => {
                 self.sharing.pause();
-                self.goal = 0;
-                wire.pace(Pace { first, most: 0 });
+                wire.hold();
                 // Dura tão pouco que avisar só assustaria.
                 self.stage
             }
@@ -224,10 +235,12 @@ impl Show {
             }
         };
         let goal = self.adaptation.goal(now);
-        if self.goal != goal {
-            self.goal = goal;
+        if let Some(first) = self.adaptation.restart() {
+            wire.pace(Pace { first, most: goal });
+        } else if self.goal != goal {
             wire.seek(goal);
         }
+        self.goal = goal;
         std::mem::replace(&mut self.stage, stage) != stage
     }
 }
@@ -428,6 +441,7 @@ impl Core {
             unanswered: 0,
             room: true,
             goal: PACE.most,
+            felt: Duration::ZERO,
         });
     }
 

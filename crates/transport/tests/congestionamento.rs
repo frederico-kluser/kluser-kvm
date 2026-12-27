@@ -139,7 +139,7 @@ impl Source {
     fn choose(&mut self, choice: Choice) {
         self.quality = match choice {
             Choice::Show(quality) => Some(quality),
-            Choice::Hold(_) | Choice::Pause => {
+            Choice::Hold | Choice::Pause => {
                 self.ready.clear();
                 (self.encoding, self.out, self.key) = (None, 0, true);
                 None
@@ -208,6 +208,8 @@ struct Stretch {
     keys: Samples,
     ages: Samples,
     frames: usize,
+    /// O maior tempo sem um quadro novo.
+    freeze: Duration,
     /// Quanto quem chegasse à rede esperaria nela.
     queue: Samples,
     /// Do começo ao fim dela.
@@ -241,6 +243,10 @@ struct Rig {
     shape: Shape,
     /// Até quanto a conexão procura.
     goal: u32,
+    /// A última ida e volta do teclado e do mouse.
+    felt: Duration,
+    /// Quando apareceu o último quadro.
+    seen: Duration,
     /// Quem assiste perdeu um quadro, e quando pediu outro pela última vez.
     broken: bool,
     asked: Duration,
@@ -275,6 +281,8 @@ impl Rig {
             policy: Adaptation::default(),
             shape: shape(Quality::FULL),
             goal: PACE.most,
+            felt: Duration::ZERO,
+            seen: now,
             broken: false,
             asked: Duration::ZERO,
             ended: None,
@@ -302,6 +310,7 @@ impl Rig {
             keys: Samples::default(),
             ages: Samples::default(),
             frames: 0,
+            freeze: Duration::ZERO,
             queue: Samples::default(),
             worst: Samples::default(),
             worst_key: Samples::default(),
@@ -343,6 +352,10 @@ impl Rig {
             let result = match packet.body {
                 Body::Pulse(pulse) => {
                     self.b.health.on_pulse(at, &pulse);
+                    let felt = self.b.health.rtt().unwrap_or_default();
+                    if std::mem::replace(&mut self.felt, felt) != felt {
+                        self.policy.delay(start() + at, felt);
+                    }
                     continue;
                 }
                 Body::MotionAbsolute { .. } => self.inbound.motion(at, &packet, &mut |_| {}),
@@ -386,6 +399,7 @@ impl Rig {
                 continue;
             }
             ages.add(at - self.source.captured[number(&frame) as usize - 1]);
+            all.freeze = all.freeze.max(at - std::mem::replace(&mut self.seen, at));
         }
         let news = std::mem::take(&mut self.pair.b.log);
         for (at, event) in news {
@@ -487,11 +501,9 @@ impl Rig {
             let shape = match choice {
                 Choice::Show(quality) => shape(quality),
                 Choice::Pause => None,
-                Choice::Hold(first) => {
+                Choice::Hold => {
                     all.holds.push(now - begin);
-                    self.goal = 0;
-                    let pace = Pace { first, most: 0 };
-                    self.pair.act(|_, b, now| b.pace(now, pace));
+                    self.pair.act(|_, b, now| b.hold(now));
                     self.shape
                 }
             };
@@ -500,11 +512,14 @@ impl Rig {
                 all.changes.push((now - begin, shape));
             }
         }
-        let goal = self.policy.goal(at);
-        if self.goal != goal {
-            self.goal = goal;
-            self.pair.act(|_, b, now| b.seek(now, goal));
+        let most = self.policy.goal(at);
+        if let Some(first) = self.policy.restart() {
+            let pace = Pace { first, most };
+            self.pair.act(|_, b, now| b.pace(now, pace));
+        } else if self.goal != most {
+            self.pair.act(|_, b, now| b.seek(now, most));
         }
+        self.goal = most;
     }
 
     /// Quem recebe: responde aos pulsos, mede e mostra a tela.
@@ -606,8 +621,8 @@ impl Case {
         let mut text = format!("### {}\n\n", self.name);
         text += "| Vazão | Imagem no fim | Última mudança | Mudanças | Freadas | Quadros/s | Idade da imagem | \
                  Fila da rede | Movimento | Movimento sem imagem | Teclas | Teclas sem imagem | Pior fila | \
-                 Pior movimento | Pior tecla | Pacotes perdidos |\n";
-        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+                 Pior movimento | Pior tecla | Imagem congelada | Pacotes perdidos |\n";
+        text += "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
         let p95 = |samples: &Samples| match samples.is_empty() {
             true => "—".into(),
             false => format!("{:.1} ms", samples.summary().p95_us / 1e3),
@@ -618,7 +633,7 @@ impl Case {
             let _ = writeln!(
                 text,
                 "| {} Mbit/s | {} | {last} | {} | {} | {:.0} | {} | {} | {} | {} | {} | {} | {:.0} ms | \
-                 {:.0} ms | {:.0} ms | {} |",
+                 {:.0} ms | {:.0} ms | {:.0} ms | {} |",
                 with.mbps,
                 name(with.shape),
                 with.changes.len(),
@@ -633,6 +648,7 @@ impl Case {
                 with.worst_queue.summary().max_us / 1e3,
                 with.worst.summary().max_us / 1e3,
                 with.worst_key.summary().max_us / 1e3,
+                with.freeze.as_secs_f64() * 1e3,
                 with.lost,
             );
         }

@@ -216,6 +216,12 @@ impl Wire {
         self.flush();
     }
 
+    /// Deixa a rede se esvaziar. Veja [`Link::hold`].
+    pub fn hold(&mut self) {
+        self.link.hold(Instant::now());
+        self.flush();
+    }
+
     /// Muda quanto procurar na rede, sem recomeçar.
     pub fn seek(&mut self, most: u32) {
         self.link.seek(Instant::now(), most);
