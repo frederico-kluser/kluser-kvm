@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use apoio::janela::LabWindow;
 use apoio::processo::{Agent, controlling};
 use apoio::x::{
-    App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, HEIGHT, Hands, Saboteur, Server, WIDTH,
+    App, CODE_A, CODE_F8, CODE_F9, CODE_SHIFT, Client, Got, HEIGHT, Hands, Saboteur, Server, WIDTH,
 };
 use apoio::{A, F8, SHIFT, recorder, report, until};
 use kkvm_ipc::{Event, Order, Rehearsal};
@@ -112,12 +112,12 @@ fn um_computador_controla_o_outro() {
     b.exits();
 }
 
-/// Quem está na frente do computador controlado para com a mesma tecla, ou ao disputar uma tecla
-/// que o outro mantém pressionada.
+/// Quem está na frente do computador controlado para com a própria tecla de saída, ou ao disputar uma
+/// tecla que o outro mantém pressionada.
 #[test]
 fn quem_recebe_encerra_pelo_proprio_teclado() {
     for (code, reason, released) in [
-        (CODE_F8, StopReason::ReceiverStop, 1),
+        (CODE_F9, StopReason::ReceiverStop, 1),
         // A tecla já é da pessoa daqui, então não há o que soltar.
         (CODE_A, StopReason::LocalConflict, 0),
     ] {

@@ -6,8 +6,8 @@
 //! processo morrer, o próprio servidor desfaz os grabs e o cursor volta.
 
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -17,11 +17,13 @@ use kkvm_platform::{
     TapState, Verdict,
 };
 use x11rb::connection::Connection as _;
+use x11rb::cookie::VoidCookie;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, CreateGCAux, CreateWindowAux, Cursor, EventMask, GrabMode, GrabStatus,
-    ModMask, NotifyMode, Rectangle, Window, WindowClass,
+    ChangeWindowAttributesAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, Cursor, EventMask,
+    GrabMode, GrabStatus, ModMask, NotifyMode, Rectangle, Window, WindowClass,
 };
+use x11rb::rust_connection::RustConnection;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
 use super::devices::{Devices, Observer, Origin, Physical};
@@ -34,7 +36,7 @@ use crate::worker::Worker;
 /// preso.
 pub(super) const LIMITATIONS: &[Limitation] = &[SHARED, Limitation::SystemShortcuts];
 
-/// Quanto [`Capture::stop`] espera pela soltura da tecla de saída.
+/// Quanto [`Capture::stop`] espera pela soltura das teclas reservadas.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
 
 pub(crate) struct X11Capture {
@@ -75,14 +77,14 @@ impl Capture for X11Capture {
         let hold = Arc::new(Hold::acquire(&self.display, exit_code, options.purpose)?);
         // O que aconteceu antes do grab já foi entregue aqui e não pertence à captura.
         observer.link.sync()?;
-        observer.drain(&mut |_| {})?;
+        observer.drain(&mut |event| hold.track(event))?;
 
         let (bell, wake) = Bell::new()?;
         let _session = {
             let (hold, bell) = (Arc::clone(&hold), Arc::clone(&bell));
             // Quem vai desbloquear a tela precisa do teclado já, antes de qualquer aviso.
             session::guard(self.system_bus.as_deref(), move || {
-                hold.release();
+                hold.surrender();
                 bell.leave();
             })?
         };
@@ -147,12 +149,15 @@ struct Hold {
     exit_code: u8,
     window: Window,
     holding: AtomicBool,
+    /// Teclas físicas que estão pressionadas com a entrada presa, fora a de saída. Depois da
+    /// devolução, são as que ficaram reservadas.
+    kept: Mutex<Vec<u8>>,
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
         self.release();
-        let _ = self.unreserve();
+        let _ = self.unreserve(self.exit_code);
         // Fechar a conexão bastaria, mas só mais tarde: quem começar em seguida encontraria a tecla
         // de saída ocupada por esta captura.
         let _ = self.link.sync();
@@ -168,6 +173,7 @@ impl Hold {
             exit_code,
             window: NONE,
             holding: AtomicBool::new(false),
+            kept: Mutex::default(),
         };
         if purpose == Purpose::Control {
             hold.grab()?;
@@ -179,6 +185,10 @@ impl Hold {
     fn grab(&mut self) -> Result<(), Fault> {
         let conn = &self.link.conn;
         let root = self.link.root;
+        // Se a tela encolher e deixar a nossa janela de fora, o servidor desfaz só o grab do ponteiro,
+        // assim que qualquer outra janela mudar de lugar.
+        let changes = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        conn.change_window_attributes(root, &changes)?;
         let at = conn.query_pointer(root)?.reply()?;
         let window = conn.generate_id()?;
         // Um pixel sob o ponteiro, fora do alcance do gerenciador de janelas. Confinado a ele, o
@@ -241,47 +251,117 @@ impl Hold {
     }
 
     /// Devolve teclado, ponteiro e cursor. Não espera resposta. Diz se havia o que devolver.
+    ///
+    /// O servidor continua repetindo uma tecla mantida, agora para quem tem o foco, que nunca a viu
+    /// descer. Por isso ela é reservada antes. Uma reserva recusada não impede a devolução.
     fn release(&self) -> bool {
+        let kept = self.kept();
         if !self.holding.swap(false, Ordering::AcqRel) {
             return false;
         }
         let conn = &self.link.conn;
         // Sem conexão não há grab: o servidor já devolveu tudo.
         let _ = conn.ungrab_pointer(CURRENT_TIME);
+        for code in &*kept {
+            let _ = self.keep_from_repeating(*code);
+        }
         let _ = conn.ungrab_keyboard(CURRENT_TIME);
         let _ = conn.unmap_window(self.window);
         let _ = conn.flush();
         true
     }
 
-    /// Solta o teclado retido pelo grab passivo da tecla de saída.
+    /// Devolve tudo, até as reservas. Um bloqueador de tela desiste depois de poucas tentativas de
+    /// tomar o teclado, e cada repetição de uma tecla reservada o prende de novo.
+    fn surrender(&self) {
+        for code in self.kept().drain(..) {
+            let _ = self.unreserve(code);
+        }
+        let _ = self.unreserve(self.exit_code);
+        if !self.release() {
+            let _ = self.yield_keyboard();
+        }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Vec<u8>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Se o servidor só entrega esta tecla a nós, ou se vai ser assim depois da devolução.
+    fn keeps(&self, code: u8) -> bool {
+        code == self.exit_code || self.kept().contains(&code)
+    }
+
+    /// Acompanha as teclas físicas. Uma reservada volta a ser local quando sobe.
+    fn track(&self, event: Physical) {
+        let Physical::Key { code, phase, .. } = event else {
+            return;
+        };
+        // Com a trava, porque a devolução pode estar acontecendo em outra thread.
+        let mut kept = self.kept();
+        let known = kept.iter().position(|kept| *kept == code);
+        match (phase, known) {
+            (Phase::Down, None) if self.holding() && code != self.exit_code => kept.push(code),
+            (Phase::Up, Some(index)) => {
+                kept.swap_remove(index);
+                if !self.holding() {
+                    // Sem conexão não há reserva.
+                    let _ = self.unreserve(code);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Reserva uma tecla mantida que a devolução não conhecia.
+    fn keep(&self, code: u8) -> Result<(), Fault> {
+        self.kept().push(code);
+        self.keep_from_repeating(code)?;
+        Ok(self.link.conn.flush()?)
+    }
+
+    /// Reserva uma tecla, sem esperar resposta. São pedidos separados porque `ANY` falha por inteiro
+    /// se outro programa já usa a tecla com algum modificador, e atalhos com letras e setas são comuns.
+    fn keep_from_repeating(&self, code: u8) -> Result<(), Fault> {
+        for modifiers in EACH_MODIFIERS {
+            grab_key(&self.link, code, modifiers.into())?;
+        }
+        Ok(())
+    }
+
+    /// Solta o teclado retido pelo grab passivo de uma tecla reservada.
     fn yield_keyboard(&self) -> Result<(), Fault> {
         self.link.conn.ungrab_keyboard(CURRENT_TIME)?;
         Ok(self.link.conn.flush()?)
     }
 
-    /// Deixa de reservar a tecla de saída.
-    fn unreserve(&self) -> Result<(), Fault> {
+    /// Deixa de reservar uma tecla.
+    fn unreserve(&self, code: u8) -> Result<(), Fault> {
         self.link
             .conn
-            .ungrab_key(self.exit_code, self.link.root, ModMask::ANY)?;
+            .ungrab_key(code, self.link.root, ModMask::ANY)?;
         Ok(self.link.conn.flush()?)
     }
+}
+
+/// Todas as combinações de modificadores.
+const EACH_MODIFIERS: std::ops::RangeInclusive<u16> = 0..=0xFF;
+
+/// Pede que o servidor entregue só a nós esta tecla com estes modificadores.
+fn grab_key(
+    link: &Link,
+    code: u8,
+    modifiers: ModMask,
+) -> Result<VoidCookie<'_, RustConnection>, Fault> {
+    let (root, mode) = (link.root, GrabMode::ASYNC);
+    let asked = link.conn.grab_key(false, root, modifiers, code, mode, mode);
+    Ok(asked?)
 }
 
 /// Reserva a tecla de saída com qualquer modificador. Serve ao ensaio, que a consome, e à cauda: o
 /// servidor continua repetindo uma tecla mantida depois que o teclado é devolvido.
 fn reserve(link: &Link, exit_code: u8) -> Result<(), Fault> {
-    let grab = |modifiers| {
-        link.conn.grab_key(
-            false,
-            link.root,
-            modifiers,
-            exit_code,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        )
-    };
+    let grab = |modifiers| grab_key(link, exit_code, modifiers);
     match grab(ModMask::ANY)?.check().map_err(Fault::from) {
         Ok(()) => return Ok(()),
         Err(Fault::Gone) => return Err(Fault::Gone),
@@ -290,8 +370,8 @@ fn reserve(link: &Link, exit_code: u8) -> Result<(), Fault> {
         Err(_) => {}
     }
     let mut asked = Vec::new();
-    for modifiers in 0..=0xFFu16 {
-        asked.push((modifiers, grab(ModMask::from(modifiers))?));
+    for modifiers in EACH_MODIFIERS {
+        asked.push((modifiers, grab(modifiers.into())?));
     }
     for (modifiers, cookie) in asked {
         match cookie.check().map_err(Fault::from) {
@@ -347,10 +427,15 @@ impl Drop for Session {
 impl Session {
     fn run(&mut self, wake: &UnixStream) {
         self.tap.state(TapState::Engaged);
-        let end = self.follow(wake);
-        self.hold.release();
-        if let Err(fault) = end {
+        if let Err(fault) = self.follow(wake) {
+            match fault {
+                // Já foi devolvido por quem avisou, menos o que esta thread reservou no mesmo instante.
+                Fault::Away => self.hold.surrender(),
+                _ => _ = self.hold.release(),
+            }
             self.tap.state(TapState::Lost(fault.into()));
+            // Falta a cauda das teclas mantidas. Sem conexão ou sem sessão, volta na hora.
+            let _ = self.follow(wake);
         }
     }
 
@@ -364,16 +449,17 @@ impl Session {
             let exit_held = self.observer.key_down(self.hold.exit_code);
             if self.tail && !exit_held && !self.hold.holding() {
                 // A próxima pressão da tecla de saída já é uso local.
-                self.hold.unreserve()?;
+                self.hold.unreserve(self.hold.exit_code)?;
                 self.tail = false;
             }
             let mut limit = None;
             if self.bell.stopping() {
                 let since = *self.stopping_since.get_or_insert_with(Instant::now);
                 let left = STOP_LIMIT.saturating_sub(since.elapsed());
-                // Desistir da reserva com a tecla ainda pressionada entregaria as repetições dela
+                // Desistir de uma reserva com a tecla ainda pressionada entregaria as repetições dela
                 // aos aplicativos.
-                if left.is_zero() || !exit_held {
+                let reserved = exit_held || !self.hold.kept().is_empty();
+                if left.is_zero() || !reserved {
                     return Ok(());
                 }
                 limit = Some(left);
@@ -391,6 +477,8 @@ impl Session {
             ..
         } = self;
         observer.drain(&mut |event| {
+            // Antes de entregar, porque a devolução pode acontecer ali mesmo.
+            hold.track(event);
             if ends(event, hold.exit_code, &**tap, consumption) {
                 give_back(hold, &**tap);
             }
@@ -413,15 +501,29 @@ impl Session {
                     give_back(&self.hold, &*self.tap);
                 }
             }
-            // A pessoa já digita outra coisa enquanto segura a tecla de saída.
-            Event::KeyPress(key) if !holding && key.detail != self.hold.exit_code => {
-                self.hold.yield_keyboard()?;
+            Event::KeyPress(key) if !holding && !self.hold.keeps(key.detail) => {
+                if key.event == self.hold.window {
+                    // Desceu com o teclado ainda preso, e outra thread o devolveu antes de isso ser
+                    // lido. Se continua pressionada, vai repetir.
+                    self.observer.link.sync()?;
+                    self.physical_events()?;
+                    if self.observer.key_down(key.detail) {
+                        self.hold.keep(key.detail)?;
+                    }
+                } else {
+                    // A pessoa já digita outra coisa enquanto segura uma tecla reservada.
+                    self.hold.yield_keyboard()?;
+                }
             }
             // O servidor desfez os grabs sem que ninguém daqui pedisse.
             Event::FocusOut(focus) if holding && focus.mode == NotifyMode::UNGRAB => {
                 return Err(Fault::Gone);
             }
             Event::UnmapNotify(_) | Event::DestroyNotify(_) if holding => return Err(Fault::Gone),
+            // A tela mudou de tamanho, e o ponteiro pode deixar de estar preso sem outro aviso.
+            Event::ConfigureNotify(changed) if holding && changed.window == self.hold.link.root => {
+                return Err(Fault::Gone);
+            }
             _ => {}
         }
         Ok(())

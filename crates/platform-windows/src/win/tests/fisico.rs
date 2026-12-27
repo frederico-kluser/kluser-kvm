@@ -145,6 +145,9 @@ impl LocalSink for Tally {
         self.0[usize::from(phase == Phase::Up)].fetch_add(1, Ordering::Relaxed);
         Verdict::Pass
     }
+    fn stop(&self) {
+        unreachable!("o Windows sempre diz a tecla");
+    }
     fn session_changed(&self) {
         println!("a observação terminou: sessão trocada ou gancho perdido");
     }

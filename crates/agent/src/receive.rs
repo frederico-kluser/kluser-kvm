@@ -189,7 +189,12 @@ impl Side for Receive {
                 Ok(())
             }
             Input::Injector(Ok(injector)) => {
-                self.limitations.extend(injector.limitations());
+                // A observação e a aplicação podem dizer a mesma coisa.
+                for limitation in injector.limitations() {
+                    if !self.limitations.contains(&limitation) {
+                        self.limitations.push(limitation);
+                    }
+                }
                 self.receiver.injector().inner = Some(injector);
                 self.prepared = true;
                 self.look(out);
@@ -366,10 +371,14 @@ impl LocalSink for Local {
             return Verdict::Pass;
         }
         if phase == Phase::Down {
-            self.stopped.store(true, Ordering::Release);
-            self.inbox.try_put(Input::LocalStop);
+            self.stop();
         }
         Verdict::Swallow
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.inbox.try_put(Input::LocalStop);
     }
 
     fn session_changed(&self) {
