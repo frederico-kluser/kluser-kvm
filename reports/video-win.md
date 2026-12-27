@@ -23,7 +23,13 @@ A [repetição isolada](https://github.com/frederico-kluser/kluser-kvm/actions/r
 localizou a espera entre a destruição da janela e o retorno da consulta de desaparecimento.
 A captura agora atende o evento de fechamento do Windows sem perguntar pelo nome ou pelo tamanho
 da janela destruída. Devolve o quadro pendente e cancela os avisos antes de fechar a sessão.
-O CI repete os dois ensaios de fechamento três vezes em `--release` em um runner descartável próprio.
+A thread que cria o item atende as mensagens do Windows até a captura terminar, inclusive
+quando o item vem do seletor. Na [execução otimizada](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52174149558/job/161336126293),
+o runner passou os três ensaios de fechamento e os dois de recuperação do decodificador
+nas três repetições em `--release` (15 de 15). A captura detectou a janela fechada em
+5,37 a 8,73 ms. No ensaio em que o criador do item fica em outra thread e só processa
+mensagens entre quadros, o aviso de fim chegou em 505,67 a 506,26 ms. Esses tempos medem
+a retirada da fonte de imagem. A tecla de saída tem uma medição própria.
 
 As regressões específicas cobrem a devolução da textura, a retenção do lugar até o último leitor,
 a recusa de um quadro-chave sem PPS e o prazo para um codificador que deixa de responder.
