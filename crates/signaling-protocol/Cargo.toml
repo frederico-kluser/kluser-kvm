@@ -1,0 +1,17 @@
+[package]
+name = "kkvm-signaling-protocol"
+description = "Negociação assinada de ponta a ponta entre dois computadores pareados"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-identity.workspace = true
+kkvm-session.workspace = true
+minicbor.workspace = true
+
+[lints]
+workspace = true
