@@ -187,7 +187,7 @@ fn abrir_e_fechar_o_seletor_nao_deixa_nada() {
     report(format_args!("seletor, depois de 5 vezes: {before}"));
     report(format_args!("seletor, depois de 20 vezes: {after}"));
     assert!(after.threads <= before.threads + 2);
-    assert!(after.handles <= before.handles + 2 * 15 + 10);
+    assert!(after.handles <= before.handles + 20);
     assert!(after.user <= before.user && after.gdi <= before.gdi + 2);
 }
 
@@ -282,14 +282,19 @@ fn medir_o_compartilhamento() {
         let mut show = Show::of(canvas.item());
         show.sharing.tune(quality);
         assert_eq!(show.next(), Shared::Chosen(None));
+        let opening = Instant::now();
         show.sharing.begin();
+        let frame = show.frame();
+        let first = opening.elapsed();
+        show.open(&frame);
         let moving = canvas.animate();
         for _ in 0..30 {
             let frame = show.frame();
             show.open(&frame);
         }
         let (started, cpu, painted) = (Instant::now(), work(), moving.shown());
-        let (mut ages, mut opens, mut gaps, mut behind) = (vec![], vec![], vec![], 0);
+        let (mut ages, mut opens, mut gaps) = (vec![], vec![], vec![]);
+        let (mut behind, mut torn) = (0, 0);
         let mut last: Option<Instant> = None;
         while started.elapsed() < Duration::from_secs(8) {
             let frame = show.frame();
@@ -301,15 +306,16 @@ fn medir_o_compartilhamento() {
             opens.push(opening.elapsed());
             let size = (picture.width, picture.height);
             assert_eq!(size, fit(place.width, place.height, quality.pixels));
-            if let Ok(seen) = number(&picture) {
-                behind = behind.max(moving.shown() - seen);
+            match number(&picture) {
+                Ok(seen) => behind = behind.max(moving.shown() - seen),
+                Err(_) => torn += 1,
             }
         }
         let time = started.elapsed().as_secs_f64();
         let cpu = (work() - cpu).as_secs_f64() / time;
         let count = ages.len();
         report(format_args!(
-            "{what} da janela: {:.1} quadros/s de {:.1} imagens/s; da captura ao quadro {}; entre quadros {}; abrir {}; no máximo {behind} imagens atrás; processador {:.0}% de um núcleo ({cores} núcleos), com a janela e quem abre",
+            "{what}: primeiro quadro em {first:.0?}; {:.1} quadros/s de {:.1} imagens/s; da captura ao quadro {}; entre quadros {}; abrir {}; no máximo {behind} imagens atrás, e {torn} pintadas pela metade; processador {:.0}% de um núcleo ({cores} núcleos), com a janela e quem abre",
             count as f64 / time,
             f64::from(moving.shown() - painted) / time,
             Times::new(ages),

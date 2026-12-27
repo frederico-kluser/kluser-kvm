@@ -558,9 +558,24 @@ fn a_placa_que_cai_encerra() {
     let falling = Instant::now();
     // SAFETY: arranca a placa deste ensaio, que ninguém mais usa.
     unsafe { card.RemoveDevice() };
-    assert_eq!(show.after_frames(), Shared::Ended(End::Failed));
+    let mut after = 0;
+    let end = loop {
+        match show.next() {
+            Shared::Frame(frame) => {
+                assert_eq!(
+                    number(&show.open(&frame)),
+                    Ok(5),
+                    "uma imagem que não era da tela"
+                );
+                after += 1;
+                assert!(after < 40, "ninguém notou");
+            }
+            other => break other,
+        }
+    };
+    assert_eq!(end, Shared::Ended(End::Failed));
     report(format_args!(
-        "a placa caiu, e a imagem acabou em {:?}",
+        "a placa caiu, e a imagem acabou em {:?}, depois de {after} quadros",
         falling.elapsed()
     ));
 }

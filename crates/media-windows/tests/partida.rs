@@ -5,6 +5,8 @@
 
 #![cfg(windows)]
 
+use std::time::Instant;
+
 use kkvm_media::Format;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::core::{PCWSTR, w};
@@ -17,7 +19,14 @@ fn nada_de_video_e_carregado_antes_da_hora() {
     assert_eq!(late.map(is_loaded), [false; 2], "ao começar");
     let studio = kkvm_media_windows::studio();
     assert_eq!(late.map(is_loaded), [false; 2], "só por existir");
+    let asking = Instant::now();
     assert_eq!(studio.decodes(), [Format::H264]);
+    let opens = asking.elapsed();
     assert_eq!(late.map(is_loaded), [true, false]);
+    let asking = Instant::now();
     assert_eq!(studio.encodes(), [Format::H264]);
+    let shows = asking.elapsed();
+    println!(
+        "medida: a primeira pergunta sobre abrir leva {opens:?}, e a sobre mostrar, {shows:?}"
+    );
 }
