@@ -364,8 +364,11 @@ impl Armed {
         })
     }
 
-    /// Manda devolver a entrada, sem esperar resposta, e entrega o que ainda falta fechar.
+    /// Devolve a entrada, sem esperar resposta, e entrega o que ainda falta fechar.
     async fn release(self) -> (Portal, Session<InputCapture>) {
+        // No KDE Plasma, o fim do fluxo já devolve a entrada, e não depende do barramento. No
+        // GNOME, quem a devolve é o pedido, que ainda passa por dois processos.
+        drop(self.stream);
         let release = ReleaseOptions::default().set_activation_id(self.engagement.id());
         let release = (&self.session, release);
         let disable = (&self.session, DisableOptions::default());
@@ -374,9 +377,6 @@ impl Armed {
             let _ = self.capture.call_noreply("Disable", &disable).await;
         })
         .await;
-        // O fim do fluxo também devolve a entrada no KDE Plasma, e chega a ele antes dos pedidos,
-        // que ainda passam por dois processos.
-        drop(self.stream);
         (self.portal, self.session)
     }
 }
