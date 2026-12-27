@@ -34,13 +34,13 @@ Prazos: `limpeza` é até quando as teclas mantidas em B estão soltas.
 | Sinalizador fora do ar | programa | sessão em curso segue até o fim da autorização, de até 45 s | encerra ao vencer, limpeza ≤ 750 ms | `crates/session/tests`: autorização vencida |
 | Identidade trocada no par | a pessoa, ao parear de novo | a chave nova é desconhecida. A antiga continua sem valer para a nova | sem sessão | `crates/identity/tests`: rotação |
 | Permissão parcial | pessoa em B | concessão separada de entrada e imagem. A nunca recebe mais que o pedido | só o permitido | `crates/signaling-protocol/tests`: concessão maior |
-| A aprova a si mesmo pela tela de B | programa | enquanto há entrada remota, aprovações e ajustes em B só aceitam entrada física | aprovação ignorada | ensaio da interface com entrada injetada |
+| A aprova a si mesmo pela tela de B | programa | enquanto há entrada remota, aprovações e ajustes em B só aceitam entrada física | aprovação ignorada | `crates/engine/tests`: pedidos feitos durante e logo depois do controle |
 | Computador compartilhado | sistema | identidade e pares no escopo do usuário. Bloquear ou trocar de usuário encerra | encerra, limpeza ≤ 750 ms | `crates/session/tests`: troca de área de trabalho |
 | Perda da tecla de saída | programa | ensaio obrigatório. Filtro perdido ou lento encerra na hora | encerra em A sem rede | `crates/guard/tests`: filtro perdido, supervisão |
 | Tecla presa em B | programa em B | quem recebe guarda o que pressionou e solta tudo em 500 ms sem prova de vida | limpeza ≤ 750 ms | `crates/receiver/tests`: silêncio, falha ao injetar. `crates/agent`: corte em cada sentido |
 | Pessoa em B quer o computador de volta | pessoa em B | a tecla de parada física, o botão da interface ou disputar uma tecla que A segura encerra | encerra, limpeza ≤ 750 ms | `crates/receiver/tests`: entrada local |
 | Inundação de mensagens | programa | tamanhos fixos, filas limitadas, tentativas por origem. Fila cheia encerra em vez de atrasar | encerra | `crates/guard/tests`: fila cheia |
-| Aplicativo travado | processo de captura | sem prova de vida da interface e da rede em 500 ms, devolve o teclado | encerra em A | `crates/guard/tests`: supervisão. `crates/agent/tests`: painel sem pulso |
+| Aplicativo travado | processo de captura | sem prova de vida da interface e da rede em 500 ms, devolve o teclado | encerra em A | `crates/guard/tests`: supervisão. `crates/agent/tests`: painel sem pulso. `crates/engine/tests`: interface travada |
 | Processo de captura morto | sistema e aplicativo | o sistema devolve o teclado quando o processo termina. O aplicativo inicia outro só para soltar teclas em B | encerra | `crates/agent/tests`: um processo novo solta o que ficou |
 | Sistema travado ou sem energia em A | ninguém em A | B percebe o silêncio | limpeza em B ≤ 750 ms | corte de rede no ensaio de ponta a ponta |
 | Sistema travado em B | ninguém em B | nada a fazer de A. As teclas ficam com o sistema de B | A sai em 500 ms | não há teste automático |

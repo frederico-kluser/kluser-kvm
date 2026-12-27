@@ -1,0 +1,32 @@
+[package]
+name = "kkvm-engine"
+description = "Motor do aplicativo: rede, pareamento, negociação e sessão, sem interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kkvm-discovery.workspace = true
+kkvm-identity.workspace = true
+kkvm-ipc.workspace = true
+kkvm-lan-signaling.workspace = true
+kkvm-net.workspace = true
+kkvm-pairing.workspace = true
+kkvm-platform.workspace = true
+kkvm-session.workspace = true
+kkvm-signaling-protocol.workspace = true
+kkvm-transport.workspace = true
+kkvm-wire.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+kkvm-agent.workspace = true
+kkvm-lab.workspace = true
+
+[lints]
+workspace = true

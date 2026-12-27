@@ -60,6 +60,10 @@ Para repetir: `cargo run --release -p kkvm-transport --example perda 3`.
   sem ambiguidade, mesmo quando houve repetição.
 - A primeira cópia extra sai em 10 ms. Depois, na espera estimada pela ida e volta, que dobra até 120 ms.
 - 500 ms sem confirmação encerram a conexão. 256 mensagens pendentes também.
+- Um lado só se declara aberto depois de ouvir o outro. Até lá, repete um aviso a cada 50 ms. Sem isso,
+  perder a última mensagem da abertura derrubava a sessão: o primeiro lado a abrir cobrava resposta em
+  500 ms, e o SCTP só repete a abertura depois de 3 s. Um ensaio perde cada datagrama da abertura, um por
+  vez, e confere que isso só atrasa.
 
 ## Segurança
 
