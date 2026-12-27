@@ -10,6 +10,8 @@
 @property uint64_t ultimo;
 @property size_t largura, altura;
 @property BOOL contou;
+@property NSString *geometria;
+@property NSNumber *estadoAntes;
 @property(copy) void (^aoParar)(NSError *);
 @end
 
@@ -28,6 +30,8 @@
   NSDictionary *d = lista.firstObject;
   NSNumber *estado = d[SCStreamFrameInfoStatus] ?: @(-1);
   self.estados[estado] = @(self.estados[estado].intValue + 1);
+  if (estado.intValue > 1 || (self.estadoAntes && self.estadoAntes.intValue > 1)) say(@"    estado %@, imagem %d", estado, CMSampleBufferGetImageBuffer(b) != NULL);
+  self.estadoAntes = estado;
   CVImageBufferRef img = CMSampleBufferGetImageBuffer(b);
   if (!img) return;
   if (self.ultimo) [self.intervalos addObject:@(ms(agora - self.ultimo))];
@@ -35,17 +39,16 @@
   uint64_t mostrado = [d[SCStreamFrameInfoDisplayTime] unsignedLongLongValue];
   if (mostrado && mostrado < agora) [self.atrasos addObject:@(ms(agora - mostrado))];
   size_t w = CVPixelBufferGetWidth(img), h = CVPixelBufferGetHeight(img);
-  if (w != self.largura || h != self.altura) {
-    self.largura = w;
-    self.altura = h;
-    say(@"    quadro %zux%zu %@ estado %@, linha %zu/%zu, superfície %d", w, h, fourcc(CVPixelBufferGetPixelFormatType(img)), estado,
-        CVPixelBufferGetBytesPerRowOfPlane(img, 0), CVPixelBufferGetBytesPerRowOfPlane(img, 1), CVPixelBufferGetIOSurface(img) != NULL);
-    say(@"      dados: %@", [[d description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]);
-    if (!self.contou) {
-      self.contou = YES;
-      NSDictionary *an = CFBridgingRelease(CVBufferCopyAttachments(img, kCVAttachmentMode_ShouldPropagate));
-      say(@"      cor: %@", [[an description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]);
-    }
+  NSString *(^curto)(NSString *) = ^(NSString *chave) {
+    CGRect r = CGRectNull;
+    CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)d[chave], &r);
+    return NSStringFromRect(r);
+  };
+  NSString *g = [NSString stringWithFormat:@"imagem %zux%zu, conteúdo %@, escala do conteúdo %@, da tela %@, na tela %@", w, h,
+                 curto(SCStreamFrameInfoContentRect), d[SCStreamFrameInfoContentScale], d[SCStreamFrameInfoScaleFactor], curto(SCStreamFrameInfoScreenRect)];
+  if (![g isEqual:self.geometria]) {
+    self.geometria = g;
+    say(@"    %@", g);
   }
   [self.presos addObject:(__bridge id)img];
   while ((int)self.presos.count > self.segura) [self.presos removeObjectAtIndex:0];
@@ -122,74 +125,77 @@ static void capturar(SCDisplay *tela, int fila, int segura, double segundos, voi
   dispatch_sync(q, ^{ [olho resumo]; });
 }
 
-static void provas(void) {
-  say(@"permissão de gravar a tela: %d", CGPreflightScreenCaptureAccess());
-  SCShareableContent *c = conteudo();
-  say(@"conteúdo: %lu telas, %lu janelas", (unsigned long)c.displays.count, (unsigned long)c.windows.count);
-  for (SCDisplay *d in c.displays) {
-    SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-    say(@"  tela %u: %ldx%ld, lugar %@; filtro: %@ x%.1f estilo %ld, telas %lu", d.displayID, (long)d.width, (long)d.height,
-        NSStringFromRect(d.frame), NSStringFromRect(f.contentRect), f.pointPixelScale, (long)f.style, (unsigned long)f.includedDisplays.count);
+static CGDirectDisplayID principal(void) { return CGMainDisplayID(); }
+
+static BOOL modo(size_t w, size_t h) {
+  NSArray *modos = CFBridgingRelease(CGDisplayCopyAllDisplayModes(principal(), NULL));
+  for (id m in modos) {
+    CGDisplayModeRef novo = (__bridge CGDisplayModeRef)m;
+    if (CGDisplayModeGetWidth(novo) != w || CGDisplayModeGetHeight(novo) != h) continue;
+    uint64_t t = mach_absolute_time();
+    CGError e = CGDisplaySetDisplayMode(principal(), novo, NULL);
+    say(@"  modo %zux%zu: %d em %.0f ms; pixels %zux%zu", w, h, e, ms(mach_absolute_time() - t), CGDisplayModeGetPixelWidth(novo), CGDisplayModeGetPixelHeight(novo));
+    return e == 0;
   }
+  say(@"  sem modo %zux%zu", w, h);
+  return NO;
+}
+
+static void mudou(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, void *x) {
+  say(@"  aviso de mudança: tela %u, sinais 0x%x, na principal %d, agora %@", d, f, NSThread.isMainThread, NSStringFromRect(CGDisplayBounds(d)));
+}
+
+static void provas(void) {
+  SCShareableContent *c = conteudo();
   SCDisplay *tela = c.displays.firstObject;
   if (!tela) return;
-  capturar(tela, 4, 2, 3, nil);
-  capturar(tela, 4, 3, 3, nil);
-  capturar(tela, 3, 2, 3, nil);
-  capturar(tela, 3, 3, 3, nil);
-  capturar(tela, 2, 1, 2, nil);
-  capturar(tela, 8, 3, 2, nil);
-  // Outro tamanho no meio, como quando a qualidade muda.
+  dispatch_sync(dispatch_get_main_queue(), ^{ CGDisplayRegisterReconfigurationCallback(mudou, NULL); });
+  NSMutableArray *nomes = [NSMutableArray new];
+  for (id m in (NSArray *)CFBridgingRelease(CGDisplayCopyAllDisplayModes(principal(), NULL)))
+    [nomes addObject:[NSString stringWithFormat:@"%zux%zu@%.0f", CGDisplayModeGetWidth((__bridge CGDisplayModeRef)m), CGDisplayModeGetHeight((__bridge CGDisplayModeRef)m), CGDisplayModeGetRefreshRate((__bridge CGDisplayModeRef)m)]];
+  say(@"modos: %@", [nomes componentsJoinedByString:@" "]);
+  // Outra proporção no meio, primeiro sem reagir e depois com o tamanho novo pedido à captura.
   capturar(tela, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
-    esperar(^(void (^fim)(NSError *)) { [s updateConfiguration:ajuste(640, 480, 4) completionHandler:fim]; }, "mudar o tamanho");
-    [NSThread sleepForTimeInterval:1];
-  });
-  // Outro modo de vídeo no meio, como quando a pessoa muda a resolução.
-  capturar(tela, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
-    CGDisplayModeRef antes = CGDisplayCopyDisplayMode(tela.displayID);
-    NSArray *modos = CFBridgingRelease(CGDisplayCopyAllDisplayModes(tela.displayID, NULL));
-    for (id m in modos) {
-      CGDisplayModeRef novo = (__bridge CGDisplayModeRef)m;
-      if (CGDisplayModeGetWidth(novo) == CGDisplayModeGetWidth(antes)) continue;
-      CGError e = CGDisplaySetDisplayMode(tela.displayID, novo, NULL);
-      say(@"  modo %zux%zu: %d", CGDisplayModeGetWidth(novo), CGDisplayModeGetHeight(novo), e);
-      break;
-    }
+    if (!modo(1920, 1080)) return;
     [NSThread sleepForTimeInterval:2];
-    say(@"  agora o filtro diz %@ x%.1f e a tela %@", NSStringFromRect(f.contentRect), f.pointPixelScale,
-        NSStringFromRect(CGDisplayBounds(tela.displayID)));
-    SCContentFilter *g = [[SCContentFilter alloc] initWithDisplay:conteudo().displays.firstObject excludingWindows:@[]];
-    say(@"  um filtro novo diz %@ x%.1f", NSStringFromRect(g.contentRect), g.pointPixelScale);
-    CGDisplaySetDisplayMode(tela.displayID, antes, NULL);
+    esperar(^(void (^fim)(NSError *)) { [s updateConfiguration:ajuste(1920, 1080, 4) completionHandler:fim]; }, "tamanho novo");
     [NSThread sleepForTimeInterval:2];
-    CFRelease(antes);
   });
-  // Abrir e fechar depressa.
-  NSMutableArray *abrir = [NSMutableArray new], *fechar = [NSMutableArray new];
-  SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:tela excludingWindows:@[]];
-  for (int n = 0; n < 10; n++) {
-    @autoreleasepool {
-      Olho *olho = [Olho new];
-      SCStream *s = [[SCStream alloc] initWithFilter:f configuration:ajuste(1024, 768, 4) delegate:olho];
-      dispatch_queue_t q = dispatch_queue_create("olho", DISPATCH_QUEUE_SERIAL);
-      [s addStreamOutput:olho type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:nil];
-      dispatch_semaphore_t v = dispatch_semaphore_create(0);
-      uint64_t t = mach_absolute_time();
-      [s startCaptureWithCompletionHandler:^(NSError *e) { dispatch_semaphore_signal(v); }];
-      if (n % 2 == 0) dispatch_semaphore_wait(v, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
-      [abrir addObject:@(ms(mach_absolute_time() - t))];
-      t = mach_absolute_time();
-      dispatch_semaphore_t p = dispatch_semaphore_create(0);
-      [s stopCaptureWithCompletionHandler:^(NSError *e) {
-        if (e) say(@"    parar %d: %ld %@", n, (long)e.code, e.localizedDescription);
-        dispatch_semaphore_signal(p);
-      }];
-      long fora = dispatch_semaphore_wait(p, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
-      [fechar addObject:@(ms(mach_absolute_time() - t))];
-      if (fora) say(@"    parar %d: sem resposta", n);
+  // Já em 1080p: ritmo e atraso.
+  capturar(conteudo().displays.firstObject, 4, 2, 4, nil);
+  modo(1024, 768);
+  [NSThread sleepForTimeInterval:1];
+}
+
+static void parada(void) { capturar(conteudo().displays.firstObject, 4, 2, 6, nil); }
+
+static void dorme(void) {
+  capturar(conteudo().displays.firstObject, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
+    say(@"  dormir: %d", system("pmset displaysleepnow"));
+    for (int i = 0; i < 6; i++) {
+      [NSThread sleepForTimeInterval:1];
+      say(@"  tela dormindo %d, ativa %d", CGDisplayIsAsleep(principal()), CGDisplayIsActive(principal()));
     }
-  }
-  say(@"dez vezes: começar %@; parar %@", percentis(abrir), percentis(fechar));
+    say(@"  acordar: %d", system("caffeinate -u -t 2"));
+    [NSThread sleepForTimeInterval:3];
+    say(@"  tela dormindo %d", CGDisplayIsAsleep(principal()));
+  });
+}
+
+static void trava(void) {
+  capturar(conteudo().displays.firstObject, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
+    CGEventRef a = CGEventCreateKeyboardEvent(NULL, 12, true), b = CGEventCreateKeyboardEvent(NULL, 12, false);
+    CGEventSetFlags(a, kCGEventFlagMaskCommand | kCGEventFlagMaskControl);
+    CGEventSetFlags(b, kCGEventFlagMaskCommand | kCGEventFlagMaskControl);
+    CGEventPost(kCGHIDEventTap, a);
+    CGEventPost(kCGHIDEventTap, b);
+    say(@"  pedido para trancar");
+    for (int i = 0; i < 8; i++) {
+      [NSThread sleepForTimeInterval:1];
+      NSDictionary *d = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+      say(@"  trancada %@", d[@"CGSSessionScreenIsLocked"]);
+    }
+  });
 }
 
 // Outra tela, criada por outro processo, que some no meio da captura.
@@ -197,7 +203,8 @@ static void some(void) {
   SCDisplay *tela = nil;
   for (SCDisplay *d in conteudo().displays)
     if (d.displayID != CGMainDisplayID()) tela = d;
-  say(@"segunda tela: %u %@", tela.displayID, NSStringFromRect(tela.frame));
+  SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:tela excludingWindows:@[]];
+  say(@"segunda tela: %u %@, no filtro %@ x%.1f", tela.displayID, NSStringFromRect(tela.frame), NSStringFromRect(f.contentRect), f.pointPixelScale);
   if (!tela) return;
   capturar(tela, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
     [@"x" writeToFile:@"/tmp/remover-tela" atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -207,18 +214,18 @@ static void some(void) {
 
 int main(int argc, char **argv) {
   @autoreleasepool {
-    NSString *modo = argc > 1 ? @(argv[1]) : @"provas";
+    NSString *oque = argc > 1 ? @(argv[1]) : @"provas";
     [NSApplication sharedApplication];
     NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     // Uma janela que muda sempre, para haver o que capturar.
     NSRect r = NSMakeRect(60, 60, 500, 300);
-    NSScreen *onde = [modo isEqual:@"some"] ? NSScreen.screens.lastObject : NSScreen.mainScreen;
+    NSScreen *onde = [oque isEqual:@"some"] ? NSScreen.screens.lastObject : NSScreen.mainScreen;
     NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO screen:onde];
     w.level = NSFloatingWindowLevel;
     w.contentView.wantsLayer = YES;
     [w orderFrontRegardless];
     __block int n = 0;
-    [NSTimer scheduledTimerWithTimeInterval:1 / 120.0 repeats:YES block:^(NSTimer *t) {
+    if (![oque isEqual:@"parada"]) [NSTimer scheduledTimerWithTimeInterval:1 / 120.0 repeats:YES block:^(NSTimer *t) {
       n++;
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
@@ -226,7 +233,10 @@ int main(int argc, char **argv) {
       [CATransaction commit];
     }];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      if ([modo isEqual:@"some"]) some();
+      if ([oque isEqual:@"some"]) some();
+      else if ([oque isEqual:@"parada"]) parada();
+      else if ([oque isEqual:@"dorme"]) dorme();
+      else if ([oque isEqual:@"trava"]) trava();
       else provas();
       exit(0);
     });

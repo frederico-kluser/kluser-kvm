@@ -54,6 +54,17 @@ static void clicar(CGPoint p) {
   CFRelease(s);
 }
 
+// Quantas janelas do seletor o Centro de Controle tem na tela.
+static int abertas(void) {
+  int n = 0;
+  for (NSDictionary *d in (NSArray *)CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
+    NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:[d[(id)kCGWindowOwnerPID] intValue]];
+    if ([a.bundleIdentifier isEqual:@"com.apple.controlcenter"] && [d[(id)kCGWindowLayer] intValue] == 499) n++;
+  }
+  return n;
+}
+static pid_t centro(void) { return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"].firstObject.processIdentifier; }
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     NSString *o = argc > 1 ? @(argv[1]) : @"janelas";
@@ -66,13 +77,37 @@ int main(int argc, char **argv) {
                [d[(id)kCGWindowLayer] intValue], r.origin.x, r.origin.y, r.size.width, r.size.height,
                [d[(id)kCGWindowOwnerName] UTF8String], [d[(id)kCGWindowName] ?: @"" UTF8String]);
       }
+    } else if ([o isEqual:@"espera"]) {
+      // espera abre|fecha <segundos>
+      BOOL quer = !strcmp(argv[2], "abre");
+      uint64_t t = mach_absolute_time();
+      while (ms(mach_absolute_time() - t) < atof(argv[3]) * 1000 && (abertas() > 0) != quer) usleep(20000);
+      printf("   seletor: %d janelas depois de %.0f ms\n", abertas(), ms(mach_absolute_time() - t));
+    } else if ([o isEqual:@"seletor"]) {
+      printf("   seletor: %d janelas\n", abertas());
+    } else if ([o isEqual:@"menus"]) {
+      // Os itens do Centro de Controle na barra de menus. Com um número, aperta o item e mostra o que abriu.
+      AXUIElementRef app = AXUIElementCreateApplication(centro());
+      NSArray *itens = atributo((__bridge AXUIElementRef)atributo(app, @"AXExtrasMenuBar"), @"AXChildren");
+      for (id i in itens) {
+        CGRect r = lugar((__bridge AXUIElementRef)i);
+        printf("   item [%.0f,%.0f %.0fx%.0f] %s\n", r.origin.x, r.origin.y, r.size.width, r.size.height, texto((__bridge AXUIElementRef)i).UTF8String);
+      }
+      if (argc > 2)
+        for (id i in itens)
+          if ([texto((__bridge AXUIElementRef)i) rangeOfString:@(argv[2]) options:NSCaseInsensitiveSearch].length) {
+            printf("   apertar: %d\n", AXUIElementPerformAction((__bridge AXUIElementRef)i, kAXPressAction));
+            sleep(2);
+            int resto = 200;
+            for (id w in (NSArray *)atributo(app, @"AXWindows")) arvore((__bridge AXUIElementRef)w, 2, &resto);
+          }
     } else if ([o isEqual:@"arvore"]) {
       int resto = 400;
-      AXUIElementRef app = AXUIElementCreateApplication(atoi(argv[2]));
+      AXUIElementRef app = AXUIElementCreateApplication(atoi(argv[2]) ?: centro());
       for (id w in (NSArray *)atributo(app, @"AXWindows")) arvore((__bridge AXUIElementRef)w, 0, &resto);
       if (resto == 400) arvore(app, 0, &resto);
     } else if ([o isEqual:@"aperta"]) {
-      AXUIElementRef app = AXUIElementCreateApplication(atoi(argv[2]));
+      AXUIElementRef app = AXUIElementCreateApplication(atoi(argv[2]) ?: centro());
       AXUIElementRef b = procurar(app, @"AXButton", @(argv[3]), 0);
       if (!b) {
         printf("botão “%s” não achado\n", argv[3]);

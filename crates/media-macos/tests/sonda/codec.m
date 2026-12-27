@@ -1,5 +1,6 @@
 // PROVISÓRIO: o que o VideoToolbox oferece neste computador.
 #import "comum.h"
+#import <sys/resource.h>
 
 static CVPixelBufferRef quadro(int w, int h, int n, OSType format) {
   NSDictionary *attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
@@ -34,6 +35,7 @@ typedef struct {
   double camada;  // fração da camada de base, ou 0 para não mexer
   OSType formato;
   BOOL propriedades;
+  int placa;  // 1 exige a placa, 2 a proíbe
 } Caso;
 
 static void prop(VTSessionRef s, CFStringRef k, CFTypeRef v) {
@@ -106,10 +108,24 @@ static void abrir(NSArray<NSData *> *dados, CMFormatDescriptionRef formato, int 
   CFRelease(d);
 }
 
+// Tempo de processador dos serviços do sistema que comprimem e abrem vídeo.
+static void gastos(const char *quando) {
+  FILE *f = popen("ps -Axo time,comm | grep -E 'VTEncoder|VTDecoder|codec' | grep -v grep | sed 's:/.*/::' | tr '\\n' ';'", "r");
+  char linha[1024] = "";
+  fgets(linha, sizeof linha, f);
+  pclose(f);
+  struct rusage r;
+  getrusage(RUSAGE_SELF, &r);
+  say(@"  processador %s: aqui %.2f s; %s", quando, r.ru_utime.tv_sec + r.ru_utime.tv_usec / 1e6 + r.ru_stime.tv_sec + r.ru_stime.tv_usec / 1e6, linha);
+}
+
 static void rodar(Caso c) {
   say(@"CASO %s: %dx%d a %d, %d bit/s, baixa latência %d, perfil %@", c.nome, c.w, c.h, c.fps, c.taxa, c.baixa, c.perfil);
   NSMutableDictionary *spec = [NSMutableDictionary new];
   if (c.baixa) spec[(id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl] = @YES;
+  if (c.placa == 1) spec[(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder] = @YES;
+  if (c.placa == 2) spec[(id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder] = @NO;
+  gastos("antes");
   NSDictionary *attrs = @{
     (id)kCVPixelBufferPixelFormatTypeKey : @(c.formato),
     (id)kCVPixelBufferIOSurfacePropertiesKey : @{}
@@ -234,6 +250,7 @@ static void rodar(Caso c) {
   int a = c.troca >= 0 ? c.troca : c.quadros;
   say(@"  bits por segundo: %.0f%@", antes * 8.0 * c.fps / a,
       c.troca >= 0 ? [NSString stringWithFormat:@" e, depois da troca, %.0f", depois * 8.0 * c.fps / (c.quadros - c.troca)] : @"");
+  gastos("depois");
   VTCompressionSessionInvalidate(s);
   CFRelease(s);
   if (formato && dados.count > 8) {
@@ -258,21 +275,14 @@ int main(int argc, char **argv) {
     OSType v = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, f = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
     CFStringRef alto = kVTProfileLevel_H264_High_AutoLevel;
     int muitos = argc > 1 ? atoi(argv[1]) : 1500;
-    rodar((Caso){"baixa-1080", 1920, 1080, 60, 12000000, 240, YES, YES, alto, 120, -1, 0, v, YES});
-    rodar((Caso){"baixa-1080-uma-camada", 1920, 1080, 60, 12000000, 180, YES, YES, alto, -1, 90, 1.0, v, NO});
-    rodar((Caso){"baixa-1080-nivel-4.2", 1920, 1080, 60, 12000000, 30, YES, NO, kVTProfileLevel_H264_High_4_2, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-1080-restrito", 1920, 1080, 60, 12000000, 30, YES, NO, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel, -1, -1, 0, v, NO});
-    rodar((Caso){"comum-1080", 1920, 1080, 60, 12000000, 240, NO, YES, alto, 120, -1, 0, v, YES});
-    rodar((Caso){"comum-1080-nivel-4.2", 1920, 1080, 60, 12000000, 30, NO, NO, kVTProfileLevel_H264_High_4_2, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-720", 1280, 720, 30, 4000000, 120, YES, YES, alto, 60, -1, 0, v, NO});
-    rodar((Caso){"baixa-360", 640, 360, 30, 1500000, 12, YES, NO, alto, 6, -1, 0, v, NO});
-    rodar((Caso){"baixa-360-faixa-inteira", 640, 360, 30, 1500000, 12, YES, NO, alto, 6, -1, 0, f, NO});
-    rodar((Caso){"baixa-retrato", 1080, 1920, 60, 12000000, 30, YES, NO, alto, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-larga", 2202, 942, 60, 12000000, 30, YES, NO, alto, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-larguissima", 3754, 552, 60, 12000000, 30, YES, NO, alto, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-muitos", 640, 360, 60, 1500000, muitos, YES, NO, alto, -1, -1, 0, v, NO});
-    rodar((Caso){"comum-muitos", 640, 360, 60, 1500000, muitos, NO, NO, alto, -1, -1, 0, v, NO});
-    rodar((Caso){"baixa-estreita", 1920, 1080, 60, 300000, 120, YES, YES, alto, -1, -1, 0, v, NO});
+    (void)f;
+    (void)muitos;
+    rodar((Caso){"baixa", 1920, 1080, 60, 12000000, 600, YES, YES, alto, -1, -1, 0, v, NO, 0});
+    rodar((Caso){"baixa-na-placa", 1920, 1080, 60, 12000000, 300, YES, YES, alto, -1, -1, 0, v, NO, 1});
+    rodar((Caso){"baixa-sem-placa", 1920, 1080, 60, 12000000, 300, YES, YES, alto, -1, -1, 0, v, NO, 2});
+    rodar((Caso){"comum", 1920, 1080, 60, 12000000, 600, NO, YES, alto, -1, -1, 0, v, NO, 0});
+    rodar((Caso){"comum-sem-placa", 1920, 1080, 60, 12000000, 300, NO, YES, alto, -1, -1, 0, v, NO, 2});
+    rodar((Caso){"baixa-720", 1280, 720, 30, 12000000, 300, YES, YES, alto, -1, -1, 0, v, NO, 0});
   }
   return 0;
 }

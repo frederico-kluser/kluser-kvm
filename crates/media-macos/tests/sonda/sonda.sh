@@ -14,27 +14,18 @@ foto() {
   screencapture -x -t jpg "$W/f.jpg" && sips -Z 1000 -s formatOptions 50 "$W/f.jpg" >/dev/null 2>&1 \
     && { echo "FOTO-INICIO $1"; base64 -b 2000 -i "$W/f.jpg"; echo "FOTO-FIM $1"; }
 }
-novas() { "$M" janelas > "$W/depois"; grep -vxFf "$W/antes" "$W/depois"; }
+janelas() { "$M" janelas | grep -v "Cursor\|Backstop\|Finder\|Dock |\|UserNotificationCenter"; }
 limite() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
 passo sistema
-sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.ncpu hw.memsize; uptime; csrutil status
-system_profiler SPDisplaysDataType 2>/dev/null | head -30
-
-passo codificadores
-limite 240 "$W/codec"
+sw_vers; uptime
 
 passo captura
-limite 120 "$W/tela" provas
+limite 60 "$W/tela" provas
+passo "captura parada"
+limite 30 "$W/tela" parada
 
-passo "tela que some"
-rm -f /tmp/remover-tela; mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
-exec 3> "$W/entrada"; sleep 5
-( while [ ! -e /tmp/remover-tela ]; do sleep 0.1; done; echo x >&3 ) & R=$!
-limite 40 "$W/tela" some
-kill $R 2>/dev/null; exec 3>&-; sleep 1; kill $V 2>/dev/null
-
-# O programa em um pacote, aberto pelo sistema: responde por si, sem herdar permissão alguma do runner.
+# Um programa que obedece ordens por uma fila. O pacote, aberto pelo sistema, não herda permissão do runner.
 A="$W/Ensaio.app/Contents"; mkdir -p "$A/MacOS"; cp "$W/seletor" "$A/MacOS/seletor"
 cat > "$A/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,40 +39,79 @@ cat > "$A/Info.plist" <<P
 </dict></plist>
 P
 codesign -s - --force "$W/Ensaio.app" 2>&1
+N=0
+abrir() { # abrir <nome> [quieto]
+  N=$((N + 1)); L="$W/$N.log"; F="$W/$N.fila"; mkfifo "$F"
+  passo "seletor: $1"
+  open -n "$W/Ensaio.app" --args "$L" "${2:-normal}" "$F"
+  exec 4<> "$F"
+  sleep 1; ordem prepara
+}
+ordem() { echo "-- $*"; echo "$1" >&4; }
+seletor() { "$M" espera "$1" "$2"; }
+aperta() { echo "-- apertar $1"; limite 20 "$M" aperta 0 "$1"; }
+fim() {
+  sleep 1; exec 4>&-; pkill -f Ensaio.app; sleep 1
+  # O que sobrou aberto é fechado como uma pessoa faria, para não atrapalhar o próximo.
+  if [ "$("$M" seletor | tr -dc 0-9)" != 0 ]; then echo "-- sobrou aberto"; limite 20 "$M" aperta 0 Cancel; seletor fecha 3; fi
+  echo "-- registro"; cat "$L"
+}
 
-"$M" janelas > "$W/antes"
-passo "janelas antes"; cat "$W/antes"; foto antes
+abrir "botão de cancelar"
+ordem metodos; ordem abre; seletor abre 5; sleep 1; aperta Cancel; seletor fecha 5; sleep 6; fim
 
-passo "seletor, programa solto, Esc"
-"$W/seletor" "$W/a.log" & P=$!
-sleep 6; echo "-- janelas novas"; novas; foto solto
-for pid in $(novas | awk '{print $2}' | sort -u); do echo "-- árvore de $pid"; limite 20 "$M" arvore "$pid"; done
-"$M" tecla 53; sleep 2; echo "-- depois do Esc"; novas; foto esc
-kill $P; sleep 2; echo "-- depois do fim"; novas; echo "-- registro"; cat "$W/a.log"
+abrir "Esc, e abrir outra vez"
+ordem abre; seletor abre 5; sleep 1; echo "-- Esc"; "$M" tecla 53; seletor fecha 5; sleep 8
+ordem abre; seletor abre 5; sleep 1; aperta Cancel; seletor fecha 5; sleep 2; fim
 
-passo "seletor, pacote, escolha"
-open -n "$W/Ensaio.app" --args "$W/b.log"
-sleep 7; echo "-- janelas novas"; novas; foto pacote
-for pid in $(novas | awk '{print $2}' | sort -u); do
-  echo "-- árvore de $pid"; limite 20 "$M" arvore "$pid" | head -80
-  for t in "Share" "Screen" "Display" "Entire"; do limite 20 "$M" aperta "$pid" "$t" && break; done
-done
-sleep 5; echo "-- depois de apertar"; novas; foto apertado; cat "$W/b.log"
-if ! grep -q ESCOLHIDO "$W/b.log"; then
-  "$M" clica 512 384; sleep 4; echo "-- depois do clique no meio"; novas; foto meio; cat "$W/b.log"
-fi
-sleep 3; echo "-- registro"; cat "$W/b.log"
-pkill -f Ensaio.app; sleep 2; echo "-- depois do fim"; novas
+abrir "desativar"
+ordem abre; seletor abre 5; sleep 1; ordem inativo; seletor fecha 8; ordem solta; seletor fecha 3; ordem zero; seletor fecha 3; fim
 
-passo "seletor fechado pelo programa"
-"$W/seletor" "$W/c.log" fecha 6 & P=$!
-sleep 5; echo "-- aberto"; novas; sleep 2; echo "-- fechado"; novas; foto fechado; kill $P; cat "$W/c.log"
-"$W/seletor" "$W/d.log" fecha 6 solta prende & P=$!
-sleep 5; echo "-- aberto"; novas; sleep 2; echo "-- fechado, com a principal presa"; novas; kill $P; sleep 1; cat "$W/d.log"
+abrir "zero capturas"
+ordem abre; seletor abre 5; sleep 1; ordem zero; seletor fecha 4; ordem inativo; seletor fecha 4; fim
 
-passo "seletor de um programa morto"
-"$W/seletor" "$W/e.log" & P=$!
-sleep 5; echo "-- aberto"; novas; kill -9 $P; sleep 2; echo "-- depois de SIGKILL"; novas; foto morto
+abrir "pedir de novo"
+ordem abre; seletor abre 5; sleep 1; ordem abre; seletor fecha 3; ordem nada; seletor fecha 3; ordem presente; seletor fecha 3; foto presente
+ordem inativo; seletor fecha 3; ordem abre; seletor fecha 3; fim
+
+abrir "trocar a configuração"
+ordem abre; seletor abre 5; sleep 1; ordem configura; seletor fecha 3; ordem inativo; seletor fecha 3; fim
+
+abrir "sair com ele aberto"
+ordem abre; seletor abre 5; sleep 1; ordem sai; seletor fecha 6; fim
+
+abrir "terminar com ele aberto"
+ordem abre; seletor abre 5; sleep 1; ordem termina; seletor fecha 6; fim
+
+abrir "escolher depois de desativar"
+ordem abre; seletor abre 5; sleep 1; ordem inativo; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 3; janelas; fim
+
+abrir "escolher depois de desativar e soltar"
+ordem abre; seletor abre 5; sleep 1; ordem solta; ordem inativo; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 3; janelas; fim
+
+abrir "sem janela e sem ficar na frente" quieto
+ordem abre; seletor abre 5; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 2; "$M" menus; janelas; foto quieto
+ordem inativo; sleep 2; "$M" menus; ordem para; sleep 1; "$M" menus; janelas; fim
+
+abrir "parar pelo sistema"
+ordem abre; seletor abre 5; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 2; "$M" menus; foto barra
+for i in Screen Shar Video audio-video Ensaio; do limite 20 "$M" menus "$i" > "$W/menu"; grep -q apertar "$W/menu" && break; done; cat "$W/menu"; foto menu
+limite 20 "$M" aperta 0 Stop; sleep 4; janelas; "$M" menus; foto parado; fim
+
+passo codificadores
+limite 200 "$W/codec"
+
+passo "tela que some"
+rm -f /tmp/remover-tela; mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
+exec 3> "$W/entrada"; sleep 5
+( while [ ! -e /tmp/remover-tela ]; do sleep 0.1; done; echo x >&3 ) & R=$!
+limite 40 "$W/tela" some
+kill $R 2>/dev/null; exec 3>&-; sleep 1; kill $V 2>/dev/null
+
+passo "tela que dorme"
+limite 60 "$W/tela" dorme
+passo "tela trancada"
+limite 60 "$W/tela" trava; foto trancada
 
 passo fim; uptime
 exit 0
