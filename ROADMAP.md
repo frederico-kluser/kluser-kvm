@@ -19,7 +19,7 @@ Está tudo publicado, um ramo por assunto.
 
 | Ramo | O que tem | O que falta para entrar |
 |---|---|---|
-| `feat/adaptador-linux` (#6) | Teclado e mouse em X11 e Wayland | CI verde no último commit |
+| `feat/adaptador-linux` (#6) | Teclado e mouse em X11 e Wayland | CI verde no último commit, e corrigir a descrição do PR: `LocalSink` ganhou `stop` |
 | `feat/imagem-macos` (#17) | Captura, compressão e decodificação da tela no macOS | CI verde no último commit |
 | `feat/internet` (#20) | Conexão direta ou por relay entre redes diferentes | CI verde, que o macOS nunca teve neste ramo, e `reports/wan-sim.md` |
 | `feat/adaptacao` (#21) | A imagem piora ou para quando a rede encolhe, e o teclado passa na frente | CI verde, `reports/congestionamento.md` e as páginas `docs/video.md` e `docs/adr/rtc.md` |
@@ -79,7 +79,8 @@ Os códigos entre parênteses são os das tarefas do plano.
 
 ## Por onde retomar
 
-1. Levar para a `main` os ramos da tabela, um por vez, começando por `feat/adaptador-linux`.
+1. Levar para a `main` os ramos da tabela, um por vez e nessa ordem. O `feat/adaptacao` conflita com
+   `feat/imagem-macos` e `feat/internet` em cinco arquivos.
 2. Abrir o programa em dois computadores e fazer o primeiro controle real (N08).
 3. Só então ligar as capturas de tela ao programa.
 
