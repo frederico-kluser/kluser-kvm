@@ -42,13 +42,11 @@ impl Devices {
         self.run(move |platform| {
             gate.expect_capture();
             let opened = platform.capture().and_then(|mut capture| {
-                capture
-                    .start(options, gate)
-                    .map_err(|e| {
-                        capture.stop();
-                        e
-                    })
-                    .map(|()| capture)
+                if let Err(error) = capture.start(options, gate) {
+                    capture.stop();
+                    return Err(error);
+                }
+                Ok(capture)
             });
             inbox.put(Input::Capture(options.purpose, opened));
         });

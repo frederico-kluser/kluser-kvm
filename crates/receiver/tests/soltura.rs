@@ -370,21 +370,21 @@ fn descartar_o_receptor_solta_tudo() {
 
 #[test]
 fn nada_e_aplicado_antes_da_ativacao() {
-    let motion = |out: &mut Outbound| {
-        out.move_by(256, 0);
-        out.poll_motion(ms(1)).unwrap()
-    };
-    let edge = |out: &mut Outbound| out.edge(key(A, Phase::Down));
-    let cases: [(&str, fn(&mut Outbound) -> Packet); 2] = [("tecla", edge), ("movimento", motion)];
-    for (name, packet) in cases {
+    for name in ["tecla", "movimento"] {
         let fake = Fake::default();
         let mut out = Outbound::new(1, MODE, SendPolicy::default());
         let mut r = Receiver::waiting(1, fake.clone(), Limits::default(), ms(0));
         // A via confiável já anda, sem prazo nem efeito.
         send(&mut r, ms(5_000), &out.sync()).unwrap();
         assert_eq!(r.progress().2, 1);
+        let early = if name == "tecla" {
+            out.edge(key(A, Phase::Down))
+        } else {
+            out.move_by(256, 0);
+            out.poll_motion(ms(1)).unwrap()
+        };
         assert_eq!(
-            send(&mut r, ms(5_000), &packet(&mut out)),
+            send(&mut r, ms(5_000), &early),
             Err(StopReason::Protocol),
             "{name}"
         );
