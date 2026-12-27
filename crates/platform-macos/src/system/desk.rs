@@ -5,13 +5,12 @@ use super::caps::CapsLock;
 use super::event::{self, Poster};
 use super::{ffi, session, state};
 use crate::inject::{Desk, Output};
-use crate::keys::Modifiers;
 use crate::pointer::Point;
 use kkvm_platform::{InjectError, Monitor, order_monitors};
 use objc2_app_kit::NSEvent;
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMirrorsDisplay,
-    CGDisplayMode, CGError, CGEvent, CGGetActiveDisplayList, CGMainDisplayID,
+    CGDisplayMode, CGError, CGGetActiveDisplayList, CGMainDisplayID,
 };
 use std::time::{Duration, Instant};
 
@@ -33,10 +32,6 @@ impl Mac {
             _awake: Awake::new(),
         }
     }
-
-    fn caps_on(&self) -> bool {
-        self.caps.as_ref().and_then(CapsLock::get).unwrap_or(false)
-    }
 }
 
 /// Intervalo configurado no sistema para o clique duplo.
@@ -49,12 +44,14 @@ fn seconds(value: f64) -> Duration {
 }
 
 impl Desk for Mac {
-    fn post(&mut self, output: Output, held: Modifiers) -> Result<(), InjectError> {
+    fn post(&mut self, output: Output, flags: u64) -> Result<(), InjectError> {
         let event = self.poster.create(output).ok_or(InjectError::Rejected)?;
-        let created = CGEvent::flags(Some(&event)).0;
-        self.poster
-            .post(&event, held.compose(created, self.caps_on()));
+        self.poster.post(&event, flags);
         Ok(())
+    }
+
+    fn caps(&mut self) -> bool {
+        self.caps.as_ref().and_then(CapsLock::get).unwrap_or(false)
     }
 
     fn toggle_caps(&mut self) -> Result<(), InjectError> {

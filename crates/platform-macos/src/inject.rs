@@ -2,7 +2,7 @@
 
 use crate::clicks::Clicks;
 use crate::diagnosis::RECEIVE_LIMITS;
-use crate::keys::{CAPS_LOCK, Modifiers};
+use crate::keys::{CAPS_LOCK, Modifiers, flags, marks};
 use crate::pointer::{Point, Rest, Track, confine};
 use crate::wheel::{Rollover, Turn};
 use kkvm_input_map::{MacKey, button, to_mac};
@@ -49,8 +49,10 @@ pub(crate) enum Action {
 
 /// O sistema de quem recebe.
 pub(crate) trait Desk: Send {
-    /// Entrega um evento marcado como nosso, com os modificadores que nós seguramos.
-    fn post(&mut self, output: Output, held: Modifiers) -> Result<(), InjectError>;
+    /// Entrega um evento marcado como nosso, com exatamente estas flags.
+    fn post(&mut self, output: Output, flags: u64) -> Result<(), InjectError>;
+    /// Se a trava de Caps Lock está ligada.
+    fn caps(&mut self) -> bool;
     /// Troca a trava de Caps Lock.
     fn toggle_caps(&mut self) -> Result<(), InjectError>;
     fn cursor(&mut self) -> Option<Point>;
@@ -120,7 +122,12 @@ impl<D: Desk> Applier<D> {
     }
 
     fn post(&mut self, output: Output) -> Result<(), InjectError> {
-        self.desk.post(output, self.held)
+        let own = match output {
+            Output::Key { code, .. } => marks(code),
+            _ => 0,
+        };
+        let caps = if self.desk.caps() { flags::CAPS } else { 0 };
+        self.desk.post(output, own | self.held.flags() | caps)
     }
 
     fn place(&mut self, now: Duration, to: Point, delta: Point) -> Result<(), InjectError> {
@@ -268,7 +275,6 @@ impl<D: Desk> Injector for Applier<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::flags;
     use kkvm_platform::order_monitors;
     use kkvm_receiver::{Limits, Receiver, Status};
     use kkvm_wire::{Anchor, Body, Lane, Packet, PointerMode, StopReason};
@@ -310,11 +316,12 @@ mod tests {
     }
 
     impl Desk for Fake {
-        fn post(&mut self, output: Output, held: Modifiers) -> Result<(), InjectError> {
-            let mut state = self.state();
-            let flags = held.compose(0, state.caps);
-            state.posted.push((output, flags));
+        fn post(&mut self, output: Output, flags: u64) -> Result<(), InjectError> {
+            self.state().posted.push((output, flags));
             Ok(())
+        }
+        fn caps(&mut self) -> bool {
+            self.state().caps
         }
         fn toggle_caps(&mut self) -> Result<(), InjectError> {
             let mut state = self.state();
@@ -398,6 +405,20 @@ mod tests {
                 (key(0x00, Phase::Up), 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_marca_de_uma_tecla_nao_passa_para_a_seguinte() {
+        let (fake, mut inject) = bench();
+        for usage in [0x52, 0x41, 0x59, 0x04] {
+            inject
+                .key(KeyUsage::keyboard(usage), Phase::Down, false)
+                .unwrap();
+        }
+        let flags: Vec<_> = fake.posted().into_iter().map(|(_, f)| f).collect();
+        // Seta para cima, F8, 1 do teclado numérico e A.
+        let arrow = flags::FN | flags::NUMPAD;
+        assert_eq!(flags, [arrow, flags::FN, flags::NUMPAD, 0]);
     }
 
     #[test]

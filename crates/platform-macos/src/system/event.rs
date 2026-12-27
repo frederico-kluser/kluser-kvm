@@ -299,3 +299,24 @@ impl Cursor for Poster {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::{flags, marks};
+
+    /// Só cria os eventos. Uma fonte privada não traz o estado da sessão.
+    #[test]
+    fn a_marca_de_cada_tecla_e_a_que_o_sistema_poe() {
+        const FN_KEY: u16 = 0x3F;
+        const OWN: u64 = flags::FN | flags::HELP | flags::NUMPAD;
+        let source = CGEventSource::new(CGEventSourceStateID::Private);
+        for code in (0..0x80).filter(|code| *code != FN_KEY) {
+            for down in [true, false] {
+                let event = CGEvent::new_keyboard_event(source.as_deref(), code, down);
+                let created = CGEvent::flags(event.as_deref()).0;
+                assert_eq!(created & OWN, marks(code), "{code:#x}");
+            }
+        }
+    }
+}

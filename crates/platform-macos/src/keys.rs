@@ -36,6 +36,32 @@ const MODIFIERS: [(u16, u64, u64); 8] = [
 /// Todos os bits de lado.
 pub(crate) const SIDES: u64 = 0x207F;
 
+/// Marcas que a própria tecla leva, como o sistema as põe: Fn nas de função e de navegação, teclado
+/// numérico nas dele, e as duas nas setas.
+///
+/// As do evento recém-criado não servem. O sistema copia para ele o estado da sessão, e o Fn deixado
+/// por uma seta ou por F8 faria das letras seguintes atalhos do sistema.
+pub(crate) fn marks(code: u16) -> u64 {
+    match code {
+        0x7B..=0x7E => flags::FN | flags::NUMPAD,
+        0x72 => flags::FN | flags::HELP,
+        // F1 a F19, Clear, Home, End, as de página e apagar à frente.
+        0x40
+        | 0x47
+        | 0x4F
+        | 0x50
+        | 0x60..=0x65
+        | 0x67
+        | 0x69..=0x6B
+        | 0x6D
+        | 0x6F
+        | 0x71
+        | 0x73..=0x7A => flags::FN,
+        0x41 | 0x43 | 0x45 | 0x4B | 0x4C | 0x4E | 0x51..=0x59 | 0x5B | 0x5C => flags::NUMPAD,
+        _ => 0,
+    }
+}
+
 /// Se o modificador desceu ou subiu, pelas flags do evento e não pela ordem de chegada. Um evento
 /// perdido não inverte os seguintes.
 fn modifier_phase(code: u16, event_flags: u64) -> Option<Phase> {
@@ -149,17 +175,13 @@ impl Modifiers {
         true
     }
 
-    /// Flags de um evento nosso. Do evento recém-criado só ficam as marcas da própria tecla; o que a
-    /// pessoa segura no teclado de quem recebe não entra.
-    pub(crate) fn compose(self, created: u64, caps: bool) -> u64 {
-        let own = created & (flags::NUMPAD | flags::HELP | flags::FN);
+    /// Flags de um evento nosso. O que a pessoa segura no teclado de quem recebe não entra.
+    pub(crate) fn flags(self) -> u64 {
         MODIFIERS
             .iter()
             .enumerate()
             .filter(|(i, _)| self.0 & (1 << i) != 0)
-            .fold(own | if caps { flags::CAPS } else { 0 }, |bits, (_, m)| {
-                bits | m.1 | m.2
-            })
+            .fold(0, |bits, (_, m)| bits | m.1 | m.2)
     }
 }
 
@@ -305,16 +327,13 @@ mod tests {
     fn flags_aplicadas_saem_so_do_que_nos_seguramos() {
         let mut held = Modifiers::default();
         assert!(!held.set(KeyUsage::keyboard(0x04), Phase::Down));
-        // Seta: o sistema marca teclado numérico e Fn, e vinha um Command de outra pessoa.
-        let arrow = flags::NUMPAD | flags::FN;
-        assert_eq!(held.compose(arrow | flags::COMMAND | 0x8, false), arrow);
         assert!(held.set(KeyUsage::keyboard(0xE1), Phase::Down));
         assert!(held.set(KeyUsage::keyboard(0xE5), Phase::Down));
-        assert_eq!(held.compose(0, false), flags::SHIFT | 0x2 | 0x4);
+        assert_eq!(held.flags(), flags::SHIFT | 0x2 | 0x4);
         assert!(held.set(KeyUsage::keyboard(0xE1), Phase::Up));
-        assert_eq!(held.compose(0, true), flags::SHIFT | 0x4 | flags::CAPS);
+        assert_eq!(held.flags(), flags::SHIFT | 0x4);
         assert!(held.set(KeyUsage::keyboard(0xE5), Phase::Up));
-        assert_eq!(held.compose(0, false), 0);
+        assert_eq!(held.flags(), 0);
     }
 
     #[test]
@@ -327,8 +346,7 @@ mod tests {
             let mut held = Modifiers::default();
             for phase in [Phase::Down, Phase::Up] {
                 held.set(key, phase);
-                let flags = held.compose(0, false);
-                assert_eq!(flags_event(code, flags), edge(usage, phase));
+                assert_eq!(flags_event(code, held.flags()), edge(usage, phase));
             }
         }
     }
