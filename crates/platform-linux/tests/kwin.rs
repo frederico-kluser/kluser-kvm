@@ -259,7 +259,8 @@ fn um_computador_controla_o_outro() {
     assert!(!seen.iter().any(|line| line.contains("KeyA")), "{seen:?}");
 }
 
-/// Da tecla de saída até o aplicativo daqui voltar a receber o teclado.
+/// Da tecla de saída até o aplicativo daqui voltar a receber o teclado. O caminho de uma tecla sem
+/// captura nenhuma mostra quanto disso é só o KWin, que aqui desenha sem placa de vídeo.
 #[test]
 fn a_saida_e_rapida() {
     let Some(plasma) = Plasma::start() else {
@@ -267,20 +268,35 @@ fn a_saida_e_rapida() {
     };
     let mut hands = plasma.hands();
     let window = plasma.window();
+    let plain = (0..100).map(|_| {
+        let start = Instant::now();
+        hands.tap(B);
+        window.until("tecla KeyB sobe");
+        start.elapsed()
+    });
+    let plain: Vec<_> = plain.collect();
+    let _ = writeln!(std::io::stderr(), "ORDEM sem captura {plain:?}");
+    report("KDE, tecla até o aplicativo daqui, sem captura", plain);
+
     let mut capture = plasma.platform().capture().unwrap();
-    let spent = (0..10).map(|_| {
+    let (mut told, mut whole) = (Vec::new(), Vec::new());
+    for _ in 0..20 {
         let (tap, log) = recorder();
         capture.start(CONTROL, tap).unwrap();
         begin(&mut hands, &log);
         window.until("foco 1");
-        let spent = back(&mut hands, &window, |hands| hands.press(F8));
+        whole.push(back(&mut hands, &window, |hands| {
+            let start = Instant::now();
+            hands.press(F8);
+            log.until(Seen::State(TapState::Disengaged));
+            told.push(start.elapsed());
+        }));
         hands.release(F8);
-        spent
-    });
-    report(
-        "KDE, tecla de saída até o aplicativo daqui",
-        spent.collect(),
-    );
+    }
+    let _ = writeln!(std::io::stderr(), "ORDEM devolução {told:?}");
+    let _ = writeln!(std::io::stderr(), "ORDEM aplicativo {whole:?}");
+    report("KDE, tecla de saída até a devolução ser pedida", told);
+    report("KDE, tecla de saída até o aplicativo daqui", whole);
 }
 
 /// Quanto o aplicativo daqui, já com o foco, demora a receber teclas depois de `free`.
