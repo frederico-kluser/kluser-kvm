@@ -1591,6 +1591,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-agent"
+version = "0.0.0"
+dependencies = [
+ "kkvm-guard",
+ "kkvm-input-flow",
+ "kkvm-ipc",
+ "kkvm-lab",
+ "kkvm-platform",
+ "kkvm-receiver",
+ "kkvm-session",
+ "kkvm-wire",
+]
+
+[[package]]
 name = "kkvm-discovery"
 version = "0.0.0"
 dependencies = [
@@ -1643,9 +1657,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "kkvm-ipc"
+version = "0.0.0"
+dependencies = [
+ "kkvm-platform",
+ "kkvm-session",
+ "kkvm-wire",
+]
+
+[[package]]
 name = "kkvm-lab"
 version = "0.0.0"
 dependencies = [
+ "kkvm-platform",
  "kkvm-wire",
  "serde",
  "serde_json",

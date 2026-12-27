@@ -129,6 +129,11 @@ impl Inbound {
         }
     }
 
+    /// Escolhe o modo do ponteiro. Só vale antes da primeira transição e do primeiro movimento.
+    pub fn set_mode(&mut self, mode: PointerMode) {
+        self.mode = mode;
+    }
+
     /// Troca a geometria vigente. Posições da anterior deixam de valer imediatamente.
     pub fn set_geometry(&mut self, geometry: u16) {
         self.geometry = geometry;

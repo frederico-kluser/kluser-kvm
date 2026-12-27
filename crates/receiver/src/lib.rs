@@ -14,9 +14,9 @@ pub use held::Released;
 
 use std::time::Duration;
 
-use held::{Held, HeldSet};
+use held::HeldSet;
 use kkvm_input_flow::{FlowError, Inbound, InboundLimits, Step};
-use kkvm_platform::{InjectError, Injector, RepeatOwner};
+use kkvm_platform::{Held, InjectError, Injector, RepeatOwner};
 use kkvm_wire::{Body, KeyUsage, Lane, Packet, Phase, PointerMode, StopReason, WireError};
 
 /// Instante monotônico, medido desde uma origem qualquer.
@@ -84,10 +84,13 @@ pub struct Receiver<I: Injector> {
     held: HeldSet,
     limits: Limits,
     status: Status,
+    /// Se a entrada já pode ser aplicada.
+    admitted: bool,
     /// Último progresso válido conhecido.
     fresh_at: Time,
     repeating: Option<(KeyUsage, Time)>,
     counters: Counters,
+    released: Released,
 }
 
 /// Um pacote gera no máximo uma transição, o movimento até a âncora e as amostras retidas.
@@ -129,9 +132,28 @@ impl<I: Injector> Receiver<I> {
             held: HeldSet::default(),
             limits,
             status: Status::Open,
+            admitted: true,
             fresh_at: now,
             repeating: None,
             counters: Counters::default(),
+            released: Released::default(),
+        }
+    }
+
+    /// Acompanha a via confiável sem admitir entrada. Qualquer transição ou movimento antes de
+    /// [`Receiver::activate`] encerra.
+    pub fn waiting(generation: u32, injector: I, limits: Limits, now: Time) -> Self {
+        let mut receiver = Self::open(generation, PointerMode::Relative, injector, limits, now);
+        receiver.admitted = false;
+        receiver
+    }
+
+    /// Passa a admitir entrada, no modo combinado. O prazo sem progresso começa a contar aqui.
+    pub fn activate(&mut self, mode: PointerMode, now: Time) {
+        if !self.admitted {
+            self.inbound.set_mode(mode);
+            self.admitted = true;
+            self.fresh_at = now;
         }
     }
 
@@ -152,6 +174,18 @@ impl<I: Injector> Receiver<I> {
             self.inbound.motion_applied(),
             self.inbound.sync_seen(),
         )
+    }
+
+    /// O que a limpeza soltou até agora, inclusive quando foi este receptor que decidiu encerrar.
+    pub fn released(&self) -> Released {
+        self.released
+    }
+
+    /// Assume o que um processo anterior deixou pressionado, para [`Receiver::close`] soltar.
+    pub fn adopt(&mut self, held: impl IntoIterator<Item = Held>) {
+        for item in held {
+            self.held.insert(item);
+        }
     }
 
     /// Quantas teclas e botões remotos estão pressionados.
@@ -193,6 +227,9 @@ impl<I: Injector> Receiver<I> {
         if let Body::Stop { reason } = packet.body {
             return Err(self.fail(reason));
         }
+        if !self.admitted && (packet.body.is_edge() || lane == Lane::Motion) {
+            return Err(self.fail(StopReason::Protocol));
+        }
         let mut steps = Steps::new();
         let result = match lane {
             Lane::Input => self.inbound.input(&packet, &mut |s| steps.push(s)),
@@ -220,7 +257,8 @@ impl<I: Injector> Receiver<I> {
         if let Status::Closed(reason) = self.status {
             return Err(reason);
         }
-        if now >= self.fresh_at + self.limits.leash {
+        // Sem entrada admitida não há nada pressionado, e quem coordena cobra os próprios prazos.
+        if self.admitted && now >= self.fresh_at + self.limits.leash {
             return Err(self.fail(StopReason::Timeout));
         }
         match self.inbound.check(now) {
@@ -233,6 +271,9 @@ impl<I: Injector> Receiver<I> {
 
     /// Próximo instante em que [`Receiver::tick`] pode agir.
     pub fn next_deadline(&self) -> Time {
+        if !self.admitted {
+            return Time::MAX;
+        }
         let leash = self.fresh_at + self.limits.leash;
         self.repeating.map_or(leash, |(_, at)| at.min(leash))
     }
@@ -264,11 +305,7 @@ impl<I: Injector> Receiver<I> {
                 released.kept += 1;
                 continue;
             }
-            let result = match held {
-                Held::Key(key) => self.injector.key(key, Phase::Up, false),
-                Held::Button(button) => self.injector.button(button, Phase::Up),
-            };
-            match result {
+            match self.injector.hold(held, Phase::Up) {
                 Ok(()) => released.released += 1,
                 Err(_) => released.failed += 1,
             }
@@ -276,6 +313,9 @@ impl<I: Injector> Receiver<I> {
         if released.released > 0 && self.injector.flush().is_err() {
             released.failed += 1;
         }
+        self.released.released += released.released;
+        self.released.kept += released.kept;
+        self.released.failed += released.failed;
         released
     }
 
@@ -352,10 +392,7 @@ impl<I: Injector> Receiver<I> {
         if !self.held.insert(held) {
             return Err(self.fail(StopReason::Overload));
         }
-        let result = match held {
-            Held::Key(key) => self.injector.key(key, Phase::Down, false),
-            Held::Button(button) => self.injector.button(button, Phase::Down),
-        };
+        let result = self.injector.hold(held, Phase::Down);
         if result == Err(InjectError::Unmapped) {
             self.held.remove(held);
             self.counters.unmapped += 1;
@@ -381,10 +418,7 @@ impl<I: Injector> Receiver<I> {
         if !self.held.remove(held) {
             return Ok(());
         }
-        let result = match held {
-            Held::Key(key) => self.injector.key(key, Phase::Up, false),
-            Held::Button(button) => self.injector.button(button, Phase::Up),
-        };
+        let result = self.injector.hold(held, Phase::Up);
         if result.is_err() {
             // Continua registrada para a limpeza final tentar outra vez.
             self.held.insert(held);
