@@ -80,20 +80,25 @@ fn uma_recusa_vale_para_os_dois() {
 
 #[test]
 fn quem_visita_desiste_depois_de_confirmar() {
-    let (a, b) = (Side::new("Mesa"), Side::new("Sala"));
-    meet(&a, &b);
-    a.ask(Command::ConfirmPairing(true));
-    a.wait("confirmação daqui", |v| {
-        v.pairing.as_ref().is_some_and(|p| p.confirmed_here)
-    });
-    a.ask(Command::ConfirmPairing(false));
-    a.wait("fim", |v| v.pairing.is_none());
-    // B percebe sozinho, e confirmar depois disso não pareia ninguém.
-    assert_eq!(problem(&b), Failure::Lan(LanError::Interrupted));
-    b.ask(Command::ConfirmPairing(true));
-    b.ask(Command::Dismiss);
-    b.wait("aviso fechado", |v| v.notice.is_none());
-    assert!(!knows(&a, &b) && !knows(&b, &a));
+    for closes in [false, true] {
+        let (mut a, b) = (Side::new("Mesa"), Side::new("Sala"));
+        meet(&a, &b);
+        // Tão perto uma da outra que a confirmação pode nem ter saído.
+        a.ask(Command::ConfirmPairing(true));
+        if closes {
+            a.close();
+        } else {
+            a.ask(Command::ConfirmPairing(false));
+            a.wait("fim", |v| v.pairing.is_none());
+            assert!(!knows(&a, &b));
+        }
+        // B fica sabendo, e confirmar depois disso não pareia ninguém.
+        assert_eq!(problem(&b), Failure::Pairing(PairingError::Refused));
+        b.ask(Command::ConfirmPairing(true));
+        b.ask(Command::Dismiss);
+        b.wait("aviso fechado", |v| v.notice.is_none());
+        assert!(!knows(&b, &a));
+    }
 }
 
 /// Acontece se um lado esquece o outro, ou desiste no instante em que o outro confirma.
