@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 
 use kkvm_ipc::{Capability, Ending, Rehearsal, Waiting};
 use kkvm_lan_signaling::LanError;
+use kkvm_media::{End, Screen};
 use kkvm_net::Interface;
 use kkvm_platform::{KeyUsage, Limitation, Monitor, SessionKind};
 use kkvm_session::{Cause, Grants, PeerId, Role};
-use kkvm_wire::{PointerMode, StopReason};
+use kkvm_wire::{PointerMode, StopReason, VideoEnd};
 
 use crate::Failure;
 
@@ -40,8 +41,10 @@ pub struct Snapshot {
     /// Quem controla ou controlava este computador ainda pode estar por trás de um clique. Só encerrar e fechar
     /// avisos funciona.
     pub locked: bool,
-    /// Se este programa sabe pedir e compartilhar a imagem da tela.
-    pub video: bool,
+    /// Se este computador consegue mostrar a própria tela a quem o controla.
+    pub can_show: bool,
+    /// Se este computador consegue abrir a imagem da tela de outro.
+    pub can_watch: bool,
 }
 
 /// Identidade desta instalação.
@@ -153,18 +156,114 @@ pub struct SessionView {
     pub rehearsal: Option<Rehearsal>,
     /// O que falta para começar.
     pub waiting: Option<Waiting>,
-    /// Modo do ponteiro.
+    /// Modo do ponteiro. Antes de começar, o melhor que o momento permite.
     pub mode: PointerMode,
     /// Exceções a mostrar antes de começar.
     pub limitations: Vec<Limitation>,
     /// Monitores de quem recebe, com a geometria a que pertencem.
     pub monitors: (u16, Vec<Monitor>),
+    /// Imagem da tela de quem recebe.
+    pub image: ImageView,
     /// Ida e volta até o par.
     pub rtt: Option<Duration>,
     /// Quando a etapa vence.
     pub until: Option<Instant>,
     /// Quando o controle começou.
     pub since: Option<Instant>,
+}
+
+/// Etapa da imagem da tela.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageStage {
+    /// Não há.
+    #[default]
+    Off,
+    /// A pessoa em quem recebe escolhe o que mostrar.
+    Choosing,
+    /// Escolhida, e ainda não apareceu.
+    Opening,
+    /// Em dia. Em quem recebe, está sendo mostrada.
+    Live,
+    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá.
+    Stalled,
+}
+
+/// Imagem da tela de quem recebe.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageView {
+    /// Etapa.
+    pub stage: ImageStage,
+    /// Onde a imagem mais nova aparece, em quem controla.
+    pub screen: Option<Screen>,
+    /// Número do monitor mostrado, se deu para reconhecer.
+    pub monitor: Option<u8>,
+    /// Por que a última acabou, ou não chegou a aparecer.
+    pub ended: Option<ImageEnd>,
+}
+
+/// Por que a imagem acabou, ou não chegou a aparecer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageEnd {
+    /// A pessoa daqui não quis mais.
+    Here,
+    /// O outro computador encerrou.
+    There(VideoEnd),
+    /// A captura deste computador acabou.
+    Capture(End),
+    /// Este computador não comprime nenhum formato que o outro abre.
+    NoFormat,
+    /// Este computador não conseguiu abrir a imagem.
+    Decoder,
+    /// Nada chegou a tempo.
+    Late,
+}
+
+impl ImageEnd {
+    /// Explicação para a pessoa daqui. `other` é o nome do outro computador.
+    pub fn describe(self, role: Role, other: &str) -> String {
+        match (self, role) {
+            (Self::Here, Role::Controller) => "Você desligou a imagem.".into(),
+            (Self::Here, Role::Receiver) => "Você deixou de mostrar a tela.".into(),
+            (Self::There(VideoEnd::Stopped), Role::Controller) => {
+                format!("A pessoa em {other} não escolheu o que mostrar.")
+            }
+            (Self::There(VideoEnd::Stopped | VideoEnd::Revoked), Role::Receiver) => {
+                format!("{other} desligou a imagem.")
+            }
+            (Self::There(VideoEnd::Revoked), Role::Controller) => {
+                format!("{other} deixou de mostrar a tela.")
+            }
+            (Self::There(VideoEnd::NoFormat), _) => {
+                format!("{other} não envia a imagem em um formato que este computador abre.")
+            }
+            (Self::There(VideoEnd::Failed), Role::Controller) => {
+                format!("A captura da tela de {other} falhou.")
+            }
+            (Self::There(VideoEnd::Failed), Role::Receiver) => {
+                format!("{other} não conseguiu abrir a imagem.")
+            }
+            (Self::Capture(end), _) => end.describe().into(),
+            (Self::NoFormat, _) => {
+                format!("{other} não abre a imagem em um formato que este computador envia.")
+            }
+            (Self::Decoder, _) => "Este computador não conseguiu abrir a imagem.".into(),
+            (Self::Late, _) => format!("A imagem de {other} não chegou."),
+        }
+    }
+
+    /// Se pedir de novo pode dar em outra coisa.
+    pub const fn can_retry(self) -> bool {
+        !matches!(self, Self::NoFormat | Self::There(VideoEnd::NoFormat))
+    }
+
+    /// Se foi uma escolha, e não um problema.
+    pub const fn is_choice(self) -> bool {
+        match self {
+            Self::Here | Self::There(VideoEnd::Stopped | VideoEnd::Revoked) => true,
+            Self::Capture(end) => end.is_choice(),
+            _ => false,
+        }
+    }
 }
 
 /// O que este computador consegue fazer.
@@ -202,6 +301,8 @@ pub struct Outcome {
     pub failure: Option<Failure>,
     /// O que o processo de entrada informou ao terminar.
     pub ending: Option<Ending>,
+    /// Como a imagem terminou, se houve uma e ela acabou antes.
+    pub image: Option<ImageEnd>,
 }
 
 impl std::fmt::Display for Outcome {
@@ -258,6 +359,13 @@ impl std::fmt::Display for Outcome {
                 "O programa parou de responder, e o controle foi encerrado.",
                 "parou de responder.",
             ),
+            Some((StopReason::ImageLost, _)) => match self.image {
+                Some(end) => format!(
+                    "{} O controle foi encerrado.",
+                    end.describe(self.role, other)
+                ),
+                None => "A imagem da tela parou, e o controle foi encerrado.".into(),
+            },
             None => match self.cause {
                 Cause::Refused => format!("Você recusou o pedido de {other}."),
                 Cause::Expired => "O prazo acabou sem o controle começar.".into(),

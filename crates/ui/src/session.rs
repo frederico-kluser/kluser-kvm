@@ -1,7 +1,7 @@
 //! Telas de uma sessão, do pedido ao fim.
 
 use egui::{CentralPanel, EventFilter, Frame, Key, Panel, RichText, Sense, Ui};
-use kkvm_engine::{Command, SessionView, Snapshot, Stage};
+use kkvm_engine::{Command, ImageEnd, ImageStage, SessionView, Snapshot, Stage};
 use kkvm_ipc::{Rehearsal, Waiting};
 use kkvm_platform::{Function, KeyUsage, Limitation};
 use kkvm_session::{Grants, Role};
@@ -58,10 +58,11 @@ impl Screens {
                         &format!("{name} vai usar este computador"),
                         "O controle começa quando a pessoa lá confirmar.",
                     );
+                    shown(ui, session, asks);
                     ui.label(how_to_stop(view, session));
                     exceptions(ui, view, session);
                 }
-                (Role::Receiver, Stage::Active) => controlled(ui, view, session),
+                (Role::Receiver, Stage::Active) => controlled(ui, view, session, asks),
                 (_, Stage::Leaving) => parts::heading(ui, "Encerrando", "Soltando as teclas."),
             }
             if let Some(until) = session.until {
@@ -71,22 +72,30 @@ impl Screens {
     }
 
     fn invited(&mut self, ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
+        let name = &session.nickname;
         parts::heading(
             ui,
-            &format!("{} quer usar este computador", session.nickname),
+            &format!("{name} quer usar este computador"),
             "Escolha o que permitir. Vale só para esta sessão.",
         );
+        let video = session.grants.video && view.can_show;
         card(ui, |ui| {
             ui.checkbox(&mut self.allow_input, "Teclado e mouse");
-            if session.grants.video {
+            if video {
                 ui.checkbox(&mut self.allow_video, "Imagem da tela");
+                weak(ui, "Depois o sistema pergunta qual monitor mostrar.");
+            } else if session.grants.video {
+                let text = format!(
+                    "{name} também pediu a imagem da tela, mas este computador não consegue mostrá-la."
+                );
+                weak(ui, text);
             }
         });
         let ready = self.allow_input && self.is_settled(ui.ctx());
         if button(ui, Look::Primary, ready, "Permitir") {
             asks.push(Command::Decide(Some(Grants {
                 input: true,
-                video: session.grants.video && self.allow_video,
+                video: video && self.allow_video,
             })));
         }
         ui.label(how_to_stop(view, session));
@@ -147,13 +156,19 @@ impl Screens {
                 );
             }
         });
+        let image = session.image.stage;
+        if session.grants.video || session.image.ended.is_some() {
+            card(ui, |ui| watched(ui, session, asks));
+        }
         card(ui, |ui| {
             ui.label(RichText::new("2. Comece").strong());
             weak(
                 ui,
                 format!("O que você digitar e o ponteiro vão para {name}, até você apertar {key}."),
             );
-            let ready = session.proven && self.is_settled(ui.ctx());
+            // Começar agora seria começar sem a imagem que está para chegar.
+            let coming = matches!(image, ImageStage::Choosing | ImageStage::Opening);
+            let ready = session.proven && !coming && self.is_settled(ui.ctx());
             if button(ui, Look::Primary, ready, "Começar a controlar") {
                 asks.push(Command::Arm(session.mode));
             }
@@ -171,6 +186,71 @@ impl Screens {
         let down = self.key_is_down || pressed;
         self.key_is_down = down && !released;
         down && released
+    }
+}
+
+/// A imagem da tela do outro computador, antes de começar.
+fn watched(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
+    let name = &session.nickname;
+    ui.label(RichText::new("Imagem da tela").strong());
+    let ended = session.image.ended;
+    let (tone, status) = match session.image.stage {
+        ImageStage::Choosing => (
+            Tone::Plain,
+            format!("A pessoa em {name} está escolhendo o que mostrar."),
+        ),
+        ImageStage::Opening => (Tone::Plain, "A imagem está a caminho.".into()),
+        ImageStage::Live => (Tone::Good, "A imagem está chegando.".into()),
+        ImageStage::Stalled => (Tone::Warning, "A imagem parou de chegar.".into()),
+        ImageStage::Off => match ended {
+            Some(end) => (tone_of(end), end.describe(session.role, name)),
+            None => (Tone::Plain, "Nenhuma imagem foi pedida.".into()),
+        },
+    };
+    parts::note(ui, tone, &status);
+    if session.image.stage != ImageStage::Off {
+        if button(ui, Look::Plain, true, "Seguir sem a imagem") {
+            asks.push(Command::StopImage);
+        }
+    } else if session.grants.video
+        && ended.is_none_or(ImageEnd::can_retry)
+        && button(ui, Look::Plain, true, "Pedir a imagem de novo")
+    {
+        asks.push(Command::AskImage);
+    }
+}
+
+/// A imagem da tela deste computador, com a saída sempre ao lado.
+fn shown(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
+    let name = &session.nickname;
+    let (tone, status, stop) = match (session.image.stage, session.image.ended) {
+        (ImageStage::Off, Some(end)) if !end.is_choice() => {
+            (tone_of(end), end.describe(session.role, name), None)
+        }
+        (ImageStage::Off, _) => return weak(ui, "A imagem da tela não é compartilhada."),
+        (ImageStage::Choosing, _) => (
+            Tone::Warning,
+            "Escolha o que mostrar na janela do sistema.".into(),
+            Some("Não mostrar a tela"),
+        ),
+        _ => (
+            Tone::Danger,
+            format!("A imagem desta tela aparece em {name}."),
+            Some("Parar de mostrar a tela"),
+        ),
+    };
+    parts::note(ui, tone, &status);
+    if let Some(text) = stop
+        && button(ui, Look::Plain, true, text)
+    {
+        asks.push(Command::StopImage);
+    }
+}
+
+fn tone_of(end: ImageEnd) -> Tone {
+    match end.is_choice() {
+        true => Tone::Plain,
+        false => Tone::Warning,
     }
 }
 
@@ -223,7 +303,12 @@ fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut A
             ui.add_space(12.0);
             let quiet = |text: String| RichText::new(text).color(theme::WEAK_ON_NEUTRAL);
             ui.label(quiet(connection(session)));
-            ui.label(quiet("Sem imagem da tela de lá.".into()));
+            ui.label(quiet(match (session.image.stage, session.image.ended) {
+                (ImageStage::Off, Some(end)) => end.describe(session.role, &session.nickname),
+                (ImageStage::Off, None) => "Sem imagem da tela de lá.".into(),
+                (ImageStage::Stalled, _) => "A imagem da tela de lá parou de chegar.".into(),
+                _ => "A imagem da tela de lá está chegando.".into(),
+            }));
             ui.add_space(24.0);
             if button(ui, Look::Danger, true, "Encerrar") {
                 asks.push(Command::Stop);
@@ -233,7 +318,7 @@ fn controlling(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut A
 }
 
 /// Quem é controlado vê o aviso o tempo todo.
-fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
+fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
     let colors = palette(ui);
     let frame = Frame::new()
         .fill(colors.danger)
@@ -246,10 +331,7 @@ fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView) {
         ui.label(RichText::new(title).size(20.0));
         ui.label(how_to_stop(view, session));
     });
-    ui.label(match session.grants.video {
-        true => "A imagem da tela também foi permitida.",
-        false => "A imagem da tela não é compartilhada.",
-    });
+    shown(ui, session, asks);
     weak(ui, connection(session));
 }
 

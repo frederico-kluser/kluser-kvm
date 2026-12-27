@@ -19,6 +19,7 @@ kkvm-agent.workspace = true
 kkvm-engine.workspace = true
 kkvm-identity.workspace = true
 kkvm-lab.workspace = true
+kkvm-media.workspace = true
 kkvm-net.workspace = true
 kkvm-pairing.workspace = true
 kkvm-platform.workspace = true

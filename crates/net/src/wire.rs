@@ -5,10 +5,13 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Instant;
 
+use kkvm_media::{Coded, Format};
 use kkvm_transport::{
-    Counters, Link, LinkError, LinkEvent, Offered, Path, SendError, Sent, Settings,
+    Counters, Link, LinkError, LinkEvent, Offered, Pace, Path, SendError, Sent, Settings,
+    TrackError,
 };
 use kkvm_wire::Lane;
+use socket2::SockRef;
 use tokio::io::ReadBuf;
 use tokio::net::UdpSocket;
 use tokio::time::Sleep;
@@ -200,6 +203,39 @@ impl Wire {
         sent
     }
 
+    /// Quem respondeu à conexão abre a trilha de um compartilhamento. Veja [`Link::share`].
+    pub fn share(&mut self, stream: u16, format: Format, pace: Pace) -> Result<(), TrackError> {
+        let opened = self.link.share(Instant::now(), stream, format, pace);
+        self.flush();
+        opened
+    }
+
+    /// Quem propôs a conexão passa a aceitar os quadros de um compartilhamento.
+    pub fn watch(&mut self, stream: u16, format: Format) -> Result<(), TrackError> {
+        let opened = self.link.watch(Instant::now(), stream, format);
+        self.flush();
+        opened
+    }
+
+    /// Fecha a trilha. O que ainda não saiu é descartado, e o que chegar dela também.
+    pub fn close_track(&mut self) {
+        self.link.close_track(Instant::now());
+        self.flush();
+    }
+
+    /// Envia um quadro. Devolve se já cabe outro. Se não couber, [`LinkEvent::Room`] avisa quando couber.
+    pub fn show(&mut self, frame: &Coded) -> bool {
+        let room = self.link.show(Instant::now(), frame);
+        self.flush();
+        room
+    }
+
+    /// Pede a quem mostra um quadro que se decodifique sozinho.
+    pub fn refresh(&mut self) {
+        self.link.refresh(Instant::now());
+        self.flush();
+    }
+
     /// Encerra e avisa o par.
     pub fn close(&mut self) {
         self.link.close();
@@ -222,8 +258,9 @@ impl Wire {
             else {
                 continue;
             };
-            // Sem espaço ou sem rota, o pacote se perde como em qualquer rede, e a pilha repete.
-            let _ = socket.try_send_to(&datagram.bytes, datagram.to);
+            // Sem espaço ou sem rota, o pacote se perde como em qualquer rede, e a pilha repete. O envio vai
+            // direto ao sistema: o tokio recusa tudo até a primeira volta dele, e perderia os primeiros.
+            let _ = SockRef::from(socket).send_to(&datagram.bytes, &datagram.to.into());
         }
     }
 }

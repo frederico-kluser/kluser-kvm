@@ -1,0 +1,246 @@
+//! Aplicação de teclado e mouse em quem recebe.
+//!
+//! `SendInput` devolve quantos eventos aceitou, e só. Quando a janela em primeiro plano tem mais
+//! privilégio, ele aceita tudo e o Windows descarta em silêncio. Por isso cada pedido confere antes
+//! quem vai recebê-lo, e a sessão termina em vez de fingir que funcionou.
+
+use std::sync::Arc;
+
+use kkvm_input_map::button;
+use kkvm_platform::{
+    InjectError, Injector, KeyUsage, Limitation, Monitor, Phase, RepeatOwner, ScrollUnit,
+    denormalize,
+};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_HWHEEL,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
+    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{XBUTTON1, XBUTTON2};
+
+use super::observer::Observer;
+use super::sys;
+use crate::keys::{PAUSE, Stroke, is_control, stroke};
+use crate::pointer::{Fraction, Wheel};
+
+/// Última janela conferida, e se ela descarta o que vem daqui. Cada uma é consultada uma vez só.
+#[derive(Default)]
+struct Target(usize, bool);
+
+impl Target {
+    fn refuses(&mut self, window: HWND) -> bool {
+        if self.0 != window as usize {
+            *self = Self(window as usize, sys::outranks(window));
+        }
+        self.1
+    }
+}
+
+/// Aplica entrada com `SendInput`.
+pub struct SendInputInjector {
+    /// Trocada nos ensaios para simular um sistema que aceita só uma parte.
+    send: fn(&[INPUT]) -> usize,
+    observer: Arc<Observer>,
+    /// Quem recebe as teclas.
+    front: Target,
+    /// Quem recebe os cliques: a janela sob o ponteiro, mesmo com outra em primeiro plano.
+    under: Target,
+    /// Ctrl pressionados por este lado.
+    controls: Vec<KeyUsage>,
+    /// Pause muda de código com Ctrl. A subida precisa do mesmo código da descida.
+    pause: Option<Stroke>,
+    fraction: Fraction,
+    wheel: Wheel,
+    /// Última lista informada. É a ela que as posições se referem.
+    monitors: Vec<Monitor>,
+}
+
+impl SendInputInjector {
+    pub fn new(observer: Arc<Observer>) -> Self {
+        Self {
+            send: sys::send,
+            observer,
+            front: Target::default(),
+            under: Target::default(),
+            controls: Vec::new(),
+            pause: None,
+            fraction: Fraction::default(),
+            wheel: Wheel::default(),
+            monitors: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_sender(self, send: fn(&[INPUT]) -> usize) -> Self {
+        Self { send, ..self }
+    }
+
+    /// Se a janela em primeiro plano descarta o que vem daqui.
+    fn is_blocked(&mut self) -> bool {
+        self.front.refuses(sys::foreground())
+    }
+
+    fn apply(&mut self, inputs: &[INPUT]) -> Result<(), InjectError> {
+        if self.is_blocked() {
+            return Err(InjectError::Rejected);
+        }
+        self.force(inputs)
+    }
+
+    /// Aplica sem conferir quem recebe.
+    fn force(&mut self, inputs: &[INPUT]) -> Result<(), InjectError> {
+        match (self.send)(inputs) {
+            n if n == inputs.len() => Ok(()),
+            0 => Err(InjectError::Rejected),
+            _ => Err(InjectError::Partial),
+        }
+    }
+
+    /// Uma soltura é sempre tentada, mas só conta como feita se nada a descartou, nem uma janela que
+    /// chegou entre a conferência e a aplicação. Dada como feita por engano, ninguém a repetiria.
+    fn apply_phase(&mut self, phase: Phase, input: INPUT) -> Result<(), InjectError> {
+        if phase == Phase::Down {
+            return self.apply(&[input]);
+        }
+        let blocked = self.is_blocked();
+        self.force(&[input])?;
+        if blocked || self.is_blocked() {
+            return Err(InjectError::Rejected);
+        }
+        Ok(())
+    }
+}
+
+/// Evento de um botão físico: descida, subida e dado.
+pub fn button_event(button: u8, swapped: bool) -> Option<(u32, u32, i32)> {
+    // `SendInput` fala do botão físico, e o Windows aplica depois a troca escolhida pela pessoa.
+    let physical = match (button, swapped) {
+        (button::LEFT, true) => button::RIGHT,
+        (button::RIGHT, true) => button::LEFT,
+        (other, _) => other,
+    };
+    Some(match physical {
+        button::LEFT => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        button::RIGHT => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        button::MIDDLE => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        button::BACK => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON1)),
+        button::FORWARD => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON2)),
+        _ => return None,
+    })
+}
+
+impl Injector for SendInputInjector {
+    fn repeat(&self) -> RepeatOwner {
+        let (delay, interval) = sys::keyboard_cadence();
+        RepeatOwner::Receiver { delay, interval }
+    }
+
+    fn key(&mut self, key: KeyUsage, phase: Phase, _repeat: bool) -> Result<(), InjectError> {
+        // Para o Windows, uma segunda descida já é uma repetição.
+        let stroke = match self.pause {
+            Some(held) if key == PAUSE => held,
+            _ => stroke(key, !self.controls.is_empty()).ok_or(InjectError::Unmapped)?,
+        };
+        let mut flags = 0;
+        if stroke.vk == 0 {
+            flags |= KEYEVENTF_SCANCODE;
+        }
+        if stroke.extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if phase == Phase::Up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = sys::key_input(stroke.vk, u16::from(stroke.scan), flags, sys::OWN);
+        self.apply_phase(phase, input)?;
+        if key == PAUSE {
+            self.pause = (phase == Phase::Down).then_some(stroke);
+        }
+        if is_control(key) {
+            self.controls.retain(|held| *held != key);
+            if phase == Phase::Down {
+                self.controls.push(key);
+            }
+        }
+        Ok(())
+    }
+
+    fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
+        let (down, up, data) =
+            button_event(button, sys::buttons_swapped()).ok_or(InjectError::Unmapped)?;
+        // O estado do botão não serve de prova: ele muda até quando a janela não recebe nada.
+        if phase == Phase::Down && self.under.refuses(sys::under_cursor()) {
+            return Err(InjectError::Rejected);
+        }
+        let flags = if phase == Phase::Down { down } else { up };
+        self.apply_phase(phase, sys::mouse_input(0, 0, data, flags, sys::OWN))
+    }
+
+    fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {
+        let (x, y) = self.fraction.take(dx, dy);
+        if (x, y) == (0, 0) {
+            return Ok(());
+        }
+        // Um deslocamento passaria outra vez pela velocidade e pela aceleração do ponteiro.
+        let input = if sys::pointer_is_linear() {
+            sys::mouse_input(x, y, 0, MOUSEEVENTF_MOVE, sys::OWN)
+        } else {
+            let (left, top) = sys::cursor().ok_or(InjectError::Lost)?;
+            sys::move_to_pixel(left.saturating_add(x), top.saturating_add(y), sys::OWN)
+        };
+        self.apply(&[input])
+    }
+
+    fn move_to(&mut self, monitor: u8, x: u32, y: u32) -> Result<(), InjectError> {
+        if self.monitors.is_empty() {
+            self.monitors = sys::monitors();
+        }
+        let monitor = self
+            .monitors
+            .get(usize::from(monitor))
+            .ok_or(InjectError::Unmapped)?;
+        let (x, y) = denormalize(monitor, x, y);
+        self.fraction = Fraction::default();
+        self.apply(&[sys::move_to_pixel(
+            x.round() as i32,
+            y.round() as i32,
+            sys::OWN,
+        )])
+    }
+
+    fn scroll(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> Result<(), InjectError> {
+        let (x, y) = self.wheel.take(dx, dy, unit);
+        let along = |value, flags| sys::mouse_input(0, 0, value, flags, sys::OWN);
+        let both = [along(y, MOUSEEVENTF_WHEEL), along(x, MOUSEEVENTF_HWHEEL)];
+        match (x, y) {
+            (0, 0) => Ok(()),
+            (0, _) => self.apply(&both[..1]),
+            (_, 0) => self.apply(&both[1..]),
+            _ => self.apply(&both),
+        }
+    }
+
+    fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {
+        self.observer.is_held(key)
+    }
+
+    fn monitors(&mut self) -> Vec<Monitor> {
+        self.monitors = sys::monitors();
+        self.monitors.clone()
+    }
+
+    fn limitations(&self) -> Vec<Limitation> {
+        limitations()
+    }
+}
+
+/// O que `SendInput` não alcança.
+pub fn limitations() -> Vec<Limitation> {
+    let mut list = vec![Limitation::SecureSequences];
+    if !sys::is_elevated() {
+        list.push(Limitation::HigherPrivilege);
+    }
+    list
+}

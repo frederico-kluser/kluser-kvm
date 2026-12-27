@@ -3,16 +3,21 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kkvm_media::Coded;
 use kkvm_wire::{Lane, MAX_PACKET};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::config::DtlsVersion;
-use str0m::media::{Direction, MediaKind};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use crate::Fence;
 use crate::arq::{self, Arq, Broken};
+
+use images::Images;
+pub use images::{Pace, TrackError};
+
+mod images;
 
 /// Quanto pode estar a caminho em cada via antes de a próxima mensagem esperar. Um movimento que não
 /// couber é substituído pela próxima amostra, que já inclui tudo o que esta diria. Uma transição é
@@ -50,7 +55,7 @@ pub struct Settings {
     pub paths: Vec<Path>,
     /// Endereços permitidos.
     pub fence: Fence,
-    /// Se há trilha de imagem de B para A.
+    /// Se a imagem da tela pode passar por aqui. A trilha só existe enquanto alguém mostra.
     pub video: bool,
 }
 
@@ -122,6 +127,14 @@ pub enum LinkEvent {
     Up,
     /// Chegou uma mensagem.
     Packet(Lane, Vec<u8>),
+    /// Chegou um quadro, e se nenhum se perdeu entre o anterior e ele.
+    Image(Coded, bool),
+    /// Quem assiste precisa de um quadro que se decodifique sozinho.
+    Refresh,
+    /// O último quadro terminou de sair, e cabe outro.
+    Room,
+    /// Quanto a rede parece aguentar, em bits por segundo.
+    Budget(u32),
     /// A conexão terminou. Nada mais chega depois disto.
     Down(Down),
 }
@@ -182,13 +195,13 @@ pub struct Link {
     outgoing: VecDeque<Datagram>,
     route: Option<(SocketAddr, SocketAddr)>,
     counters: Counters,
+    images: Images,
 }
 
 /// Conexão proposta por A, à espera da resposta de B.
 pub struct Offered {
     link: Link,
     pending: SdpPendingOffer,
-    video: bool,
 }
 
 /// Canais combinados por fora: os dois lados os criam com o mesmo número, e nenhum é negociado
@@ -208,15 +221,12 @@ fn channel(lane: Lane) -> ChannelConfig {
 /// Maior mensagem em qualquer via.
 const MAX_MESSAGE: usize = MAX_PACKET + arq::HEADER;
 
-fn build(settings: &Settings, now: Instant) -> Result<Rtc, LinkError> {
-    let mut rtc = Rtc::builder()
+fn build(settings: &Settings, images: &Images, now: Instant) -> Result<Rtc, LinkError> {
+    let config = Rtc::builder()
         .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()))
         .set_dtls_version(DtlsVersion::Dtls13)
-        .set_sctp_max_message_size(MAX_MESSAGE as u32)
-        .clear_codecs()
-        .enable_h264(settings.video)
-        .enable_vp8(settings.video)
-        .build(now);
+        .set_sctp_max_message_size(MAX_MESSAGE as u32);
+    let mut rtc = images.configure(config).build(now);
     let mut added = 0;
     for path in &settings.paths {
         let candidate = match *path {
@@ -240,14 +250,14 @@ fn build(settings: &Settings, now: Instant) -> Result<Rtc, LinkError> {
 
 /// Confere as seções da descrição e retira os endereços que este lado não aceita, antes que a pilha
 /// os veja.
-fn screen(description: &str, fence: &Fence, video: bool) -> Result<String, LinkError> {
+fn screen(description: &str, fence: &Fence) -> Result<String, LinkError> {
     let mut kept = String::with_capacity(description.len());
-    let (mut data, mut images, mut candidates) = (0, 0, 0);
+    let (mut data, mut candidates) = (0, 0);
     for line in description.lines() {
         if let Some(section) = line.strip_prefix("m=") {
             match section.split(' ').next() {
                 Some("application") => data += 1,
-                Some("video") => images += 1,
+                // A imagem é combinada depois, pela via confiável, e nunca aqui.
                 _ => return Err(LinkError::BadDescription),
             }
         }
@@ -270,7 +280,7 @@ fn screen(description: &str, fence: &Fence, video: bool) -> Result<String, LinkE
         kept.push_str(line);
         kept.push_str("\r\n");
     }
-    if data != 1 || images != usize::from(video) {
+    if data != 1 {
         return Err(LinkError::BadDescription);
     }
     if candidates == 0 {
@@ -282,12 +292,8 @@ fn screen(description: &str, fence: &Fence, video: bool) -> Result<String, LinkE
 impl Offered {
     /// Recebe a resposta, já autenticada, e começa a conectar.
     pub fn accept(self, answer: &str, now: Instant) -> Result<Link, LinkError> {
-        let Self {
-            mut link,
-            pending,
-            video,
-        } = self;
-        let answer = screen(answer, &link.fence, video)?;
+        let Self { mut link, pending } = self;
+        let answer = screen(answer, &link.fence)?;
         let answer = SdpAnswer::from_sdp_string(&answer).map_err(|_| LinkError::BadDescription)?;
         link.rtc
             .sdp_api()
@@ -301,17 +307,14 @@ impl Offered {
 impl Link {
     /// A propõe a conexão. Devolve a descrição a ser assinada e enviada.
     pub fn offer(settings: &Settings, now: Instant) -> Result<(Offered, String), LinkError> {
-        let mut rtc = build(settings, now)?;
+        let images = Images::new(settings.video, false);
+        let mut rtc = build(settings, &images, now)?;
         let mut api = rtc.sdp_api();
         let lanes = Lane::ALL.map(|lane| api.add_channel_with_config(channel(lane)));
-        if settings.video {
-            api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
-        }
         let (offer, pending) = api.apply().ok_or(LinkError::Internal)?;
         let offered = Offered {
-            link: Self::new(rtc, lanes, settings, now),
+            link: Self::new(rtc, lanes, settings, images, now),
             pending,
-            video: settings.video,
         };
         Ok((offered, offer.to_sdp_string()))
     }
@@ -322,20 +325,27 @@ impl Link {
         offer: &str,
         now: Instant,
     ) -> Result<(Self, String), LinkError> {
-        let offer = screen(offer, &settings.fence, settings.video)?;
+        let offer = screen(offer, &settings.fence)?;
         let offer = SdpOffer::from_sdp_string(&offer).map_err(|_| LinkError::BadDescription)?;
-        let mut rtc = build(settings, now)?;
+        let images = Images::new(settings.video, true);
+        let mut rtc = build(settings, &images, now)?;
         let answer = rtc
             .sdp_api()
             .accept_offer(offer)
             .map_err(|_| LinkError::BadDescription)?;
         let lanes = Lane::ALL.map(|lane| rtc.direct_api().create_data_channel(channel(lane)));
-        let mut link = Self::new(rtc, lanes, settings, now);
+        let mut link = Self::new(rtc, lanes, settings, images, now);
         link.tick(now);
         Ok((link, answer.to_sdp_string()))
     }
 
-    fn new(rtc: Rtc, lanes: [ChannelId; 3], settings: &Settings, now: Instant) -> Self {
+    fn new(
+        rtc: Rtc,
+        lanes: [ChannelId; 3],
+        settings: &Settings,
+        images: Images,
+        now: Instant,
+    ) -> Self {
         Self {
             rtc,
             fence: settings.fence.clone(),
@@ -352,6 +362,7 @@ impl Link {
             outgoing: VecDeque::new(),
             route: None,
             counters: Counters::default(),
+            images,
         }
     }
 
@@ -409,6 +420,7 @@ impl Link {
             }
             Err(why) => self.broken(why),
         }
+        self.check_room();
     }
 
     fn broken(&mut self, why: Broken) {
@@ -501,16 +513,25 @@ impl Link {
 
     /// Retira tudo o que a pilha tem a dizer. Precisa ser chamado depois de qualquer mudança nela.
     fn drain(&mut self) {
+        let mut sent = false;
         while self.down.is_none() {
             match self.rtc.poll_output() {
                 Ok(Output::Timeout(at)) => {
                     self.deadline = at;
                     if !self.rtc.is_alive() {
-                        self.end(Down::Remote);
+                        return self.end(Down::Remote);
                     }
-                    return;
+                    // A pilha solta um pacote de imagem por vez, e quer o relógio entre um e outro. Voltar ao
+                    // sistema a cada um custaria até um milissegundo por pacote.
+                    if !std::mem::take(&mut sent) || at > self.now {
+                        return;
+                    }
+                    if self.rtc.handle_input(Input::Timeout(self.now)).is_err() {
+                        self.end(Down::Internal);
+                    }
                 }
                 Ok(Output::Transmit(packet)) => {
+                    sent = true;
                     // Última barreira: nenhum datagrama sai para fora do que foi escolhido.
                     if !self.fence.allows(packet.destination) {
                         self.end(Down::Fence);
@@ -610,7 +631,7 @@ impl Link {
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 self.end(Down::PathLost);
             }
-            _ => {}
+            other => self.handle_image(other),
         }
     }
 }

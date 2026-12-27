@@ -10,6 +10,7 @@ use kkvm_discovery::Sighting;
 use kkvm_identity::Identity;
 use kkvm_ipc::{Event, Order};
 use kkvm_lan_signaling::{LanError, Request, Topic};
+use kkvm_media::{Format, Studio};
 use kkvm_net::{Interface, Kind, Wire};
 use kkvm_pairing::{TrustStore, clean_nickname, short_id};
 use kkvm_session::{Cause, Epoch, Machine, PeerId};
@@ -43,6 +44,8 @@ pub(crate) enum Inside {
     Agreed(Epoch, Box<Result<(Agreement, Wire), Failure>>),
     Identified(Asked, Result<PeerId, LanError>),
     Networks(Vec<Interface>),
+    /// Formatos de imagem que este computador comprime e os que ele abre.
+    Formats(Vec<Format>, Vec<Format>),
     /// Quantas teclas outro processo não conseguiu soltar.
     Released(u32),
 }
@@ -69,7 +72,13 @@ pub(crate) struct Core {
     pub launcher: Box<dyn Launcher>,
     networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     port: u16,
-    pub video: bool,
+    pub studio: Option<Arc<dyn Studio>>,
+    /// Formatos de imagem que este computador comprime. Vazio até o sistema responder.
+    pub encodes: Vec<Format>,
+    /// Formatos de imagem que este computador abre.
+    pub decodes: Vec<Format>,
+    /// Chama a interface.
+    pub notify: Arc<dyn Fn() + Send + Sync>,
 
     pub clock: Clock,
     pub inside: UnboundedSender<Inside>,
@@ -122,7 +131,10 @@ impl Core {
             launcher: config.launcher,
             networks: config.networks,
             port: config.port,
-            video: config.video,
+            studio: config.studio,
+            encodes: Vec::new(),
+            decodes: Vec::new(),
+            notify: config.notify,
             clock: Clock::start(),
             inside,
             farewells: JoinSet::new(),
@@ -157,9 +169,9 @@ impl Core {
         mut commands: UnboundedReceiver<Command>,
         mut results: UnboundedReceiver<Inside>,
         view: watch::Sender<Arc<Snapshot>>,
-        notify: Box<dyn Fn() + Send>,
     ) {
         self.examine(Order::Diagnose);
+        self.list_formats();
         let mut tick = Instant::now();
         let mut closing = None;
         loop {
@@ -168,7 +180,7 @@ impl Core {
                 view.send_replace(Arc::new(self.snapshot()));
             }
             if std::mem::take(&mut self.nudge) || news {
-                notify();
+                (self.notify)();
             }
             tokio::select! {
                 biased;
@@ -221,7 +233,8 @@ impl Core {
             abilities: self.abilities.clone(),
             notice: self.notice.clone(),
             locked: self.has_remote_hands(),
-            video: self.video,
+            can_show: !self.encodes.is_empty(),
+            can_watch: !self.decodes.is_empty(),
         }
     }
 
@@ -251,7 +264,7 @@ impl Core {
         // Quem controla este computador também controla o ponteiro sobre esta janela.
         let harmless = matches!(
             command,
-            Command::Stop | Command::Window { .. } | Command::Dismiss
+            Command::Stop | Command::StopImage | Command::Window { .. } | Command::Dismiss
         );
         if self.has_remote_hands() && !harmless {
             return;
@@ -288,6 +301,9 @@ impl Core {
             Command::Decide(grants) => self.decide(grants),
             Command::Rehearse => self.rehearse(),
             Command::KeySeen => self.order_agent(Order::Prove),
+            Command::AskImage => self.ask_for_image(),
+            Command::StopImage => self.stop_image(),
+            Command::Canvas { width, height } => self.resize_image(width, height),
             Command::Arm(mode) => self.arm(mode),
             Command::Stop => self.stop_here(),
             Command::Window { focused, visible } => self.window(focused, visible),
@@ -324,6 +340,7 @@ impl Core {
                 self.listing = None;
                 self.networks_are(found);
             }
+            Inside::Formats(encodes, decodes) => (self.encodes, self.decodes) = (encodes, decodes),
             Inside::Released(0) => {}
             Inside::Released(_) => self.notice = Some(Notice::StuckKeys),
         }
@@ -565,8 +582,18 @@ impl Core {
     }
 }
 
-/// Permissões do sistema.
+/// O que o sistema permite.
 impl Core {
+    /// Pergunta uma vez que imagens este computador comprime e abre. O sistema pode demorar a responder.
+    fn list_formats(&self) {
+        if let Some(studio) = self.studio.clone() {
+            let inside = self.inside.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = inside.send(Inside::Formats(studio.encodes(), studio.decodes()));
+            });
+        }
+    }
+
     /// Consulta o sistema em um processo à parte. Só um pedido explícito abre um diálogo dele.
     fn examine(&mut self, order: Order) {
         if self.doctor.is_none() {

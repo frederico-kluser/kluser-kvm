@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kkvm-media.workspace = true
 kkvm-transport.workspace = true
 kkvm-wire.workspace = true
 netdev = { version = "0.48", default-features = false }

@@ -13,6 +13,7 @@ kkvm-discovery.workspace = true
 kkvm-identity.workspace = true
 kkvm-ipc.workspace = true
 kkvm-lan-signaling.workspace = true
+kkvm-media.workspace = true
 kkvm-net.workspace = true
 kkvm-pairing.workspace = true
 kkvm-platform.workspace = true
