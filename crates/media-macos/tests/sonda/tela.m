@@ -13,6 +13,8 @@
 @property NSString *geometria;
 @property NSNumber *estadoAntes;
 @property(copy) void (^aoParar)(NSError *);
+@property double desvio;
+@property uint64_t primeiro;
 @end
 
 @implementation Olho
@@ -38,6 +40,9 @@
   self.ultimo = agora;
   uint64_t mostrado = [d[SCStreamFrameInfoDisplayTime] unsignedLongLongValue];
   if (mostrado && mostrado < agora) [self.atrasos addObject:@(ms(agora - mostrado))];
+  if (!self.primeiro) self.primeiro = agora;
+  double dito = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(b)) * 1000;
+  if (mostrado) self.desvio = MAX(self.desvio, fabs(dito - ms(mostrado)));
   size_t w = CVPixelBufferGetWidth(img), h = CVPixelBufferGetHeight(img);
   NSString *(^curto)(NSString *) = ^(NSString *chave) {
     CGRect r = CGRectNull;
@@ -62,9 +67,13 @@
 - (void)resumo {
   say(@"    estados %@; intervalo %@; atraso até chegar %@", [[self.estados description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "],
       percentis(self.intervalos), percentis(self.atrasos));
+  say(@"    %.1f imagens por segundo; horário da amostra e da tela diferem até %.3f ms", self.intervalos.count * 1000.0 / ms(self.ultimo - self.primeiro), self.desvio);
   [self.presos removeAllObjects];
 }
 @end
+
+static CMTime cadencia = {1, 60, kCMTimeFlags_Valid, 0};
+static volatile BOOL anima = YES;
 
 static SCStreamConfiguration *ajuste(size_t w, size_t h, int fila) {
   SCStreamConfiguration *c = [SCStreamConfiguration new];
@@ -76,7 +85,7 @@ static SCStreamConfiguration *ajuste(size_t w, size_t h, int fila) {
   c.showsCursor = YES;
   c.capturesAudio = NO;
   c.queueDepth = fila;
-  c.minimumFrameInterval = CMTimeMake(1, 60);
+  c.minimumFrameInterval = cadencia;
   return c;
 }
 
@@ -167,6 +176,72 @@ static void provas(void) {
   [NSThread sleepForTimeInterval:1];
 }
 
+static void ritmo(void) {
+  uint64_t t = mach_absolute_time();
+  double soma = 0;
+  for (int i = 0; i < 10000; i++) soma += CGDisplayBounds(principal()).size.width;
+  say(@"CGDisplayBounds: %.3f us (%.0f)", ms(mach_absolute_time() - t) / 10, soma);
+  t = mach_absolute_time();
+  for (int i = 0; i < 1000; i++) {
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    CGGetActiveDisplayList(32, ids, &n);
+    soma += n;
+  }
+  say(@"CGGetActiveDisplayList: %.3f us", ms(mach_absolute_time() - t));
+  t = mach_absolute_time();
+  for (int i = 0; i < 1000; i++) CGDisplayModeRelease(CGDisplayCopyDisplayMode(principal()));
+  say(@"CGDisplayCopyDisplayMode: %.3f us", ms(mach_absolute_time() - t));
+  modo(1920, 1080);
+  [NSThread sleepForTimeInterval:1];
+  for (int volta = 0; volta < 2; volta++)
+    for (NSNumber *n in @[ @60, @90, @120, @0 ]) {
+      cadencia = n.intValue ? CMTimeMake(1, n.intValue) : kCMTimeZero;
+      say(@"NO MÁXIMO %@ POR SEGUNDO", n);
+      capturar(conteudo().displays.firstObject, 4, 2, 4, nil);
+    }
+  modo(1024, 768);
+  [NSThread sleepForTimeInterval:1];
+}
+
+static void mover(CGDirectDisplayID d, int x, int y) {
+  CGDisplayConfigRef c = NULL;
+  CGBeginDisplayConfiguration(&c);
+  CGConfigureDisplayOrigin(c, d, x, y);
+  CGError e = CGCompleteDisplayConfiguration(c, kCGConfigureForSession);
+  say(@"  lugar pedido %d,%d: %d, agora %@", x, y, e, NSStringFromRect(CGDisplayBounds(d)));
+}
+
+// A tela muda de lugar, com e sem algo mudando nela, e a captura muda de tamanho com a tela parada.
+static void lugar(void) {
+  SCDisplay *tela = nil;
+  for (SCDisplay *d in conteudo().displays)
+    if (d.displayID != CGMainDisplayID()) tela = d;
+  if (!tela) return;
+  CGDirectDisplayID id = tela.displayID;
+  capturar(tela, 4, 2, 1, ^(SCStream *s, SCContentFilter *f) {
+    mover(id, 1024, 50);
+    [NSThread sleepForTimeInterval:1];
+    anima = NO;
+    [NSThread sleepForTimeInterval:1];
+    say(@"  tela parada");
+    mover(id, -800, 120);
+    [NSThread sleepForTimeInterval:2];
+    mover(id, 1024, 0);
+    [NSThread sleepForTimeInterval:2];
+    esperar(^(void (^fim)(NSError *)) { [s updateConfiguration:ajuste(800, 600, 4) completionHandler:fim]; }, "tamanho novo");
+    [NSThread sleepForTimeInterval:2];
+    esperar(^(void (^fim)(NSError *)) { [s updateConfiguration:ajuste(1200, 900, 4) completionHandler:fim]; }, "tamanho novo");
+    [NSThread sleepForTimeInterval:2];
+    say(@"  outra tela se move");
+    mover(CGMainDisplayID(), 0, 0);
+    [NSThread sleepForTimeInterval:1];
+    mover(id, -800, -100);
+    [NSThread sleepForTimeInterval:1];
+    anima = YES;
+  });
+}
+
 static void parada(void) { capturar(conteudo().displays.firstObject, 4, 2, 6, nil); }
 
 static void dorme(void) {
@@ -219,13 +294,14 @@ int main(int argc, char **argv) {
     NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     // Uma janela que muda sempre, para haver o que capturar.
     NSRect r = NSMakeRect(60, 60, 500, 300);
-    NSScreen *onde = [oque isEqual:@"some"] ? NSScreen.screens.lastObject : NSScreen.mainScreen;
+    NSScreen *onde = [oque isEqual:@"some"] || [oque isEqual:@"lugar"] ? NSScreen.screens.lastObject : NSScreen.mainScreen;
     NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO screen:onde];
     w.level = NSFloatingWindowLevel;
     w.contentView.wantsLayer = YES;
     [w orderFrontRegardless];
     __block int n = 0;
     if (![oque isEqual:@"parada"]) [NSTimer scheduledTimerWithTimeInterval:1 / 120.0 repeats:YES block:^(NSTimer *t) {
+      if (!anima) return;
       n++;
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
@@ -234,6 +310,8 @@ int main(int argc, char **argv) {
     }];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       if ([oque isEqual:@"some"]) some();
+      else if ([oque isEqual:@"ritmo"]) ritmo();
+      else if ([oque isEqual:@"lugar"]) lugar();
       else if ([oque isEqual:@"parada"]) parada();
       else if ([oque isEqual:@"dorme"]) dorme();
       else if ([oque isEqual:@"trava"]) trava();

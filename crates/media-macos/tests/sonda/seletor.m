@@ -84,6 +84,15 @@ static void obedecer(NSString *ordem, Pessoa *eu) {
   else if ([ordem isEqual:@"ativo"]) p.active = YES;
   else if ([ordem isEqual:@"inativo"]) p.active = NO;
   else if ([ordem isEqual:@"solta"]) [p removeObserver:eu];
+  else if ([ordem isEqual:@"mexe"]) {
+    __block int n = 0;
+    NSWindow *w = NSApp.windows.firstObject;
+    w.contentView.wantsLayer = YES;
+    [NSTimer scheduledTimerWithTimeInterval:1 / 60.0 repeats:YES block:^(NSTimer *t) {
+      n++;
+      w.contentView.layer.backgroundColor = [NSColor colorWithSRGBRed:(n % 60) / 60.0 green:0.4 blue:0.7 alpha:1].CGColor;
+    }];
+  }
   else if ([ordem isEqual:@"zero"]) p.maximumStreamCount = @0;
   else if ([ordem isEqual:@"configura"]) {
     SCContentSharingPickerConfiguration *c = [SCContentSharingPickerConfiguration new];

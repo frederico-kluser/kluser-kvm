@@ -20,10 +20,14 @@ limite() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 passo sistema
 sw_vers; uptime
 
-passo captura
-limite 60 "$W/tela" provas
-passo "captura parada"
-limite 30 "$W/tela" parada
+passo "ritmo da captura"
+limite 90 "$W/tela" ritmo
+
+passo "tela que muda de lugar"
+mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
+exec 3> "$W/entrada"; sleep 5
+limite 60 "$W/tela" lugar
+exec 3>&-; sleep 1; kill $V 2>/dev/null
 
 # Um programa que obedece ordens por uma fila. O pacote, aberto pelo sistema, não herda permissão do runner.
 A="$W/Ensaio.app/Contents"; mkdir -p "$A/MacOS"; cp "$W/seletor" "$A/MacOS/seletor"
@@ -57,61 +61,41 @@ fim() {
   echo "-- registro"; cat "$L"
 }
 
-abrir "botão de cancelar"
-ordem metodos; ordem abre; seletor abre 5; sleep 1; aperta Cancel; seletor fecha 5; sleep 6; fim
+for vez in 1 2; do
+abrir "pacote, Esc $vez"
+ordem abre; seletor abre 5; sleep 1; echo "-- Esc"; "$M" tecla 53; seletor fecha 5; sleep 3; fim
+done
 
-abrir "Esc, e abrir outra vez"
-ordem abre; seletor abre 5; sleep 1; echo "-- Esc"; "$M" tecla 53; seletor fecha 5; sleep 8
-ordem abre; seletor abre 5; sleep 1; aperta Cancel; seletor fecha 5; sleep 2; fim
+abrir "seletor órfão, e outro pedido do mesmo programa"
+ordem abre; seletor abre 5; sleep 1; ordem solta; ordem inativo; sleep 1; ordem prepara; ordem abre; sleep 1; "$M" seletor
+aperta "Share Apple"; seletor fecha 5; sleep 2; ordem mexe; sleep 2; ordem conta; ordem inativo; sleep 2; ordem conta; sleep 2; ordem conta
+ordem para; sleep 1; fim
 
-abrir "desativar"
-ordem abre; seletor abre 5; sleep 1; ordem inativo; seletor fecha 8; ordem solta; seletor fecha 3; ordem zero; seletor fecha 3; fim
-
-abrir "zero capturas"
-ordem abre; seletor abre 5; sleep 1; ordem zero; seletor fecha 4; ordem inativo; seletor fecha 4; fim
-
-abrir "pedir de novo"
-ordem abre; seletor abre 5; sleep 1; ordem abre; seletor fecha 3; ordem nada; seletor fecha 3; ordem presente; seletor fecha 3; foto presente
-ordem inativo; seletor fecha 3; ordem abre; seletor fecha 3; fim
-
-abrir "trocar a configuração"
-ordem abre; seletor abre 5; sleep 1; ordem configura; seletor fecha 3; ordem inativo; seletor fecha 3; fim
-
-abrir "sair com ele aberto"
-ordem abre; seletor abre 5; sleep 1; ordem sai; seletor fecha 6; fim
-
-abrir "terminar com ele aberto"
-ordem abre; seletor abre 5; sleep 1; ordem termina; seletor fecha 6; fim
-
-abrir "escolher depois de desativar"
-ordem abre; seletor abre 5; sleep 1; ordem inativo; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 3; janelas; fim
-
-abrir "escolher depois de desativar e soltar"
-ordem abre; seletor abre 5; sleep 1; ordem solta; ordem inativo; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 3; janelas; fim
-
-abrir "sem janela e sem ficar na frente" quieto
-ordem abre; seletor abre 5; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 2; "$M" menus; janelas; foto quieto
-ordem inativo; sleep 2; "$M" menus; ordem para; sleep 1; "$M" menus; janelas; fim
+abrir "seletor órfão de outro programa: quem morre"
+ordem abre; seletor abre 5; sleep 1; ordem sai; sleep 1; echo "-- registro"; cat "$L"; exec 4>&-
+abrir "seletor órfão de outro programa: quem chega"
+ordem abre; sleep 1; "$M" seletor; aperta "Share Apple"; seletor fecha 5; sleep 2; "$M" seletor; fim
 
 abrir "parar pelo sistema"
-ordem abre; seletor abre 5; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 2; "$M" menus; foto barra
-for i in Screen Shar Video audio-video Ensaio; do limite 20 "$M" menus "$i" > "$W/menu"; grep -q apertar "$W/menu" && break; done; cat "$W/menu"; foto menu
-limite 20 "$M" aperta 0 Stop; sleep 4; janelas; "$M" menus; foto parado; fim
+ordem abre; seletor abre 5; sleep 1; aperta "Share Apple"; seletor fecha 5; sleep 2; ordem mexe
+limite 20 "$M" menus "Control Center" > /dev/null; sleep 1
+limite 20 "$M" detalhe AXUnknown sensor-indicator; foto detalhe
+for b in Stop Parar Sharing; do limite 20 "$M" aperta 0 $b && break; done
+sleep 3; "$M" menus; foto depois; ordem conta; fim
 
-passo codificadores
-limite 200 "$W/codec"
-
-passo "tela que some"
-rm -f /tmp/remover-tela; mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
-exec 3> "$W/entrada"; sleep 5
-( while [ ! -e /tmp/remover-tela ]; do sleep 0.1; done; echo x >&3 ) & R=$!
-limite 40 "$W/tela" some
-kill $R 2>/dev/null; exec 3>&-; sleep 1; kill $V 2>/dev/null
-
-passo "tela que dorme"
-limite 60 "$W/tela" dorme
-passo "tela trancada"
-limite 60 "$W/tela" trava; foto trancada
+# Sem pacote, como quem roda pelo terminal.
+solto() {
+  N=$((N + 1)); L="$W/$N.log"; F="$W/$N.fila"; mkfifo "$F"
+  passo "programa solto: $1"
+  "$W/seletor" "$L" normal "$F" & S=$!
+  exec 4<> "$F"; sleep 1; ordem prepara
+}
+for vez in 1 2; do
+solto "Esc $vez"
+ordem abre; seletor abre 5; sleep 1; echo "-- Esc"; "$M" tecla 53; seletor fecha 5; sleep 3; kill $S; fim
+done
+solto "botão de cancelar"
+ordem abre; seletor abre 5; sleep 1; aperta Cancel; seletor fecha 5; sleep 3; kill $S; fim
 
 passo fim; uptime
 exit 0

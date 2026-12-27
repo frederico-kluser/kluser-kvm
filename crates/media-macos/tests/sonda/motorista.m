@@ -117,6 +117,23 @@ int main(int argc, char **argv) {
       printf("botão “%s” em [%.0f,%.0f %.0fx%.0f]: %s\n", argv[3], r.origin.x, r.origin.y, r.size.width, r.size.height, texto(b).UTF8String);
       if (argc > 4) clicar(CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)));
       else printf("apertar: %d\n", AXUIElementPerformAction(b, kAXPressAction));
+    } else if ([o isEqual:@"detalhe"]) {
+      // Mostra o que o Centro de Controle diz de quem usa a tela.
+      AXUIElementRef app = AXUIElementCreateApplication(centro());
+      AXUIElementRef b = procurar(app, @(argv[2]), @(argv[3]), 0);
+      if (!b) {
+        printf("%s “%s” não achado\n", argv[2], argv[3]);
+        return 1;
+      }
+      CFArrayRef acoes = NULL;
+      AXUIElementCopyActionNames(b, &acoes);
+      for (NSString *a in (NSArray *)CFBridgingRelease(acoes))
+        printf("   ação %s: %d\n", [a componentsSeparatedByString:@"\n"].firstObject.UTF8String, AXUIElementPerformAction(b, (__bridge CFStringRef)a));
+      CGRect r = lugar(b);
+      clicar(CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)));
+      sleep(2);
+      int resto = 200;
+      for (id w in (NSArray *)atributo(app, @"AXWindows")) arvore((__bridge AXUIElementRef)w, 2, &resto);
     } else if ([o isEqual:@"clica"]) {
       clicar(CGPointMake(atof(argv[2]), atof(argv[3])));
     } else if ([o isEqual:@"tecla"]) {
