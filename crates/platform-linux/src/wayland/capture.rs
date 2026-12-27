@@ -151,13 +151,14 @@ async fn run(
         }),
     };
     // Primeiro devolver, depois contar, e só então esperar pela limpeza do portal.
-    if let Some(armed) = &armed {
-        armed.release().await;
-    }
+    let left = match armed {
+        Some(armed) => Some(armed.release().await),
+        None => None,
+    };
     relay.finish(end);
     neutral.store(true, Ordering::Release);
-    if let Some(armed) = armed {
-        armed.close().await;
+    if let Some((portal, session)) = left {
+        portal.close(&session).await;
     }
 }
 
@@ -363,8 +364,8 @@ impl Armed {
         })
     }
 
-    /// Manda devolver a entrada, sem esperar resposta.
-    async fn release(&self) {
+    /// Manda devolver a entrada, sem esperar resposta, e entrega o que ainda falta fechar.
+    async fn release(self) -> (Portal, Session<InputCapture>) {
         let release = ReleaseOptions::default().set_activation_id(self.engagement.id());
         let release = (&self.session, release);
         let disable = (&self.session, DisableOptions::default());
@@ -373,11 +374,10 @@ impl Armed {
             let _ = self.capture.call_noreply("Disable", &disable).await;
         })
         .await;
-    }
-
-    async fn close(self) {
+        // O fim do fluxo também devolve a entrada no KDE Plasma, e chega a ele antes dos pedidos,
+        // que ainda passam por dois processos.
         drop(self.stream);
-        self.portal.close(&self.session).await;
+        (self.portal, self.session)
     }
 }
 
