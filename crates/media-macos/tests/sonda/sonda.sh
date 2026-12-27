@@ -60,7 +60,7 @@ fim() {
 }
 indicador() {
   "$M" menus | grep -i "controlcenter$\|recording" | sed 's/.*Description=/   indicador: /'
-  echo "   acordado: $(pmset -g assertions | grep -c 'A tela está')"
+  pmset -g assertions | grep -i "imagem\|DisplaySleep" | sed 's/^/   acordado: /'
 }
 foto() {
   screencapture -x -t jpg "$W/f.jpg" && sips -Z 900 -s formatOptions 50 "$W/f.jpg" >/dev/null 2>&1 \
@@ -72,19 +72,21 @@ ensaia "cancelar no botão" tela 5; abre; aperta Cancel; fim
 ensaia "cancelar com Esc" tela 5; abre; sleep 1; "$M" tecla 53; "$M" espera fecha 5; fim
 ensaia "desistir, e escolher depois no seletor que ficou" desistir; abre; ate "se o seletor" 20; "$M" seletor; aperta "Share Apple"; sleep 2; indicador; fim
 
-ensaia "outro pedido antes de encerrar o primeiro" trocar; abre; aperta "Share Apple"; abre; aperta "Share Apple"; fim
+ensaia "outro pedido antes de encerrar o primeiro" trocar; abre; aperta "Share Apple"; abre; aperta "Share Apple"; fim 30
 
 "$M" modo 1920 1080 600 & D=$!
-sleep 3
-ensaia "cena em 1080p" cena 20; abre; aperta "Share Apple"; sleep 6; indicador; foto cena; ate "captura encerrada" 60; sleep 2; indicador; fim
+sleep 3; "$M" afasta; sleep 1; "$M" afasta
+ensaia "cena em 1080p" cena 20; abre; aperta "Share Apple"; sleep 6; indicador; foto cena; ate "captura encerrada\|ERRADO" 90; sleep 2; indicador; fim
 ensaia "ponteiro em cima da cena" cena 3; abre; aperta "Share Apple"; sleep 2; "$M" move 1020 755; fim; "$M" move 500 5
 ensaia "a tela muda de modo" tela 14; abre; aperta "Share Apple"; sleep 5; kill $D; sleep 1; echo "   voltou ao modo inicial"; fim
+"$M" afasta
 ensaia "cena em 1024 × 768" cena 8; abre; aperta "Share Apple"; fim
 
 mkfifo "$W/entrada"; "$W/virtual" < "$W/entrada" & V=$!
 exec 3> "$W/entrada"; sleep 5
-ensaia "a segunda tela muda de lugar e some" tela 40; abre; limite 20 "$M" arvore 0 | grep AXButton; aperta "Share Ensaio"; sleep 4
-echo "1024 50" >&3; sleep 4; echo fora >&3; fim
+ensaia "cena em uma tela Retina" cena 10; abre; aperta "Share Ensaio"; fim 90
+ensaia "a segunda tela muda de escala, de lugar e some" tela 40; abre; limite 20 "$M" arvore 0 | grep AXButton; aperta "Share Ensaio"; sleep 4
+echo 1 >&3; sleep 4; echo "1024 50" >&3; sleep 4; echo fora >&3; fim
 exec 3>&-; sleep 1; kill $V 2>/dev/null
 
 ensaia "abrir e fechar 50 vezes" repetir 50

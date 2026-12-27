@@ -4,13 +4,16 @@ use std::panic;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use dispatch2::DispatchQueue;
 use kkvm_lab::Samples;
-use kkvm_media::{Area, Closer, Coded, End, Format, Shared, Sharing, Studio, Watched};
+use kkvm_media::{
+    Area, Closer, Coded, End, Format, Picture, Quality, Shared, Sharing, Studio, Watched,
+};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
 use crate::cena::Scene;
-use crate::comum::{LONG, Meter, Viewer, now, output, wait};
+use crate::comum::{LONG, Meter, Viewer, now, output, until, wait};
 
 /// Quanto uma pessoa pode demorar no seletor.
 const CHOICE: Duration = Duration::from_secs(120);
@@ -94,6 +97,13 @@ impl Show {
         }
     }
 
+    /// A próxima imagem, aberta.
+    fn see(&mut self) -> Outcome<Picture> {
+        let frame = self.frame()?;
+        self.viewer.push(frame, true);
+        Ok(self.viewer.see().1)
+    }
+
     fn close(self) -> Duration {
         let start = Instant::now();
         drop(self.closer);
@@ -109,8 +119,7 @@ fn screen(studio: &dyn Studio, time: Duration) -> Outcome {
     let mut show = Show::open(studio)?;
     println!("lugar conhecido: {}", show.area.is_some());
     measure(&mut show, None, time)?;
-    finish(show);
-    Ok(())
+    finish(show)
 }
 
 fn scene(studio: &dyn Studio, time: Duration) -> Outcome {
@@ -120,19 +129,27 @@ fn scene(studio: &dyn Studio, time: Duration) -> Outcome {
     // Até a janela aparecer.
     let limit = Instant::now() + LONG;
     loop {
-        let frame = show.frame()?;
-        show.viewer.push(frame, true);
-        match scene.read(&show.viewer.see().1) {
+        match scene.read(&show.see()?) {
             Ok(_) => break,
             Err(why) if Instant::now() > limit => return Err(why),
             Err(_) => {}
         }
     }
     measure(&mut show, Some(&scene), time)?;
+    // A reserva, para uma rede ou um computador que não aguentam o resto.
+    let small = Quality {
+        rate: 30,
+        pixels: 1_280 * 720,
+        ..Quality::FULL
+    };
+    println!("agora com até 1280 × 720 a 30");
+    show.sharing.tune(small);
+    let fits = |picture: Picture| picture.width * picture.height <= small.pixels;
+    until(|| show.see().is_ok_and(fits));
+    measure(&mut show, Some(&scene), time)?;
     stall(&mut show)?;
     lose(&mut show, &scene)?;
-    finish(show);
-    Ok(())
+    finish(show)
 }
 
 /// Assiste por algum tempo, e mede.
@@ -152,7 +169,10 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
         show.viewer.push(frame, true);
         let (_, picture) = show.viewer.see();
         opened.add(start.elapsed());
-        size = (picture.width, picture.height);
+        if size != (picture.width, picture.height) {
+            size = (picture.width, picture.height);
+            println!("imagens de {} × {}", size.0, size.1);
+        }
         let Some(scene) = scene else { continue };
         match scene.read(&picture) {
             Ok(number) if number >= last => {
@@ -164,7 +184,6 @@ fn measure(show: &mut Show, scene: Option<&Scene>, time: Duration) -> Outcome {
         }
     }
     let seconds = start.elapsed().as_secs_f64();
-    println!("imagens de {} × {}", size.0, size.1);
     println!("  da tela ao quadro comprimido: {}", compressed.summary());
     println!("  do quadro à imagem aberta:    {}", opened.summary());
     if scene.is_some() {
@@ -226,12 +245,19 @@ fn lose(show: &mut Show, scene: &Scene) -> Outcome {
     }
 }
 
-fn finish(show: Show) {
+/// Encerra na thread da interface, como quando a pessoa fecha o programa.
+fn finish(show: Show) -> Outcome {
+    let mut took = Duration::ZERO;
+    DispatchQueue::main().exec_sync(|| took = show.close());
     println!(
         "captura encerrada em {} ms: o indicador do sistema apagou?",
-        show.close().as_millis()
+        took.as_millis()
     );
     thread::sleep(Duration::from_secs(5));
+    if took > Duration::from_millis(500) {
+        return Err("a interface ficou presa".into());
+    }
+    Ok(())
 }
 
 fn repeat(studio: &dyn Studio, times: u64) -> Outcome {
@@ -239,9 +265,7 @@ fn repeat(studio: &dyn Studio, times: u64) -> Outcome {
     let mut first = None;
     for time in 1..=times {
         let mut show = Show::open(studio)?;
-        let frame = show.frame()?;
-        show.viewer.push(frame, true);
-        show.viewer.see();
+        show.see()?;
         closing.add(show.close());
         // As primeiras vezes trazem o que o sistema guarda até o programa acabar.
         if time == times.min(5) {
@@ -294,17 +318,16 @@ fn settled() -> [u64; 4] {
 /// segundo.
 fn replace(studio: &dyn Studio) -> Outcome {
     let mut first = Show::open(studio)?;
-    first.frame()?;
+    first.see()?;
     let mut second = Show::open(studio)?;
     println!(
         "primeira captura encerrada em {} ms",
         first.close().as_millis()
     );
     for _ in 0..5 {
-        second.frame()?;
+        second.see()?;
     }
-    finish(second);
-    Ok(())
+    finish(second)
 }
 
 /// Encerra com o seletor aberto.

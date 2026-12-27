@@ -12,9 +12,7 @@ use kkvm_media::{Area, Picture};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{
-    NSBackingStoreType, NSScreen, NSScreenSaverWindowLevel, NSWindow, NSWindowStyleMask,
-};
+use objc2_app_kit::{NSBackingStoreType, NSScreen, NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CFData, CFRetained, CFType, CGRect};
 use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
@@ -93,8 +91,6 @@ fn cover(area: Area, times: Times) -> Option<[f64; 4]> {
     let layer = view.layer()?;
     // SAFETY: é uma constante do sistema.
     layer.setMagnificationFilter(unsafe { kCAFilterNearest });
-    // Acima dos avisos do sistema, que esconderiam parte dela.
-    window.setLevel(NSScreenSaverWindowLevel);
     window.orderFrontRegardless();
     mem::forget(window);
 

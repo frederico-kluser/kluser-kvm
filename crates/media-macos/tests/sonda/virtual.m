@@ -42,20 +42,21 @@ static void place(CGDirectDisplayID screen, int x, int y) {
   say([NSString stringWithFormat:@"lugar %d,%d: %d %d %d", x, y, a, b, d]);
 }
 
-static void retina(CGDirectDisplayID screen) {
+// Os mesmos pontos, com um ou dois pixels de cada lado.
+static void escala(CGDirectDisplayID screen, int pixels) {
   NSDictionary *o = @{(__bridge id)kCGDisplayShowDuplicateLowResolutionModes : @YES};
   NSArray *all = CFBridgingRelease(CGDisplayCopyAllDisplayModes(screen, (__bridge CFDictionaryRef)o));
   for (id m in all) {
     CGDisplayModeRef mode = (__bridge CGDisplayModeRef)m;
     size_t w = CGDisplayModeGetWidth(mode), p = CGDisplayModeGetPixelWidth(mode);
-    if (p == 2 * w) {
+    if (w == 800 && p == pixels * w) {
       CGError e = CGDisplaySetDisplayMode(screen, mode, NULL);
-      say([NSString stringWithFormat:@"retina %zux%zu (%zu): %d", w,
+      say([NSString stringWithFormat:@"escala %zux%zu (%zu): %d", w,
                                      CGDisplayModeGetHeight(mode), p, e]);
       return;
     }
   }
-  say([NSString stringWithFormat:@"sem modo retina em %lu modos", (unsigned long)all.count]);
+  say([NSString stringWithFormat:@"sem esta escala em %lu modos", (unsigned long)all.count]);
 }
 
 int main(void) {
@@ -85,7 +86,7 @@ int main(void) {
     BOOL ok = [display applySettings:s];
     say([NSString stringWithFormat:@"tela virtual: %d, id %u", ok, display.displayID]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      retina(display.displayID);
+      escala(display.displayID, 2);
       // À esquerda e um pouco acima da principal: coordenadas negativas.
       place(display.displayID, -800, -100);
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -96,12 +97,13 @@ int main(void) {
     });
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
       char line[64];
-      // Um lugar novo, ou qualquer outra coisa para remover.
+      // Um lugar novo, outra escala, ou qualquer outra coisa para remover.
       while (fgets(line, sizeof line, stdin)) {
         int x = 0, y = 0;
-        BOOL lugar = sscanf(line, "%d %d", &x, &y) == 2;
+        int quantos = sscanf(line, "%d %d", &x, &y);
         dispatch_async(dispatch_get_main_queue(), ^{
-          if (lugar) return place(display.displayID, x, y);
+          if (quantos == 2) return place(display.displayID, x, y);
+          if (quantos == 1) return escala(display.displayID, x);
           display = nil;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(),
                          ^{ say(@"removida"); });

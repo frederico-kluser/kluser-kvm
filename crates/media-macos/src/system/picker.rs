@@ -10,7 +10,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, ProtocolObject};
-use objc2_foundation::NSNumber;
 use objc2_screen_capture_kit::{
     SCContentSharingPicker, SCContentSharingPickerConfiguration, SCContentSharingPickerMode,
     SCShareableContentStyle,
@@ -48,7 +47,8 @@ pub(super) fn open(listener: Retained<Listener>) {
             options.setAllowedPickerModes(SCContentSharingPickerMode::SingleDisplay);
             options.setAllowsChangingSelectedContent(false);
             picker.setDefaultConfiguration(&options);
-            picker.setMaximumStreamCount(Some(&NSNumber::new_i32(1)));
+            // Sem limite de capturas. Com o limite de uma, o seletor não abre enquanto a anterior ainda para.
+            picker.setMaximumStreamCount(None);
             if let Some(last) = last {
                 picker.removeObserver(ProtocolObject::from_ref(&*last));
             }

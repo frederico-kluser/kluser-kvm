@@ -83,6 +83,24 @@ int main(int argc, char **argv) {
       uint64_t t = mach_absolute_time();
       while (ms(mach_absolute_time() - t) < atof(argv[3]) * 1000 && (abertas() > 0) != quer) usleep(20000);
       printf("   seletor: %d janelas depois de %.0f ms\n", abertas(), ms(mach_absolute_time() - t));
+    } else if ([o isEqual:@"afasta"]) {
+      // Leva os avisos do sistema para o canto da tela, sem respondê-los.
+      CGRect tela = CGDisplayBounds(CGMainDisplayID());
+      for (NSDictionary *d in (NSArray *)CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID))) {
+        NSString *dono = d[(id)kCGWindowOwnerName];
+        int camada = [d[(id)kCGWindowLayer] intValue];
+        if (camada < 1 || [dono isEqual:@"Control Center"] || [dono isEqual:@"Window Server"]) continue;
+        CGRect r;
+        CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)d[(id)kCGWindowBounds], &r);
+        printf("   %s, camada %d [%.0f,%.0f %.0fx%.0f]", dono.UTF8String, camada, r.origin.x, r.origin.y, r.size.width, r.size.height);
+        if ([dono rangeOfString:@"NotificationCenter"].length) {
+          AXUIElementRef app = AXUIElementCreateApplication([d[(id)kCGWindowOwnerPID] intValue]);
+          CGPoint p = {tela.size.width - 8, tela.size.height - 8};
+          for (id w in (NSArray *)atributo(app, @"AXWindows"))
+            printf(" afastar: %d", AXUIElementSetAttributeValue((__bridge AXUIElementRef)w, kAXPositionAttribute, AXValueCreate(kAXValueCGPointType, &p)));
+        }
+        printf("\n");
+      }
     } else if ([o isEqual:@"seletor"]) {
       printf("   seletor: %d janelas\n", abertas());
     } else if ([o isEqual:@"menus"]) {
