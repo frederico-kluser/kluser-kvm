@@ -7,6 +7,14 @@ use std::thread::{Thread, current, park_timeout};
 
 use kkvm_media::{Area, Closer, Coded, End, Format, Quality, STILL, Shared, Sharing, Studio};
 use windows::Graphics::Capture::GraphicsCaptureItem;
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+use windows::Win32::Graphics::Direct3D11on12::D3D11On12CreateDevice;
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_COMMAND_QUEUE_DESC, D3D12CreateDevice, ID3D12CommandQueue, ID3D12Device5,
+};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+use windows::core::Interface;
 
 use super::canvas::{Canvas, monitor};
 use super::capture::on_screen;
@@ -501,6 +509,59 @@ fn a_janela_que_some_encerra() {
     report(format_args!(
         "a janela sumiu, e a imagem acabou em {:?}",
         closing.elapsed()
+    ));
+}
+
+/// Uma placa que se pode arrancar: Direct3D 11 por cima do 12, que tem uma chamada para isso.
+fn fragile() -> windows::core::Result<(Gpu, ID3D12Device5)> {
+    // SAFETY: só cria objetos, com valores que vivem até o fim das chamadas.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+        let warp: IDXGIAdapter = factory.EnumWarpAdapter()?;
+        let mut card: Option<ID3D12Device5> = None;
+        D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_11_0, &mut card)?;
+        let card = card.expect("placa");
+        let queue: ID3D12CommandQueue =
+            card.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default())?;
+        let (mut device, mut context) = (None, None);
+        D3D11On12CreateDevice(
+            &card,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT.0,
+            None,
+            Some(&[Some(queue.cast()?)]),
+            0,
+            Some(&mut device),
+            Some(&mut context),
+            None,
+        )?;
+        let gpu = Gpu::with(device.expect("placa"), context.expect("placa"))?;
+        Ok((gpu, card))
+    }
+}
+
+/// A placa cai com a tela parada, e nada falha: só perguntando se sabe.
+#[test]
+fn a_placa_que_cai_encerra() {
+    let Some(_turn) = screen() else { return };
+    let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
+    canvas.show(5);
+    let (gpu, card) = fragile().expect("placa");
+    let item = canvas.item();
+    let mut show = Show::with(|outlet| {
+        start(outlet, move |outlet, line| {
+            present(item, || Ok(gpu), outlet, line)
+        })
+    });
+    assert_eq!(show.next(), Shared::Chosen(None));
+    show.sharing.begin();
+    show.wait_for(5);
+    let falling = Instant::now();
+    // SAFETY: arranca a placa deste ensaio, que ninguém mais usa.
+    unsafe { card.RemoveDevice() };
+    assert_eq!(show.after_frames(), Shared::Ended(End::Failed));
+    report(format_args!(
+        "a placa caiu, e a imagem acabou em {:?}",
+        falling.elapsed()
     ));
 }
 

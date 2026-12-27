@@ -15,6 +15,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use kkvm_media::End;
+use windows::Foundation::IAsyncOperation;
 use windows::Graphics::Capture::{GraphicsCaptureItem, GraphicsCapturePicker};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -64,6 +65,8 @@ struct Owner {
 
 /// Um seletor pedido ao sistema.
 struct Open {
+    /// O pedido. Sem ninguém com ele, o seletor às vezes some sozinho.
+    _asked: IAsyncOperation<GraphicsCaptureItem>,
     /// Janela deste programa que estava na frente.
     front: HWND,
     /// Molduras que já existiam, de outra cópia deste programa.
@@ -122,8 +125,12 @@ impl Owner {
                 && let Some(front) = self.come_forward()
             {
                 let others = frames();
-                self.open_picker(tell.clone()).map_err(|e| end_of(&e))?;
-                open = Some(Open { front, others });
+                let asked = self.open_picker(tell.clone());
+                open = Some(Open {
+                    _asked: asked.map_err(|e| end_of(&e))?,
+                    front,
+                    others,
+                });
             }
             // SAFETY: a mensagem é nossa, e a fila é a desta thread.
             unsafe {
@@ -154,7 +161,10 @@ impl Owner {
         }
     }
 
-    fn open_picker(&self, tell: Sender<Result<GraphicsCaptureItem>>) -> Result<()> {
+    fn open_picker(
+        &self,
+        tell: Sender<Result<GraphicsCaptureItem>>,
+    ) -> Result<IAsyncOperation<GraphicsCaptureItem>> {
         let picker = GraphicsCapturePicker::new()?;
         // SAFETY: a janela é desta thread e vive mais que o seletor.
         unsafe {
@@ -164,10 +174,12 @@ impl Owner {
         }?;
         // Um número, porque o tipo não muda de thread.
         let window = self.window.0 as isize;
-        picker.PickSingleItemAsync()?.when(move |answer| {
+        let asked = picker.PickSingleItemAsync()?;
+        asked.when(move |answer| {
             let _ = tell.send(answer);
             wake(HWND(window as *mut _));
-        })
+        })?;
+        Ok(asked)
     }
 
     /// Põe a dona na frente, no meio da janela que a pessoa está usando, e devolve essa janela. `None` enquanto

@@ -7,11 +7,12 @@ use std::thread::JoinHandle;
 
 use kkvm_media::Area;
 use windows::Graphics::Capture::GraphicsCaptureItem;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GdiFlush, GetDC, HDC,
-    InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, PAINTSTRUCT, ReleaseDC,
+    BeginPaint, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteObject,
+    EndPaint, FillRect, GdiFlush, GetDC, HDC, InvalidateRect, MONITOR_DEFAULTTOPRIMARY,
+    MonitorFromPoint, PAINTSTRUCT, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
@@ -19,12 +20,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, SendInput,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
-    SetCursorPos, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    WDA_MONITOR, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW,
-    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GWL_EXSTYLE,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowThreadProcessId, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SHOW_WINDOW_CMD,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursorPos, SetForegroundWindow,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, ULW_OPAQUE,
+    UpdateLayeredWindow, WDA_MONITOR, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT,
+    WM_SIZE, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, factory, w};
 
@@ -34,6 +36,8 @@ use super::*;
 const SHOW: u32 = WM_APP;
 /// Pede para não aparecer em capturas.
 const PROTECT: u32 = WM_APP + 1;
+/// Passa a pintar também o que não cabe na tela.
+const WHOLE: u32 = WM_APP + 2;
 /// Colunas e linhas da cena.
 const GRID: Size = (16, 9);
 
@@ -172,6 +176,13 @@ impl Canvas {
         unsafe { SendMessageW(self.window(), PROTECT, None, None) };
     }
 
+    /// Pinta também o que passa da tela, que o Windows recorta da pintura comum. Depois disto ela não muda mais de
+    /// tamanho.
+    pub fn paint_beyond_screen(&self) {
+        // SAFETY: a mensagem é atendida na thread da janela.
+        unsafe { SendMessageW(self.window(), WHOLE, None, None) };
+    }
+
     /// Como o seletor a entregaria, sem ele.
     pub fn item(&self) -> GraphicsCaptureItem {
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
@@ -296,16 +307,62 @@ impl Drop for Pointer {
 
 thread_local! {
     static NUMBER: Cell<u32> = const { Cell::new(0) };
+    /// Onde se pinta depois de [`WHOLE`]. Só as medidas o usam, e ele fica até o programa acabar.
+    static MEMORY: Cell<Option<HDC>> = const { Cell::new(None) };
+}
+
+/// Prepara um lugar na memória do tamanho da janela, que o sistema passa a mostrar inteiro.
+fn paint_in_memory(window: HWND) {
+    let size = whole(window);
+    // SAFETY: a janela é desta thread, e o lugar é criado aqui.
+    unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, size.cx, size.cy);
+        SelectObject(memory, bitmap.into());
+        ReleaseDC(None, screen);
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED.0 as isize;
+        SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+        MEMORY.set(Some(memory));
+        paint(window, memory, None, NUMBER.get());
+        present(window, memory);
+    }
+}
+
+/// Mostra o que foi pintado na memória.
+fn present(window: HWND, memory: HDC) {
+    let size = whole(window);
+    // SAFETY: a janela é desta thread, e a memória tem o tamanho dela.
+    unsafe {
+        UpdateLayeredWindow(
+            window,
+            None,
+            None,
+            Some(&size),
+            Some(memory),
+            Some(&POINT::default()),
+            COLORREF(0),
+            None,
+            ULW_OPAQUE,
+        )
+    }
+    .expect("janela inteira");
+}
+
+fn whole(window: HWND) -> SIZE {
+    let mut area = RECT::default();
+    // SAFETY: a janela é desta thread, e `area` é válida para escrita.
+    let _ = unsafe { GetClientRect(window, &mut area) };
+    SIZE {
+        cx: area.right,
+        cy: area.bottom,
+    }
 }
 
 /// Pinta os quadrados da cena que mudam entre dois números, ou todos.
 fn paint(window: HWND, to: HDC, before: Option<u32>, number: u32) {
-    let mut area = RECT::default();
-    // SAFETY: a janela é desta thread, e `area` é válida para escrita.
-    if unsafe { GetClientRect(window, &mut area) }.is_err() || area.right == 0 || area.bottom == 0 {
-        return;
-    }
-    let size = (area.right as u32, area.bottom as u32);
+    let size = whole(window);
+    let size = (size.cx as u32, size.cy as u32);
     for (column, row) in (0..GRID.0).flat_map(|c| (0..GRID.1).map(move |r| (c, r))) {
         // Os mesmos limites de `scene::pixel`.
         let edge = |n: u32, side: u32, count: u32| (n * side).div_ceil(count);
@@ -348,6 +405,11 @@ unsafe extern "system" fn procedure(
         SHOW => {
             let number = first.0 as u32;
             let before = NUMBER.replace(number);
+            if let Some(memory) = MEMORY.get() {
+                paint(window, memory, Some(before), number);
+                present(window, memory);
+                return LRESULT(0);
+            }
             // SAFETY: a janela é desta thread, e o destino é devolvido logo depois.
             unsafe {
                 let to = GetDC(Some(window));
@@ -356,6 +418,7 @@ unsafe extern "system" fn procedure(
                 let _ = GdiFlush();
             }
         }
+        WHOLE => paint_in_memory(window),
         // SAFETY: a janela é desta thread.
         PROTECT => unsafe { SetWindowDisplayAffinity(window, WDA_MONITOR) }.expect("proteção"),
         WM_PAINT => {

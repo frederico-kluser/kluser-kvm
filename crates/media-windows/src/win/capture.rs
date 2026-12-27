@@ -27,9 +27,9 @@ use super::monitors;
 
 /// Imagens que a captura tem em voo: a que está sendo comprimida, a mais nova e a que o sistema escreve.
 const BUFFERS: i32 = 3;
-/// O sistema entrega no máximo uma imagem neste intervalo. Menor que o de um quadro, para a mais nova ser
-/// recente também em telas de 120 ou 144 Hz.
-const INTERVAL: TimeSpan = TimeSpan::from_millis(8);
+/// O sistema entrega no máximo uma imagem neste intervalo. Bem menor que o de um quadro: em telas rápidas, a mais
+/// nova é mais recente.
+const INTERVAL: TimeSpan = TimeSpan::from_millis(6);
 
 /// Uma imagem da tela, ainda na placa. Enquanto existe, a captura não escreve no lugar dela.
 pub struct Shot {

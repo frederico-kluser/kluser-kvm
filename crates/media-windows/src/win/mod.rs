@@ -8,6 +8,7 @@ mod gpu;
 mod library;
 mod media;
 mod monitors;
+mod pace;
 mod picker;
 mod share;
 #[cfg(test)]

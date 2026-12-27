@@ -12,15 +12,14 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_SHADER_MACRO, ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_VIDEO_ENCODER,
-    D3D11_BUFFER_DESC, D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_FORMAT_SUPPORT_VIDEO_ENCODER,
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BUFFER_DESC, D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
     D3D11_RENDER_TARGET_VIEW_DESC, D3D11_RENDER_TARGET_VIEW_DESC_0, D3D11_RTV_DIMENSION_TEXTURE2D,
     D3D11_SAMPLER_DESC, D3D11_SUBRESOURCE_DATA, D3D11_TEX2D_RTV, D3D11_TEXTURE_ADDRESS_CLAMP,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT, ID3D11Buffer, ID3D11PixelShader,
     ID3D11RenderTargetView, ID3D11SamplerState, ID3D11Texture2D, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
+    DXGI_FORMAT, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
 };
 use windows::core::{PCSTR, Result, s, w};
 
@@ -316,16 +315,7 @@ fn numbers(plan: &Plan) -> [f32; 8] {
 }
 
 fn target(gpu: &Gpu, size: Size) -> Result<Target> {
-    let format = DXGI_FORMAT_NV12;
-    // SAFETY: só pergunta.
-    let support = unsafe { gpu.device.CheckFormatSupport(format) }?;
-    let mut bind = D3D11_BIND_RENDER_TARGET;
-    if support & D3D11_FORMAT_SUPPORT_VIDEO_ENCODER.0 as u32 != 0 {
-        bind |= D3D11_BIND_VIDEO_ENCODER;
-    }
-    let texture = gpu
-        .texture(size, format, bind, None)
-        .or_else(|_| gpu.texture(size, format, D3D11_BIND_RENDER_TARGET, None))?;
+    let texture = gpu.frame(size)?;
     let view = |format: DXGI_FORMAT| {
         let description = D3D11_RENDER_TARGET_VIEW_DESC {
             Format: format,

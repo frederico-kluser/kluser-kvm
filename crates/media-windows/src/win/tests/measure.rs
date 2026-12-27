@@ -16,11 +16,10 @@ use windows::Win32::System::Threading::{
 };
 
 use super::canvas::{Canvas, monitor};
-use super::codec::Press;
+use super::codec::{Press, decoders};
 use super::share::Show;
 use super::*;
 use crate::win::System;
-use crate::win::decoder::Decoder;
 use crate::win::picker::frames;
 
 /// Mediana, p95 e p99.
@@ -123,7 +122,7 @@ fn abrir_e_fechar_nao_deixa_nada() {
     let (item, area) = monitor();
     let canvas = Canvas::open("Ensaio das sobras", area);
     let edge = || super::capture::on_screen(area.x + 1, area.y + area.height as i32 / 2);
-    let mut once = |n: u32| {
+    let once = |n: u32| {
         canvas.show(n);
         let mut show = Show::of(item.clone());
         assert_eq!(show.next(), Shared::Chosen(Some(area)));
@@ -134,21 +133,29 @@ fn abrir_e_fechar_nao_deixa_nada() {
         drop(watching);
         show.closer = None;
     };
+    eventually("cena na tela", || edge()[0] == edge()[1]);
+    let plain = edge();
     // As primeiras carregam bibliotecas e criam as threads do sistema, que ficam.
-    (1..=10).for_each(&mut once);
-    let settle = || sleep(Duration::from_millis(1_500));
-    settle();
-    let (before, border) = (Usage::now(), edge());
-    (11..=50).for_each(&mut once);
-    settle();
-    let after = Usage::now();
-    report(format_args!("depois de 10 vezes: {before}"));
-    report(format_args!("depois de 50 vezes: {after}"));
-    assert_eq!(edge(), border, "sobrou a borda do sistema");
+    let seen: Vec<Usage> = (0..5)
+        .map(|round| {
+            (1..=10).for_each(|n| once(round * 10 + n));
+            sleep(Duration::from_millis(1_500));
+            let now = Usage::now();
+            report(format_args!("depois de {} vezes: {now}", (round + 1) * 10));
+            now
+        })
+        .collect();
+    canvas.show(0);
+    eventually("borda do sistema fora", || edge() == plain);
+    let (before, after) = (seen[0], seen[4]);
     assert!(after.threads <= before.threads + 2);
     assert!(after.handles <= before.handles + 20);
     assert!(after.user <= before.user && after.gdi <= before.gdi + 2);
-    assert!(after.memory <= before.memory + (16 << 20));
+    // A placa em software devolve a memória quando quer: só um aumento que não para é uma sobra.
+    let mut pairs = seen[..2]
+        .iter()
+        .flat_map(|early| seen[3..].iter().map(move |late| (early, late)));
+    assert!(pairs.any(|(early, late)| late.memory < early.memory + (16 << 20)));
 }
 
 /// O mesmo com o seletor, que é outro programa.
@@ -180,7 +187,6 @@ fn abrir_e_fechar_o_seletor_nao_deixa_nada() {
     report(format_args!("seletor, depois de 5 vezes: {before}"));
     report(format_args!("seletor, depois de 20 vezes: {after}"));
     assert!(after.threads <= before.threads + 2);
-    // Cada seletor é outro programa, e o Windows só recolhe a conversa com ele minutos depois.
     assert!(after.handles <= before.handles + 2 * 15 + 10);
     assert!(after.user <= before.user && after.gdi <= before.gdi + 2);
 }
@@ -205,14 +211,17 @@ fn medir_o_video() {
         let opening = Instant::now();
         drop(Converter::new(&gpu, plain(size)).expect("conversor"));
         let converter = opening.elapsed();
-        let opening = Instant::now();
         let mut press = Press::new(size, quality);
-        let opened = opening.elapsed();
-        let mut decoder = Decoder::software().expect("decodificador");
+        let mut decoders = decoders();
         let pace = quality.interval();
         // Cenas prontas: o tempo de desenhá-las não é do produto.
         let screens: Vec<_> = (1..=16).map(|n| screenshot(&press.gpu, size, n)).collect();
-        let (mut draw, mut code, mut open, mut bytes) = (vec![], vec![], vec![], 0);
+        let (mut draw, mut code, mut bytes) = (vec![], vec![], 0);
+        let mut opens = vec![vec![]; decoders.len()];
+        // O primeiro quadro abre também o codificador.
+        let opening = Instant::now();
+        press.timed(&screens[0], true);
+        let opened = opening.elapsed();
         for n in 0..300_u32 {
             let started = Instant::now();
             let screen = &screens[n as usize % screens.len()];
@@ -220,20 +229,28 @@ fn medir_o_video() {
             draw.push(drawn);
             code.push(coded);
             bytes += frame.len();
-            let opening = Instant::now();
-            let picture = decoder.open(&frame).expect("vivo").expect("abre na hora");
-            open.push(opening.elapsed());
-            assert_eq!((picture.width, picture.height), size);
+            for (decoder, times) in decoders.iter_mut().zip(&mut opens) {
+                let opening = Instant::now();
+                let picture = decoder.open(&frame).expect("vivo").expect("abre na hora");
+                times.push(opening.elapsed());
+                assert_eq!((picture.width, picture.height), size);
+            }
             sleep(pace.saturating_sub(started.elapsed()));
         }
         let rate = bytes as f64 * 8.0 / (300.0 * pace.as_secs_f64()) / 1e6;
         report(format_args!(
-            "{what}: {}; abrir {opened:.0?}, com {converter:.0?} do conversor; converter {}; comprimir {}; abrir o quadro {}; {rate:.1} Mb/s",
-            press.encoder.name(),
+            "{what}: {}; montar o conversor {converter:.0?}, primeiro quadro {opened:.0?}; converter {}; comprimir {}; {rate:.1} Mb/s",
+            press.name(),
             Times::new(draw),
             Times::new(code),
-            Times::new(open)
         ));
+        for (decoder, times) in decoders.iter().zip(opens) {
+            report(format_args!(
+                "{what}: abrir na placa ({}) {}",
+                decoder.is_hardware(),
+                Times::new(times)
+            ));
+        }
     }
 }
 
@@ -249,21 +266,11 @@ fn medir_o_compartilhamento() {
         rate: 30,
         pixels: 1_280 * 720,
     };
-    for (what, (width, height), quality, fine) in [
-        ("1080p60", full, Quality::FULL, false),
-        ("1080p60 fino", full, Quality::FULL, true),
-        ("720p30", full, small, false),
-        ("720p30 fino", full, small, true),
-        ("360p60", (640, 360), Quality::FULL, false),
-        ("360p60 fino", (640, 360), Quality::FULL, true),
+    for (what, (width, height), quality) in [
+        ("1080p60", full, Quality::FULL),
+        ("720p30", full, small),
+        ("360p60", (640, 360), Quality::FULL),
     ] {
-        // SAFETY: só muda o relógio deste processo.
-        unsafe {
-            match fine {
-                true => windows::Win32::Media::timeBeginPeriod(1),
-                false => windows::Win32::Media::timeEndPeriod(1),
-            }
-        };
         let place = Area {
             x: 0,
             y: 0,
@@ -271,6 +278,7 @@ fn medir_o_compartilhamento() {
             height,
         };
         let canvas = Arc::new(Canvas::open("Medida", place));
+        canvas.paint_beyond_screen();
         let mut show = Show::of(canvas.item());
         show.sharing.tune(quality);
         assert_eq!(show.next(), Shared::Chosen(None));

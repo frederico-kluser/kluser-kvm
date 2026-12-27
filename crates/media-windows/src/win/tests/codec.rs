@@ -9,7 +9,7 @@ use crate::bits::Writer;
 use crate::proof;
 use crate::sps::Sps;
 use crate::win::decoder::Decoder;
-use crate::win::encoder::Encoder;
+use crate::win::encoder::Compressor;
 use crate::win::watch::Eyes;
 
 const SMALL: Size = (640, 360);
@@ -18,7 +18,8 @@ const SMALL: Size = (640, 360);
 pub struct Press {
     pub gpu: Gpu,
     converter: Converter,
-    pub encoder: Encoder,
+    compressor: Compressor,
+    quality: Quality,
 }
 
 impl Press {
@@ -26,9 +27,15 @@ impl Press {
         let gpu = Gpu::open().expect("placa");
         Self {
             converter: Converter::new(&gpu, plain(size)).expect("conversor"),
-            encoder: Encoder::open(&gpu, size, quality, &mut true).expect("codificador"),
+            compressor: Compressor::default(),
+            quality,
             gpu,
         }
+    }
+
+    /// Quem comprimiu o último quadro.
+    pub fn name(&self) -> String {
+        self.compressor.encoder().expect("codificador").name()
     }
 
     /// Comprime uma imagem da tela. Diz quanto levou para converter e para comprimir.
@@ -38,10 +45,7 @@ impl Press {
         // Sem isto a placa só desenharia depois, e o tempo cairia na conta do codificador.
         self.gpu.finish();
         let drawn = started.elapsed();
-        let (_, frame) = self
-            .encoder
-            .press(&self.gpu, self.converter.image(), key)
-            .expect("quadro");
+        let (_, frame) = self.press(key);
         (drawn, started.elapsed() - drawn, frame)
     }
 
@@ -49,10 +53,23 @@ impl Press {
     pub fn frame(&mut self, number: u32, key: bool) -> (bool, Vec<u8>) {
         let screen = screenshot(&self.gpu, self.converter.plan.to, number);
         self.converter.draw(&self.gpu, &screen).expect("desenho");
-        self.encoder
-            .press(&self.gpu, self.converter.image(), key)
+        self.press(key)
+    }
+
+    fn press(&mut self, key: bool) -> (bool, Vec<u8>) {
+        let image = self.converter.image();
+        self.compressor
+            .press(&self.gpu, image, self.quality, key)
             .expect("quadro")
     }
+}
+
+/// O decodificador do processador, e o da placa se houver um.
+pub fn decoders() -> Vec<Decoder> {
+    let card = Gpu::open().ok().filter(|gpu| !gpu.is_software);
+    let hardware = card.and_then(|gpu| Decoder::hardware(gpu).ok());
+    let software = Decoder::software().expect("decodificador");
+    [Some(software), hardware].into_iter().flatten().collect()
 }
 
 /// Cenas de 1 em diante, com as de `keys` pedidas como quadro-chave.
@@ -74,22 +91,27 @@ fn open(decoder: &mut Decoder, bytes: &[u8]) -> Option<Result<u32, String>> {
 fn um_entra_um_sai() {
     for size in [SMALL, (1280, 720)] {
         let mut press = Press::new(size, Quality::FULL);
-        let mut decoder = Decoder::software().expect("decodificador");
-        report(format_args!(
-            "{size:?}: comprime {}, abre na placa: {}",
-            press.encoder.name(),
-            decoder.is_hardware()
-        ));
+        let mut decoders = decoders();
         for n in 1..=40 {
             let key = n == 1 || n == 25;
             let (alone, bytes) = press.frame(n, key);
             assert_eq!(alone, key, "quadro {n}");
             check_shape(&bytes, key, size);
-            let picture = decoder.open(&bytes).expect("vivo").expect("abre na hora");
-            assert_eq!((picture.width, picture.height), size);
-            assert_eq!(picture.colors, VIDEO);
-            assert_eq!(number(&picture), Ok(n));
+            for decoder in &mut decoders {
+                let picture = decoder.open(&bytes).expect("vivo").expect("abre na hora");
+                assert_eq!((picture.width, picture.height), size);
+                assert_eq!(picture.colors, VIDEO);
+                assert_eq!(number(&picture), Ok(n));
+            }
         }
+        report(format_args!(
+            "{size:?}: comprime {}; abre na placa: {:?}",
+            press.name(),
+            decoders
+                .iter()
+                .map(Decoder::is_hardware)
+                .collect::<Vec<_>>()
+        ));
     }
 }
 
@@ -141,7 +163,7 @@ fn todo_tamanho_abre() {
     ];
     for size in sizes {
         assert_eq!(crate::size::frame(size, Quality::FULL.pixels), size);
-        let encoder = Encoder::open(&gpu, size, Quality::FULL, &mut true);
+        let encoder = Compressor::default().open(&gpu, size, Quality::FULL);
         let proven = encoder.and_then(|mut encoder| encoder.prove(&gpu));
         proven.unwrap_or_else(|e| panic!("{size:?}: {e}"));
     }
@@ -159,7 +181,7 @@ fn a_taxa_muda_sem_quadro_chave() {
     let area = (SMALL.0 * SMALL.1) as usize;
     let mut seed = 1_u32;
     let mut second = |bitrate, first| {
-        press.encoder.tune(bitrate);
+        let quality = Quality { bitrate, ..quality };
         let mut sizes = Vec::new();
         for n in 0..30 {
             // Ruído, que não se comprime: o tamanho é o que a taxa deixa.
@@ -168,15 +190,10 @@ fn a_taxa_muda_sem_quadro_chave() {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *byte = 16 + (seed >> 24) as u8 % 200;
             }
-            let data = Some((&bytes[..], SMALL.0));
-            let format = DXGI_FORMAT_NV12;
-            let image = press
-                .gpu
-                .texture(SMALL, format, D3D11_BIND_SHADER_RESOURCE, data)
-                .expect("textura");
+            let image = press.gpu.filled(SMALL, &bytes).expect("textura");
             let (alone, frame) = press
-                .encoder
-                .press(&press.gpu, &image, first && n == 0)
+                .compressor
+                .press(&press.gpu, &image, quality, first && n == 0)
                 .expect("quadro");
             assert_eq!(alone, first && n == 0, "quadro {n} em {bitrate}");
             sizes.push(frame.len() * 8);
@@ -344,7 +361,7 @@ fn gravar_a_amostra() {
     let mut press = Press::new(SMALL, quality);
     // O 7 é pedido no meio, como quando um quadro se perde.
     let clip = Clip((1..=12).map(|n| press.frame(n, n == 1 || n == 7)).collect());
-    report(format_args!("amostra de {}", press.encoder.name()));
+    report(format_args!("amostra de {}", press.name()));
     for part in clip.to_bytes().chunks(400) {
         let hex: String = part.iter().map(|byte| format!("{byte:02x}")).collect();
         report(format_args!("amostra {hex}"));
@@ -355,7 +372,11 @@ fn gravar_a_amostra() {
 #[test]
 fn a_prova_da_placa_aceita_um_codificador_bom() {
     let mut press = Press::new(SMALL, Quality::FULL);
-    press.encoder.prove(&press.gpu).expect("prova");
+    let encoder = Compressor::default().open(&press.gpu, SMALL, Quality::FULL);
+    encoder
+        .expect("codificador")
+        .prove(&press.gpu)
+        .expect("prova");
     // E não aceita a imagem errada.
     let (_, bytes) = press.frame(1, true);
     let mut decoder = Decoder::software().expect("decodificador");

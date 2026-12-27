@@ -46,11 +46,10 @@ windows-core = "0.101"
 [dev-dependencies]
 kkvm-lab.workspace = true
 
-# Só para os ensaios: a janela que é capturada, quem responde ao seletor e as contagens.
+# Só para os ensaios: a janela que é capturada, quem responde ao seletor, a placa que cai e as contagens.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.101", features = [
   "System",
-  "Win32_System_Diagnostics_ProcessSnapshotting",
   "Win32_Graphics_Direct3D11on12",
   "Win32_Graphics_Direct3D12",
   "Win32_Graphics_Dwm",

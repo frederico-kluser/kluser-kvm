@@ -3,7 +3,8 @@
 use windows::Win32::Foundation::{E_INVALIDARG, E_POINTER, HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_FLAG, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_BIND_FLAG, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_BIND_VIDEO_ENCODER, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_MAP_READ,
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread,
@@ -90,6 +91,13 @@ impl Gpu {
         })
     }
 
+    /// Falha se a placa caiu ou foi trocada. É preciso perguntar: o resto continua dando certo, com imagens que já
+    /// não são da tela.
+    pub fn check(&self) -> Result<()> {
+        // SAFETY: só pergunta.
+        unsafe { self.device.GetDeviceRemovedReason() }
+    }
+
     /// Faz uma sequência de comandos sem os de outra thread no meio.
     pub fn alone<R>(&self, commands: impl FnOnce(&ID3D11DeviceContext) -> R) -> R {
         struct Turn<'a>(&'a ID3D11Multithread);
@@ -142,6 +150,24 @@ impl Gpu {
             ..flat(size, format)
         };
         self.create(&description, data)
+    }
+
+    /// Uma imagem em NV12, onde a placa desenha e de onde o codificador dela lê.
+    pub fn frame(&self, size: Size) -> Result<ID3D11Texture2D> {
+        let make = |bind| self.texture(size, DXGI_FORMAT_NV12, bind, None);
+        // Sem codificador, a placa recusa o pedido de um.
+        make(D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER)
+            .or_else(|_| make(D3D11_BIND_RENDER_TARGET))
+    }
+
+    /// A mesma, com estas linhas de luz e de cor, sem sobras.
+    pub fn filled(&self, size: Size, bytes: &[u8]) -> Result<ID3D11Texture2D> {
+        let data = Some((bytes, size.0));
+        let plain = self.texture(size, DXGI_FORMAT_NV12, D3D11_BIND_SHADER_RESOURCE, data)?;
+        let frame = self.frame(size)?;
+        // SAFETY: as duas têm o mesmo tamanho e formato.
+        unsafe { self.context.CopyResource(&frame, &plain) };
+        Ok(frame)
     }
 
     /// Uma textura que o processador lê, com [`Self::map`].

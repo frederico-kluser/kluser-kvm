@@ -18,7 +18,7 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface, Ref, Result, implement};
 use super::*;
 use crate::annexb;
 use crate::win::decoder::Decoder;
-use crate::win::encoder::{Encoder, system_encoder};
+use crate::win::encoder::{Compressor, Encoder, system_encoder};
 use crate::win::media::{Agile, Media, read, take};
 
 const SIZE: Size = (640, 360);
@@ -474,6 +474,22 @@ fn a_prova_recusa_cada_defeito() {
         [Err(E_FAIL.into()), open(&gpu, Kind::Dies)].into_iter(),
     );
     assert!(none.is_none(), "sem nenhum bom, fica o do processador");
+}
+
+/// O da placa para no meio: o do processador continua, sem perder nem a imagem em que ele parou.
+#[test]
+fn a_placa_que_para_da_lugar_ao_processador() {
+    let gpu = Gpu::open().expect("placa");
+    let mut compressor = Compressor::with(open(&gpu, Kind::Dies).expect("codificador"));
+    let mut decoder = Decoder::software().expect("decodificador");
+    for n in 1..=6 {
+        let image = frame(&gpu, SIZE, n);
+        let frame = compressor.press(&gpu, &image, Quality::FULL, n == 1);
+        let (alone, bytes) = frame.expect("quadro");
+        assert_eq!(alone, n == 1 || n == 3, "quadro {n}");
+        let picture = decoder.open(&bytes).expect("vivo").expect("abre na hora");
+        assert_eq!(number(&picture), Ok(n));
+    }
 }
 
 /// Um codificador descartado não deixa ninguém escutando.

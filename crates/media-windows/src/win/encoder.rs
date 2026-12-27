@@ -2,20 +2,22 @@
 //!
 //! O da placa vem primeiro. Antes de valer ele comprime três quadros de ensaio, que o decodificador do sistema
 //! abre e confere: um que segura imagens, erra as cores ou não obedece ao pedido de quadro-chave dá lugar ao
-//! próximo, e o último da fila é o da Microsoft, que só usa o processador.
+//! próximo, e o último da fila é o da Microsoft, que só usa o processador. É ele também quem continua se o da placa
+//! para no meio.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use kkvm_media::Quality;
 use windows::Win32::Foundation::{E_ABORT, E_FAIL, E_NOTIMPL};
-use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{IUnknownImpl, Interface, Ref, Result, implement};
 
+use super::converter::extent;
 use super::decoder::Decoder;
 use super::gpu::{Gpu, Size};
 use super::media::{Agile, Media, brings_samples, pair, read, take, write};
@@ -28,6 +30,76 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const FOREVER: [u32; 3] = [0x7FFF_FFFF, 65_535, 3_000];
 /// Menor que isto, os codificadores das placas não aceitam.
 const SMALLEST: u32 = 160;
+
+/// Comprime cada imagem com o melhor codificador para o tamanho dela.
+#[derive(Default)]
+pub struct Compressor {
+    encoder: Option<Encoder>,
+    /// Nenhum da placa serviu, ou o que servia parou. Um que trava leva segundos para ser recusado, e uma janela
+    /// esticada pede um codificador novo a cada tamanho.
+    is_card_out: bool,
+}
+
+impl Compressor {
+    /// Comprime uma imagem e devolve o quadro dela, com `true` se ele se decodifica sozinho. É o caso quando `key` o
+    /// pede e quando o codificador é outro.
+    pub fn press(
+        &mut self,
+        gpu: &Gpu,
+        image: &ID3D11Texture2D,
+        quality: Quality,
+        key: bool,
+    ) -> Result<(bool, Vec<u8>)> {
+        let size = extent(image);
+        loop {
+            let (mut encoder, is_new) = match self.encoder.take() {
+                Some(encoder) if encoder.size == size => (encoder, false),
+                old => {
+                    // O anterior sai antes: algumas placas só têm lugar para poucos.
+                    drop(old);
+                    (self.open(gpu, size, quality)?, true)
+                }
+            };
+            encoder.tune(quality.bitrate);
+            match encoder.press(gpu, image, key || is_new) {
+                Err(_) if encoder.is_of_card => self.is_card_out = true,
+                done => {
+                    self.encoder = Some(encoder);
+                    return done;
+                }
+            }
+        }
+    }
+
+    /// O melhor codificador que passa no ensaio. O primeiro quadro de verdade dele precisa ser pedido como
+    /// quadro-chave.
+    pub fn open(&mut self, gpu: &Gpu, size: Size, quality: Quality) -> Result<Encoder> {
+        if !self.is_card_out && !gpu.is_software && size.0.min(size.1) >= SMALLEST {
+            let media = Media::open().ok_or(E_NOTIMPL)?;
+            let candidates = media.hardware_encoders(gpu.adapter).into_iter();
+            let candidates = candidates.map(|one| Encoder::hardware(gpu, one, size, quality));
+            match Encoder::first_good(gpu, candidates) {
+                Some(good) => return Ok(good),
+                None => self.is_card_out = true,
+            }
+        }
+        Encoder::software(gpu, size, quality)
+    }
+
+    /// Continua com um codificador já aberto.
+    #[cfg(test)]
+    pub fn with(encoder: Encoder) -> Self {
+        Self {
+            encoder: Some(encoder),
+            is_card_out: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn encoder(&self) -> Option<&Encoder> {
+        self.encoder.as_ref()
+    }
+}
 
 /// Um codificador aberto, para um tamanho.
 pub struct Encoder {
@@ -46,7 +118,8 @@ pub struct Encoder {
     bitrate: u32,
     began: Instant,
     last: i64,
-    /// De onde veio, se é o de uma placa.
+    is_of_card: bool,
+    /// De onde o sistema o tirou, se é o de uma placa.
     activate: Option<IMFActivate>,
     // Some por último: desliga a Media Foundation.
     media: Media,
@@ -65,24 +138,6 @@ enum Input {
 }
 
 impl Encoder {
-    /// O melhor codificador que passa no ensaio. O primeiro quadro de verdade dele precisa ser pedido como
-    /// quadro-chave.
-    ///
-    /// `try_card` vira `false` se nenhum da placa serviu. Um que trava leva segundos para ser recusado, e uma janela
-    /// esticada pede um codificador novo a cada tamanho.
-    pub fn open(gpu: &Gpu, size: Size, quality: Quality, try_card: &mut bool) -> Result<Self> {
-        if *try_card && !gpu.is_software && size.0.min(size.1) >= SMALLEST {
-            let media = Media::open().ok_or(E_NOTIMPL)?;
-            let candidates = media.hardware_encoders(gpu.adapter).into_iter();
-            let candidates = candidates.map(|one| Self::hardware(gpu, one, size, quality));
-            match Self::first_good(gpu, candidates) {
-                Some(good) => return Ok(good),
-                None => *try_card = false,
-            }
-        }
-        Self::software(gpu, size, quality)
-    }
-
     /// O primeiro que passa no ensaio.
     pub fn first_good(gpu: &Gpu, mut all: impl Iterator<Item = Result<Self>>) -> Option<Self> {
         all.find_map(|candidate| {
@@ -175,6 +230,7 @@ impl Encoder {
             bitrate: quality.bitrate,
             began: Instant::now(),
             last: 0,
+            is_of_card,
             activate: None,
             media,
         };
@@ -406,10 +462,7 @@ impl Encoder {
     pub fn prove(&mut self, gpu: &Gpu) -> Result<()> {
         let mut decoder = Decoder::software()?;
         for (number, key) in [(1, true), (2, false), (3, true)] {
-            let bytes = proof::card(self.size, number);
-            let data = Some((&bytes[..], self.size.0));
-            let bind = D3D11_BIND_RENDER_TARGET;
-            let image = gpu.texture(self.size, DXGI_FORMAT_NV12, bind, data)?;
+            let image = gpu.filled(self.size, &proof::card(self.size, number))?;
             let (alone, frame) = self.press(gpu, &image, key)?;
             let picture = decoder.open(&frame)?;
             let good = picture.is_some_and(|picture| {

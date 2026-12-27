@@ -11,10 +11,11 @@ use windows::core::Error;
 
 use super::capture::{Capture, Handle, News, Shot, Source};
 use super::converter::{Converter, Plan, extent};
-use super::encoder::{Encoder, system_encoder};
+use super::encoder::{Compressor, system_encoder};
 use super::gpu::{Gpu, Size};
 use super::media::Media;
 use super::monitors;
+use super::pace::Pace;
 use super::picker;
 use crate::place::{self, Monitor};
 use crate::size;
@@ -134,6 +135,7 @@ pub fn present(
     if next.is_none() {
         return Ok(());
     }
+    let _pace = Pace::keep();
     let gpu = card().map_err(|e| end_of(&e))?;
     let mut stage = Stage::open(gpu, &source, line, &place)?;
     while let Some(turn) = next.take().or_else(|| outlet.turn()) {
@@ -176,9 +178,7 @@ struct Stage<'a> {
     /// Se ela já passou pelo conversor.
     is_drawn: bool,
     converter: Option<Converter>,
-    encoder: Option<Encoder>,
-    /// Se ainda vale tentar os codificadores da placa.
-    try_card: bool,
+    compressor: Compressor,
 }
 
 impl<'a> Stage<'a> {
@@ -194,8 +194,7 @@ impl<'a> Stage<'a> {
             shot: None,
             is_drawn: false,
             converter: None,
-            encoder: None,
-            try_card: true,
+            compressor: Compressor::default(),
         })
     }
 
@@ -263,17 +262,11 @@ impl<'a> Stage<'a> {
                 shot.at
             }
         };
-        let (encoder, is_new) = match &mut self.encoder {
-            Some(encoder) if encoder.size == plan.to => (encoder, false),
-            old => {
-                // O anterior sai antes: algumas placas só têm lugar para poucos.
-                *old = None;
-                let new = Encoder::open(&self.gpu, plan.to, turn.quality, &mut self.try_card)?;
-                (old.insert(new), true)
-            }
-        };
-        encoder.tune(turn.quality.bitrate);
-        let (key, bytes) = encoder.press(&self.gpu, converter.image(), turn.key || is_new)?;
+        let image = converter.image();
+        let (key, bytes) = self
+            .compressor
+            .press(&self.gpu, image, turn.quality, turn.key)?;
+        self.gpu.check()?;
         Ok(Coded {
             key,
             at,

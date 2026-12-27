@@ -251,7 +251,9 @@ impl Decoder {
             gpu.context
                 .CopySubresourceRegion(&target, 0, 0, 0, 0, &texture, index, None);
         }
-        Ok((gpu.map(&target)?, about.Height as usize))
+        let mapped = gpu.map(&target)?;
+        gpu.check()?;
+        Ok((mapped, about.Height as usize))
     }
 }
 
