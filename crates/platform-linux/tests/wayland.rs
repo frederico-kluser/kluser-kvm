@@ -11,19 +11,19 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use apoio::compositor::{Did, Kind, Stream};
-use apoio::desktop::{Answer, BOTH, Desktop, Heard, Script, shortcut};
-use apoio::logind::{Event, LEAVING, Logind};
-use apoio::pipe::Pipe;
+use apoio::desktop::{Answer, BOTH, Desktop, Heard, SHORTCUTS, Script, shortcut};
+use apoio::logind::{LEAVING, Logind};
+use apoio::processo::{Agent, controlling};
 use apoio::x::Server;
 use apoio::{A, B, F8, Local, Log, SHIFT, Seen, recorder, report, until, witness};
-use kkvm_guard::{ExitCause, Gate};
+use kkvm_ipc::{Event, Opening, Order, Rehearsal, Waiting};
 use kkvm_platform::{
     Availability, Backend, Cancel, Capture, CaptureOptions, DeviceError, Function, InjectError,
     Injector, KeyUsage, Limitation, Missing, Phase, Purpose, RepeatOwner, ScrollUnit, SessionKind,
     TapState,
 };
 use kkvm_platform_linux::detect::Environment;
-use kkvm_receiver::Status;
+use kkvm_session::Role;
 use kkvm_wire::StopReason;
 use x11rb::protocol::xproto::GrabStatus;
 
@@ -104,6 +104,7 @@ fn consultar_nao_abre_sessao_nem_pergunta() {
         let receive = diagnosis.check(Function::Receive);
         assert_eq!(receive.availability, Availability::NotRequested);
         assert_eq!(receive.backend, Some(Backend::Portal { version: 2 }));
+        assert_eq!(receive.limitations, [Limitation::LocalStateUnknown]);
         for function in [Function::Control, Function::Receive] {
             assert_eq!(diagnosis.request(function), diagnosis.check(function));
         }
@@ -347,6 +348,38 @@ fn tecla_de_saida_vale_antes_de_a_captura_ficar_ativa() {
         desktop.heard.until(&Heard::Disabled).0,
         [Heard::Released(Some(3)), Heard::Disabled]
     );
+}
+
+/// O processo só passa a consumir depois que o outro computador responde, e a pessoa não para o
+/// mouse para esperar.
+#[test]
+fn entrada_durante_a_espera_nao_encerra() {
+    let Some(desktop) = Desktop::start(Script::default()) else {
+        return;
+    };
+    let mut capture = desktop.platform().capture().unwrap();
+    let (tap, log) = recorder();
+    tap.refuse(true);
+    capture.start(CONTROL, tap.clone()).unwrap();
+    let stream = desktop.armed();
+    cross(&desktop, &stream, &log);
+    stream.motion(5.0, 0.0);
+    stream.notches(0, 120);
+    stream.key(KEY_A, true);
+    log.until(down(A));
+    until("tecla percebida", || !capture.is_neutral());
+    stream.key(KEY_A, false);
+    log.until(up(A));
+    until("tecla solta", || capture.is_neutral());
+    tap.refuse(false);
+    stream.motion(1.0, 0.0);
+    log.until(Seen::Motion(256, 0));
+    assert!(desktop.heard.rest().is_empty(), "nada foi devolvido");
+    // Quem consumia e parou de consumir não quer mais a entrada.
+    tap.refuse(true);
+    stream.motion(1.0, 0.0);
+    log.until(Seen::State(TapState::Disengaged));
+    desktop.heard.until(&Heard::Released(Some(1)));
 }
 
 #[test]
@@ -669,7 +702,6 @@ fn bloqueio_troca_e_suspensao_encerram_tudo() {
         logind.watched();
         let stream = desktop.armed();
         cross(&desktop, &stream, &log);
-        logind.emit(&desktop.runtime, Event::Harmless);
         stream.key(KEY_A, true);
         log.until(down(A));
         logind.emit(&desktop.runtime, event);
@@ -1026,15 +1058,10 @@ fn atalho_global_para_o_controle() {
         desktop.heard.rest(),
         [Heard::Session, Heard::Shortcut("F8".into())]
     );
-    let press = |member: &str| {
-        let details = std::collections::HashMap::<&str, zbus::wire::Variant<'_>>::new();
-        let body = (desktop.session(), "parar", 0u64, details);
-        desktop.signal("GlobalShortcuts", member, &body);
-    };
     let (sink, seen) = witness();
     watch.start(sink).unwrap();
-    press("Activated");
-    press("Deactivated");
+    desktop.shortcut(true);
+    desktop.shortcut(false);
     for phase in [Phase::Down, Phase::Up] {
         assert_eq!(
             seen.recv_timeout(apoio::PATIENCE),
@@ -1042,13 +1069,14 @@ fn atalho_global_para_o_controle() {
         );
     }
     watch.stop();
-    press("Activated");
+    desktop.shortcut(true);
     // Trocar a tecla nas configurações do sistema não atrapalha.
-    let changed = (desktop.session(), shortcut("parar", "Ctrl+Pausa"));
-    desktop.signal("GlobalShortcuts", "ShortcutsChanged", &changed);
+    desktop.signal(SHORTCUTS, "ShortcutsChanged", |session| {
+        (session, shortcut("parar", "Ctrl+Pausa"))
+    });
     let (sink, seen_again) = witness();
     watch.start(sink).unwrap();
-    press("Deactivated");
+    desktop.shortcut(false);
     until("sinais na ordem", || {
         seen_again.try_iter().last() == Some(Local::Key(F8, Phase::Up))
     });
@@ -1110,8 +1138,9 @@ fn perder_o_atalho_encerra_o_controle() {
         ("sessão fechada", |d| d.close_session()),
         ("portal caiu", |d| d.crash()),
         ("atalho sem tecla", |d| {
-            let changed = (d.session(), shortcut("parar", ""));
-            d.signal("GlobalShortcuts", "ShortcutsChanged", &changed);
+            d.signal(SHORTCUTS, "ShortcutsChanged", |session| {
+                (session, shortcut("parar", ""))
+            });
         }),
     ];
     for (name, end) in ends {
@@ -1157,7 +1186,32 @@ fn saida_e_rapida() {
     assert!(p99 < Duration::from_millis(50), "{p99:?}");
 }
 
-/// Dois desktops simulados fazendo o papel de dois computadores.
+/// O portal só responde por quem controla a borda, então o processo segue o caminho da janela: o
+/// ensaio da tecla fica com ela, e a captura espera a pessoa cruzar.
+fn session(near: &Desktop, far: &Desktop) -> (Agent, Agent, Stream) {
+    let mut stream = None;
+    let (a, b) = controlling(
+        near.platform(),
+        far.platform(),
+        |a| {
+            a.saw(&Event::Rehearsal(Rehearsal::InWindow));
+            a.order(Order::Prove);
+        },
+        |a| {
+            a.saw(&Event::Waiting(Waiting::Capture));
+            let armed = near.armed();
+            near.tell("Activated", Some(1));
+            armed.activate(1);
+            // O ponteiro continua andando enquanto o outro computador responde.
+            armed.motion(3.0, 0.0);
+            stream = Some(armed);
+        },
+    );
+    (a, b, stream.unwrap())
+}
+
+/// Dois desktops simulados fazendo o papel de dois computadores, com o processo de verdade em cada
+/// um.
 #[test]
 fn um_computador_controla_o_outro() {
     let (Some(near), Some(far)) = (
@@ -1166,16 +1220,7 @@ fn um_computador_controla_o_outro() {
     ) else {
         return;
     };
-    let (gate, reader) = Gate::new(F8);
-    gate.accept_proof();
-    assert!(gate.engage());
-    let mut capture = near.platform().capture().unwrap();
-    capture.start(CONTROL, gate.clone()).unwrap();
-    let mut pipe = Pipe::new(reader, injector(&far));
-    let stream = near.armed();
-    near.tell("Activated", Some(1));
-    stream.activate(1);
-
+    let (a, b, stream) = session(&near, &far);
     // Tecla morta e a letra que ela acentua: vão as teclas, e quem compõe é o outro computador.
     for code in [KEY_APOSTROPHE, KEY_A] {
         stream.key(code, true);
@@ -1186,14 +1231,12 @@ fn um_computador_controla_o_outro() {
     stream.button(BTN_LEFT, false);
     stream.notches(0, 120);
     stream.key(KEY_LEFTSHIFT, true);
-    until("tudo entregue", || {
-        pipe.pump();
-        pipe.receiver.held_count() == 1 && pipe.receiver.counters().edges == 8
-    });
     let (did, _) = far.did.until(&Did::Key(KEY_LEFTSHIFT, true));
     let did: Vec<_> = did
         .into_iter()
         .filter(|did| !matches!(did, Did::Frame(_) | Did::Start(..)))
+        // O movimento de antes do começo pode ou não ter chegado a tempo de contar.
+        .skip_while(|did| !matches!(did, Did::Key(..)))
         .collect();
     assert_eq!(
         did,
@@ -1211,17 +1254,75 @@ fn um_computador_controla_o_outro() {
     );
 
     stream.key(KEY_F8, true);
-    until("saída", || gate.exit_cause() == Some(ExitCause::ExitKey));
     near.heard.until(&Heard::Released(Some(1)));
-    until("nada mais retido", || gate.tail_finished());
-    pipe.pump();
-    pipe.receiver.close(StopReason::ControllerExit);
-    assert!(matches!(pipe.receiver.status(), Status::Closed(_)));
-    let (did, _) = far.did.until(&Did::Key(KEY_LEFTSHIFT, false));
+    let (did, _) = far.did.until(&Did::Gone);
+    assert!(did.contains(&Did::Key(KEY_LEFTSHIFT, false)), "{did:?}");
     assert!(
         !did.iter().any(|did| matches!(did, Did::Key(KEY_F8, _))),
         "a tecla de saída não sai deste computador: {did:?}"
     );
+    let (end_a, end_b) = (a.ended(), b.ended());
+    for (end, by_peer) in [(end_a, false), (end_b, true)] {
+        assert_eq!(end.reason, StopReason::ControllerExit);
+        assert_eq!((end.by_peer, end.device), (by_peer, None));
+        assert_eq!(end.tally.edges, 8);
+    }
+    assert_eq!((end_b.released, end_b.failed), (1, 0));
+    a.exits();
+    b.exits();
+}
+
+#[test]
+fn quem_recebe_para_pelo_atalho_global() {
+    let (Some(near), Some(far)) = (
+        Desktop::start(Script::default()),
+        Desktop::start(Script::default()),
+    ) else {
+        return;
+    };
+    let (a, b, stream) = session(&near, &far);
+    stream.key(KEY_A, true);
+    far.did.until(&Did::Key(KEY_A, true));
+    far.shortcut(true);
+    let (did, _) = far.did.until(&Did::Gone);
+    assert!(did.contains(&Did::Key(KEY_A, false)), "{did:?}");
+    near.heard.until(&Heard::Released(Some(1)));
+    for (end, by_peer) in [(a.ended(), true), (b.ended(), false)] {
+        assert_eq!(end.reason, StopReason::ReceiverStop);
+        assert_eq!(end.by_peer, by_peer);
+    }
+    a.exits();
+    b.exits();
+}
+
+/// O processo é quem diz que a parada ficou com o botão, e diz uma vez só.
+#[test]
+fn sem_atalho_a_parada_e_pelo_botao() {
+    let script = Script {
+        shortcuts: None,
+        ..Script::default()
+    };
+    let Some(desktop) = Desktop::start(script) else {
+        return;
+    };
+    let platform = desktop.platform();
+    assert_eq!(
+        platform.diagnosis().check(Function::Receive).limitations,
+        [Limitation::LocalStateUnknown, Limitation::StopByButton]
+    );
+    let (agent, _packets) = Agent::start(platform);
+    agent.order(Order::Open(Opening {
+        role: Role::Receiver,
+        generation: 1,
+        key: F8,
+    }));
+    assert_eq!(
+        agent.prepared(),
+        [Limitation::StopByButton, Limitation::LocalStateUnknown]
+    );
+    agent.order(Order::Stop(StopReason::ReceiverStop));
+    assert_eq!(agent.ended().device, None);
+    agent.exits();
 }
 
 const VICTIM: &str = "KKVM_TESTE_VITIMA";

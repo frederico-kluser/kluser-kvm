@@ -15,18 +15,19 @@ pub(crate) use watch::PortalWatch;
 
 use std::time::Duration;
 
-use kkvm_platform::{Availability, Backend, Capability, Function, Missing};
+use kkvm_platform::{Availability, Backend, Capability, Function, Limitation, Missing};
 
 use crate::detect::Environment;
 use crate::linux::{not_built, unavailable};
 use crate::worker::ask;
-use portal::{INPUT_CAPTURE, REMOTE_DESKTOP};
+use portal::{GLOBAL_SHORTCUTS, INPUT_CAPTURE, REMOTE_DESKTOP};
 
 /// O barramento pode precisar iniciar o portal.
 const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
-/// Quanto uma despedida pode demorar quando o portal não responde.
-const GOODBYE: Duration = Duration::from_millis(500);
+/// Quanto cada despedida pode demorar quando o portal não responde. Uma captura se despede duas
+/// vezes, e quem a encerra não pode ficar parado por meio segundo.
+const GOODBYE: Duration = Duration::from_millis(200);
 
 /// Situação de uma função. Só lê propriedades: nenhuma pergunta aparece para a pessoa.
 pub(crate) fn check(environment: &Environment, function: Function) -> Capability {
@@ -49,19 +50,26 @@ pub(crate) fn check(environment: &Environment, function: Function) -> Capability
         Function::ShareScreen | Function::Discover => return not_built(function),
     };
     let environment = environment.clone();
-    let offered = ask(ANSWER_LIMIT, move || async move {
+    let answer = ask(ANSWER_LIMIT, move || async move {
         let bus = portal::connect(&environment).await.ok()?;
-        Some(needs.offered(&bus).await)
+        let offered = needs.offered(&bus).await;
+        Some((offered, GLOBAL_SHORTCUTS.offered(&bus).await.is_ok()))
     });
-    match offered.unwrap_or(Err(Missing::PortalInterface)) {
-        Ok(version) => Capability {
-            function,
-            // Cada uso é uma permissão nova, então nunca há uma concessão guardada.
-            availability: Availability::NotRequested,
-            backend: Some(Backend::Portal { version }),
-            limitations: limitations.to_vec(),
-            help: Some(ready),
-        },
-        Err(reason) => unavailable(function, reason, missing),
+    let (offered, shortcuts) = answer.unwrap_or((Err(Missing::PortalInterface), false));
+    let version = match offered {
+        Ok(version) => version,
+        Err(reason) => return unavailable(function, reason, missing),
+    };
+    let mut limitations = limitations.to_vec();
+    if function == Function::Receive && !shortcuts {
+        limitations.push(Limitation::StopByButton);
+    }
+    Capability {
+        function,
+        // Cada uso é uma permissão nova, então nunca há uma concessão guardada.
+        availability: Availability::NotRequested,
+        backend: Some(Backend::Portal { version }),
+        limitations,
+        help: Some(ready),
     }
 }

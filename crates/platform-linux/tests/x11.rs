@@ -7,8 +7,11 @@
 
 mod apoio;
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use apoio::desktop::Bus;
+use apoio::logind::{LEAVING, Logind};
 use apoio::x::{App, CODE_A, CODE_B, CODE_F8, CODE_SHIFT, Got, HEIGHT, Hands, Server, WIDTH};
 use apoio::{A, B, F8, Local, PATIENCE, SHIFT, Seen, recorder, report, until, witness};
 use kkvm_guard::{Captured, ExitCause, Gate, GateReader, Mode, Rehearsal};
@@ -43,19 +46,19 @@ fn injector(server: &Server) -> Box<dyn Injector> {
     server.platform().injector(&Cancel::default()).unwrap()
 }
 
-/// Captura de controle já ativa, com a guarda de verdade.
-fn controlling(server: &Server) -> (Box<dyn Capture>, std::sync::Arc<Gate>, GateReader) {
+/// Captura de controle já ativa, com a guarda de verdade, na ordem em que o processo faz.
+fn controlling(server: &Server) -> (Box<dyn Capture>, Arc<Gate>, GateReader) {
     let (gate, mut reader) = Gate::new(F8);
     gate.accept_proof();
-    assert!(gate.engage());
     let mut capture = server.platform().capture().unwrap();
-    assert!(capture.is_neutral());
     capture.start(CONTROL, gate.clone()).unwrap();
     let mut engaged = false;
     until("captura ativa", || {
         reader.drain(&mut |c| engaged |= c == Captured::Engaged);
         engaged
     });
+    assert!(capture.is_neutral());
+    assert!(gate.engage());
     (capture, gate, reader)
 }
 
@@ -375,13 +378,59 @@ fn entrada_fabricada_nao_e_capturada() {
     assert_eq!(log.until(up(B)), [down(B), up(B)]);
 }
 
+/// O processo só passa a consumir depois que o outro computador responde, e a pessoa não para o
+/// mouse para esperar.
+#[test]
+fn entrada_durante_a_espera_nao_encerra_e_a_saida_ja_vale() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let (other, hands) = (server.client(), Hands::on(&server));
+    for leaving in [false, true] {
+        let (tap, log) = recorder();
+        tap.refuse(true);
+        let mut capture = server.platform().capture().unwrap();
+        capture.start(CONTROL, tap.clone()).unwrap();
+        log.engaged();
+        hands.motion(5, 5);
+        hands.button(1, true);
+        hands.button(1, false);
+        hands.tap(CODE_A);
+        log.until(up(A));
+        assert_eq!(other.try_keyboard(), GrabStatus::ALREADY_GRABBED);
+        if leaving {
+            hands.tap(CODE_F8);
+            assert_eq!(
+                log.until(up(F8)),
+                [down(F8), Seen::State(TapState::Disengaged), up(F8)]
+            );
+        } else {
+            tap.refuse(false);
+            hands.tap(CODE_A);
+            log.until(up(A));
+            assert_eq!(other.try_keyboard(), GrabStatus::ALREADY_GRABBED);
+            // Quem consumia e parou de consumir não quer mais a entrada.
+            tap.refuse(true);
+            hands.motion(1, 0);
+            log.until(Seen::State(TapState::Disengaged));
+        }
+        other.assert_free();
+    }
+}
+
 #[test]
 fn desistencia_da_guarda_devolve_o_uso_local() {
     let Some(server) = Server::start() else {
         return;
     };
     let (app, hands) = (App::on(&server), Hands::on(&server));
-    let (_capture, gate, _reader) = controlling(&server);
+    let (_capture, gate, mut reader) = controlling(&server);
+    hands.tap(CODE_A);
+    let mut keys = 0;
+    until("teclas consumidas", || {
+        reader.drain(&mut |c| keys += u32::from(matches!(c, Captured::Key { .. })));
+        keys == 2
+    });
     // Outra parte do programa encerra, e ninguém chega a chamar `release`.
     assert!(gate.disengage(ExitCause::Supervision));
     hands.motion(1, 0);
@@ -508,6 +557,58 @@ fn queda_do_servidor_encerra_sem_prender_ninguem() {
     capture.stop();
     watch.stop();
     drop(injector);
+}
+
+/// O servidor X11 é de verdade, e o logind é simulado.
+#[test]
+fn bloqueio_troca_e_suspensao_devolvem_o_teclado_e_encerram() {
+    for event in LEAVING {
+        let (Some(server), Some(bus)) = (Server::start(), Bus::start()) else {
+            return;
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let logind = Logind::start(&runtime, &bus.address, true, false);
+        let platform = kkvm_platform_linux::open(Environment {
+            system_bus: Some(bus.address.clone()),
+            ..server.environment()
+        });
+        let (tap, log) = recorder();
+        let mut capture = platform.capture().unwrap();
+        capture.start(CONTROL, tap).unwrap();
+        log.engaged();
+        logind.watched();
+        let mut watch = platform.local_watch().unwrap();
+        let (sink, seen) = witness();
+        watch.start(sink).unwrap();
+        logind.watched();
+
+        logind.emit(&runtime, event);
+        assert_eq!(log.lost(), DeviceError::SessionChanged, "{event:?}");
+        // Quem vai desbloquear a tela já tem o teclado quando o aviso chega.
+        server.client().assert_free();
+        assert_eq!(seen.recv_timeout(PATIENCE), Ok(Local::SessionChanged));
+        capture.stop();
+        watch.stop();
+        assert!(log.rest().is_empty() && seen.try_iter().next().is_none());
+    }
+}
+
+#[test]
+fn com_a_sessao_ja_bloqueada_o_teclado_volta_logo() {
+    let (Some(server), Some(bus)) = (Server::start(), Bus::start()) else {
+        return;
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _logind = Logind::start(&runtime, &bus.address, true, true);
+    let platform = kkvm_platform_linux::open(Environment {
+        system_bus: Some(bus.address.clone()),
+        ..server.environment()
+    });
+    let (tap, log) = recorder();
+    let mut capture = platform.capture().unwrap();
+    capture.start(CONTROL, tap).unwrap();
+    assert_eq!(log.lost(), DeviceError::SessionChanged);
+    server.client().assert_free();
 }
 
 #[test]
@@ -811,7 +912,7 @@ fn saida_e_rapida() {
 /// Quanto a guarda ocupa a thread que lê os eventos.
 #[test]
 fn guarda_nao_atrasa_a_captura() {
-    struct Timed(std::sync::Arc<Gate>, std::sync::Mutex<Vec<Duration>>);
+    struct Timed(Arc<Gate>, Mutex<Vec<Duration>>);
     impl Timed {
         fn time(&self, call: impl FnOnce(&Gate) -> Verdict) -> Verdict {
             let start = Instant::now();
@@ -848,7 +949,7 @@ fn guarda_nao_atrasa_a_captura() {
     let (gate, mut reader) = Gate::new(F8);
     gate.accept_proof();
     assert!(gate.engage());
-    let timed = std::sync::Arc::new(Timed(gate.clone(), Default::default()));
+    let timed = Arc::new(Timed(gate.clone(), Mutex::default()));
     let mut capture = server.platform().capture().unwrap();
     capture.start(CONTROL, timed.clone()).unwrap();
     let mut keys = 0;

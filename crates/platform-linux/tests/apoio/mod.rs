@@ -6,18 +6,16 @@ pub mod compositor;
 pub mod desktop;
 pub mod janela;
 pub mod logind;
-pub mod pipe;
+pub mod processo;
 pub mod x;
 
 use std::io::Write;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use kkvm_platform::{
-    DeviceError, InjectError, Injector, KeyUsage, LocalSink, Monitor, Phase, RepeatOwner,
-    ScrollUnit, Tap, TapState, Verdict,
-};
+use kkvm_platform::{DeviceError, KeyUsage, LocalSink, Phase, ScrollUnit, Tap, TapState, Verdict};
 
 pub const A: KeyUsage = KeyUsage::keyboard(0x04);
 pub const B: KeyUsage = KeyUsage::keyboard(0x05);
@@ -62,9 +60,10 @@ pub enum Seen {
     State(TapState),
 }
 
-/// Consome tudo e conta o que viu.
+/// Conta o que viu. Consome tudo, até ordem em contrário.
 pub struct Recorder {
     sender: Sender<Seen>,
+    refusing: AtomicBool,
     thread: std::sync::Mutex<Option<std::thread::ThreadId>>,
 }
 
@@ -74,18 +73,29 @@ pub fn recorder() -> (Arc<Recorder>, Log) {
     let (sender, receiver) = channel();
     let recorder = Recorder {
         sender,
+        refusing: AtomicBool::new(false),
         thread: Default::default(),
     };
     (Arc::new(recorder), Log(receiver))
 }
 
 impl Recorder {
+    /// Passa a recusar tudo, ou volta a consumir.
+    pub fn refuse(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
+    }
+
     fn note(&self, seen: Seen) -> Verdict {
         let here = std::thread::current().id();
         let first = *self.thread.lock().unwrap().get_or_insert(here);
         assert_eq!(first, here, "uma captura fala por uma única thread");
+        let verdict = if self.refusing.load(Ordering::SeqCst) {
+            Verdict::Pass
+        } else {
+            Verdict::Swallow
+        };
         let _ = self.sender.send(seen);
-        Verdict::Swallow
+        verdict
     }
 }
 
@@ -175,39 +185,6 @@ impl LocalSink for Witness {
     }
     fn session_changed(&self) {
         let _ = self.0.send(Local::SessionChanged);
-    }
-}
-
-/// O receptor pede um tipo concreto, e a plataforma entrega uma caixa.
-pub struct Boxed(pub Box<dyn Injector>);
-
-impl Injector for Boxed {
-    fn repeat(&self) -> RepeatOwner {
-        self.0.repeat()
-    }
-    fn key(&mut self, key: KeyUsage, phase: Phase, repeat: bool) -> Result<(), InjectError> {
-        self.0.key(key, phase, repeat)
-    }
-    fn button(&mut self, button: u8, phase: Phase) -> Result<(), InjectError> {
-        self.0.button(button, phase)
-    }
-    fn move_by(&mut self, dx: i64, dy: i64) -> Result<(), InjectError> {
-        self.0.move_by(dx, dy)
-    }
-    fn move_to(&mut self, monitor: u8, x: u32, y: u32) -> Result<(), InjectError> {
-        self.0.move_to(monitor, x, y)
-    }
-    fn scroll(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> Result<(), InjectError> {
-        self.0.scroll(dx, dy, unit)
-    }
-    fn flush(&mut self) -> Result<(), InjectError> {
-        self.0.flush()
-    }
-    fn held_locally(&mut self, key: KeyUsage) -> Option<bool> {
-        self.0.held_locally(key)
-    }
-    fn monitors(&mut self) -> Vec<Monitor> {
-        self.0.monitors()
     }
 }
 

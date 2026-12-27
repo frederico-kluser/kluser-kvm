@@ -14,7 +14,6 @@ const NAME: &str = "org.freedesktop.login1";
 const MANAGER: &str = "/org/freedesktop/login1";
 const USER: &str = "/org/freedesktop/login1/user/self";
 const SESSION: &str = "/org/freedesktop/login1/session/_32";
-const OTHER: &str = "/org/freedesktop/login1/session/_37";
 
 pub struct Logind {
     bus: Connection,
@@ -76,7 +75,6 @@ impl Logind {
         asked.expect("ninguém observa a sessão");
     }
 
-    /// Emite um dos acontecimentos de [`EVENTS`].
     pub fn emit(&self, runtime: &Runtime, event: Event) {
         let changed = |name: &'static str, value: bool| {
             let changed = HashMap::from([(name, Variant::Bool(value))]);
@@ -104,18 +102,6 @@ impl Logind {
                 }
                 Event::Sleep => {
                     self.send(MANAGER, OF_MANAGER, "PrepareForSleep", &(true,))
-                        .await;
-                }
-                Event::Harmless => {
-                    self.send(OTHER, OF_SESSION, "Lock", &()).await;
-                    self.send(SESSION, OF_SESSION, "Unlock", &()).await;
-                    let body = changed("LockedHint", false);
-                    self.send(SESSION, PROPERTIES, "PropertiesChanged", &body)
-                        .await;
-                    let body = changed("Active", false);
-                    self.send(OTHER, PROPERTIES, "PropertiesChanged", &body)
-                        .await;
-                    self.send(MANAGER, OF_MANAGER, "PrepareForSleep", &(false,))
                         .await;
                 }
             }
@@ -147,9 +133,7 @@ pub enum Event {
     Switched,
     /// O computador vai suspender.
     Sleep,
-    /// Coisas de outras sessões, ou que não tiram a sessão da pessoa.
-    Harmless,
 }
 
-/// Tudo o que encerra.
+/// Todos eles encerram.
 pub const LEAVING: [Event; 4] = [Event::Lock, Event::Locked, Event::Switched, Event::Sleep];

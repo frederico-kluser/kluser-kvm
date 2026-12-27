@@ -3,16 +3,20 @@
 use std::sync::Arc;
 
 use kkvm_input_map::{button, from_evdev};
-use kkvm_platform::{KeyUsage, Phase, ScrollUnit, Tap, TapState, Verdict};
+use kkvm_platform::{KeyUsage, Phase, ScrollUnit, Tap, TapState};
 
+use crate::consumption::Consumption;
 use crate::units::Fraction;
 
 const SUBPIXEL: f64 = kkvm_wire::SUBPIXEL as f64;
 
 /// Tradutor de uma captura. Lembra o que desceu: é assim que reconhece a repetição, que chega como
 /// uma nova descida, e sabe o que ainda falta soltar no fim.
+///
+/// Os métodos que entregam eventos devolvem verdadeiro quando é hora de devolver a entrada.
 pub struct Relay {
     tap: Arc<dyn Tap>,
+    consumption: Consumption,
     held: Vec<Held>,
     motion: [Fraction; 2],
     scroll: [Fraction; 2],
@@ -30,46 +34,47 @@ impl Relay {
     pub fn new(tap: Arc<dyn Tap>) -> Self {
         Self {
             tap,
+            consumption: Consumption::default(),
             held: Vec::new(),
             motion: Default::default(),
             scroll: Default::default(),
         }
     }
 
+    /// Se nada do que desceu aqui continua pressionado.
+    pub fn neutral(&self) -> bool {
+        self.held.is_empty()
+    }
+
     /// Tecla.
-    pub fn key(&mut self, code: u32, phase: Phase) -> Verdict {
+    pub fn key(&mut self, code: u32, phase: Phase) -> bool {
         let key = u16::try_from(code).ok().and_then(from_evdev);
         self.press(key.map_or(Held::Unmapped(code), Held::Key), phase)
     }
 
     /// Botão do mouse.
-    pub fn button(&mut self, code: u32, phase: Phase) -> Verdict {
+    pub fn button(&mut self, code: u32, phase: Phase) -> bool {
         let button = button::from_evdev(code);
         self.press(button.map_or(Held::Unmapped(code), Held::Button), phase)
     }
 
     /// Deslocamento em pixels lógicos.
-    pub fn motion(&mut self, dx: f32, dy: f32) -> Verdict {
+    pub fn motion(&mut self, dx: f32, dy: f32) -> bool {
         match take(&mut self.motion, dx, dy) {
-            (0, 0) => Verdict::Swallow,
-            (dx, dy) => self.tap.motion(dx, dy),
+            (0, 0) => false,
+            (dx, dy) => self.consumption.over(self.tap.motion(dx, dy)),
         }
     }
 
     /// Rolagem contínua em pixels lógicos. No compositor, positivo é para baixo.
-    pub fn scroll(&mut self, dx: f32, dy: f32) -> Verdict {
-        match take(&mut self.scroll, dx, -dy) {
-            (0, 0) => Verdict::Swallow,
-            (dx, dy) => self.tap.scroll(dx, dy, ScrollUnit::Subpixel),
-        }
+    pub fn scroll(&mut self, dx: f32, dy: f32) -> bool {
+        let (dx, dy) = take(&mut self.scroll, dx, -dy);
+        self.wheel(dx, dy, ScrollUnit::Subpixel)
     }
 
     /// Rolagem por entalhes de 120. No compositor, positivo é para baixo.
-    pub fn notches(&mut self, dx: i32, dy: i32) -> Verdict {
-        match (dx, dy.saturating_neg()) {
-            (0, 0) => Verdict::Swallow,
-            (dx, dy) => self.tap.scroll(dx, dy, ScrollUnit::Notch120),
-        }
+    pub fn notches(&mut self, dx: i32, dy: i32) -> bool {
+        self.wheel(dx, dy.saturating_neg(), ScrollUnit::Notch120)
     }
 
     /// Captura ativa.
@@ -96,19 +101,25 @@ impl Relay {
         }
     }
 
-    fn press(&mut self, what: Held, phase: Phase) -> Verdict {
+    fn wheel(&mut self, dx: i32, dy: i32, unit: ScrollUnit) -> bool {
+        (dx, dy) != (0, 0) && self.consumption.over(self.tap.scroll(dx, dy, unit))
+    }
+
+    fn press(&mut self, what: Held, phase: Phase) -> bool {
         let again = phase == Phase::Down && self.held.contains(&what);
         match phase {
             Phase::Down if !again => self.held.push(what),
             Phase::Down => {}
             Phase::Up => self.held.retain(|held| *held != what),
         }
-        match what {
+        let verdict = match what {
             Held::Key(key) => self.tap.key(key, phase, Some(again)),
             Held::Button(button) if !again => self.tap.button(button, phase),
             Held::Unmapped(_) if !again && phase == Phase::Down => self.tap.unmapped(),
-            _ => Verdict::Swallow,
-        }
+            _ => return false,
+        };
+        // A soltura de algo pressionado antes da captura é recusada sem que isso encerre nada.
+        phase == Phase::Down && self.consumption.over(verdict)
     }
 }
 
@@ -122,6 +133,8 @@ fn take(rest: &mut [Fraction; 2], dx: f32, dy: f32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use kkvm_platform::Verdict;
 
     use super::*;
 
@@ -144,16 +157,21 @@ mod tests {
         State(TapState),
     }
 
-    #[derive(Default)]
-    struct Log(Mutex<Vec<Seen>>);
+    struct Log {
+        seen: Mutex<Vec<Seen>>,
+        answer: Mutex<Verdict>,
+    }
 
     impl Log {
         fn note(&self, seen: Seen) -> Verdict {
-            self.0.lock().unwrap().push(seen);
-            Verdict::Swallow
+            self.seen.lock().unwrap().push(seen);
+            *self.answer.lock().unwrap()
+        }
+        fn answer(&self, verdict: Verdict) {
+            *self.answer.lock().unwrap() = verdict;
         }
         fn drain(&self) -> Vec<Seen> {
-            std::mem::take(&mut *self.0.lock().unwrap())
+            std::mem::take(&mut *self.seen.lock().unwrap())
         }
     }
 
@@ -179,8 +197,47 @@ mod tests {
     }
 
     fn relay() -> (Relay, Arc<Log>) {
-        let log = Arc::new(Log::default());
+        let log = Arc::new(Log {
+            seen: Mutex::default(),
+            answer: Mutex::new(Verdict::Swallow),
+        });
         (Relay::new(log.clone()), log)
+    }
+
+    #[test]
+    fn so_uma_recusa_depois_do_comeco_devolve_a_entrada() {
+        let (mut relay, log) = relay();
+        type Event = fn(&mut Relay) -> bool;
+        let events: [Event; 6] = [
+            |r| r.key(KEY_A, Phase::Down),
+            |r| r.button(BTN_LEFT, Phase::Down),
+            |r| r.key(UNKNOWN, Phase::Down),
+            |r| r.motion(1.0, 0.0),
+            |r| r.scroll(0.0, 1.0),
+            |r| r.notches(0, 120),
+        ];
+        let release = |relay: &mut Relay| {
+            relay.key(KEY_A, Phase::Up)
+                || relay.button(BTN_LEFT, Phase::Up)
+                || relay.key(UNKNOWN, Phase::Up)
+        };
+        log.answer(Verdict::Pass);
+        assert!(!events.iter().any(|event| event(&mut relay)));
+        assert!(!relay.neutral());
+        assert!(!release(&mut relay));
+        assert!(relay.neutral());
+        // Um evento sem efeito nem chega a quem usa, e não vale como resposta.
+        assert!(!relay.motion(0.0, 0.0) && !relay.notches(0, 0));
+
+        log.answer(Verdict::Swallow);
+        assert!(!relay.key(KEY_LEFTSHIFT, Phase::Down));
+        log.answer(Verdict::Pass);
+        assert!(!relay.key(KEY_LEFTSHIFT, Phase::Up));
+        for event in events {
+            assert!(event(&mut relay));
+            assert!(!release(&mut relay), "soltar não encerra");
+        }
+        assert!(!relay.motion(0.0, 0.0) && !relay.notches(0, 0));
     }
 
     #[test]

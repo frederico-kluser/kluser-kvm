@@ -8,6 +8,7 @@
 
 pub mod axes;
 pub mod barrier;
+pub mod consumption;
 pub mod detect;
 pub mod engage;
 pub mod pressed;

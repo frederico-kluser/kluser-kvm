@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ashpd::desktop::Session;
@@ -19,7 +20,6 @@ use futures_util::FutureExt;
 use kkvm_input_map::to_evdev;
 use kkvm_platform::{
     Capture, CaptureOptions, DeviceError, Function, Limitation, Phase, Purpose, Tap, TapState,
-    Verdict,
 };
 use reis::ei::button::ButtonState;
 use reis::ei::handshake::ContextType;
@@ -65,6 +65,8 @@ const PAIRING_LIMIT: Duration = Duration::from_secs(1);
 
 pub(crate) struct PortalCapture {
     environment: Environment,
+    /// Nada do que desceu durante a captura continua pressionado.
+    neutral: Arc<AtomicBool>,
     running: Option<Worker>,
 }
 
@@ -75,6 +77,7 @@ impl PortalCapture {
         }
         Ok(Self {
             environment: environment.clone(),
+            neutral: Arc::new(AtomicBool::new(true)),
             running: None,
         })
     }
@@ -88,8 +91,10 @@ impl Capture for PortalCapture {
         }
         let exit = to_evdev(options.exit_key).ok_or(DeviceError::Unsupported)?;
         let environment = self.environment.clone();
+        self.neutral = Arc::new(AtomicBool::new(true));
+        let neutral = Arc::clone(&self.neutral);
         let worker = Worker::spawn("kkvm-wayland-captura", move |quit| async move {
-            let job = run(&environment, exit.into(), Arc::clone(&tap), quit);
+            let job = run(&environment, exit.into(), Arc::clone(&tap), &neutral, quit);
             // Um portal fora do protocolo derruba a biblioteca. A conexão já caiu junto.
             if AssertUnwindSafe(job).catch_unwind().await.is_err() {
                 tap.state(TapState::Lost(DeviceError::Lost));
@@ -100,9 +105,9 @@ impl Capture for PortalCapture {
     }
 
     fn is_neutral(&mut self) -> bool {
-        // O Wayland não conta o que está pressionado, e isso é dito em `limitations`. O que já
-        // estava pressionado ao cruzar a borda continua sendo daqui.
-        true
+        // O que já estava pressionado ao cruzar a borda o compositor não conta, e isso é dito em
+        // `limitations`. Continua sendo daqui.
+        self.neutral.load(Ordering::Acquire)
     }
 
     fn release(&mut self) {
@@ -121,7 +126,13 @@ impl Capture for PortalCapture {
 }
 
 /// Uma captura, do pedido ao portal até a devolução.
-async fn run(environment: &Environment, exit: u32, tap: Arc<dyn Tap>, mut quit: Quit) {
+async fn run(
+    environment: &Environment,
+    exit: u32,
+    tap: Arc<dyn Tap>,
+    neutral: &AtomicBool,
+    mut quit: Quit,
+) {
     let mut relay = Relay::new(tap);
     let mut armed = None;
     // `None` quando quem encerra é quem usa a captura, que não precisa ser avisado.
@@ -133,7 +144,7 @@ async fn run(environment: &Environment, exit: u32, tap: Arc<dyn Tap>, mut quit: 
         }
         end = async {
             let armed = armed.insert(Armed::open(environment).await?);
-            armed.follow(&mut relay, exit).await
+            armed.follow(&mut relay, exit, neutral).await
         } => Some(match end {
             Ok(()) => TapState::Disengaged,
             Err(error) => TapState::Lost(error),
@@ -144,6 +155,7 @@ async fn run(environment: &Environment, exit: u32, tap: Arc<dyn Tap>, mut quit: 
         armed.release().await;
     }
     relay.finish(end);
+    neutral.store(true, Ordering::Release);
     if let Some(armed) = armed {
         armed.close().await;
     }
@@ -238,7 +250,12 @@ impl Armed {
     }
 
     /// Entrega a entrada até algo encerrar. `Ok` quando ela foi ou deve ser devolvida em ordem.
-    async fn follow(&mut self, relay: &mut Relay, exit: u32) -> Result<(), DeviceError> {
+    async fn follow(
+        &mut self,
+        relay: &mut Relay,
+        exit: u32,
+        neutral: &AtomicBool,
+    ) -> Result<(), DeviceError> {
         let mut engaged = false;
         let mut deadline = None;
         loop {
@@ -255,10 +272,12 @@ impl Armed {
                     return Err(DeviceError::Lost);
                 }
             };
-            if let Some(event) = input
-                && self.input(event, relay, engaged, exit)?
-            {
-                return Ok(());
+            if let Some(event) = input {
+                let over = self.input(event, relay, engaged, exit)?;
+                neutral.store(relay.neutral(), Ordering::Release);
+                if over {
+                    return Ok(());
+                }
             }
             if !engaged && self.engagement.complete() {
                 engaged = true;
@@ -300,17 +319,17 @@ impl Armed {
         engaged: bool,
         exit: u32,
     ) -> Result<bool, DeviceError> {
-        let mut leaving = false;
-        let verdict = match event {
+        // O compositor não aceita de volta um evento só, então a resposta vale para tudo.
+        Ok(match event {
             EiEvent::DeviceStartEmulating(start) => {
                 for (part, needs) in [(Part::Keyboard, KEYBOARD), (Part::Pointer, POINTER)] {
                     if does(&start.device, needs) {
                         self.engagement.started(part, start.sequence);
                     }
                 }
-                return Ok(false);
+                false
             }
-            EiEvent::DeviceStopEmulating(_) => return Ok(self.engagement.begun()),
+            EiEvent::DeviceStopEmulating(_) => self.engagement.begun(),
             EiEvent::SeatRemoved(_) => return Err(DeviceError::Lost),
             // Enquanto só armada, o compositor pode trocar um dispositivo à vontade.
             EiEvent::DeviceRemoved(_) | EiEvent::DevicePaused(_) if self.engagement.begun() => {
@@ -322,34 +341,26 @@ impl Armed {
                     KeyState::Released => Phase::Up,
                 };
                 // A tecla de saída vale desde que o compositor retém a entrada, mesmo que o aviso
-                // do portal ainda não tenha chegado.
-                leaving = key.key == exit && phase == Phase::Down;
-                if !engaged && !leaving {
-                    return Ok(false);
-                }
-                let verdict = relay.key(key.key, phase);
-                if phase == Phase::Up {
-                    return Ok(false);
-                }
-                verdict
+                // do portal ainda não tenha chegado, e seja qual for a resposta.
+                let leaving = key.key == exit && phase == Phase::Down;
+                let over = (engaged || leaving) && relay.key(key.key, phase);
+                over || leaving
             }
-            _ if !engaged => return Ok(false),
-            EiEvent::Button(button) => match button.state {
-                ButtonState::Press => relay.button(button.button, Phase::Down),
-                ButtonState::Released => {
-                    relay.button(button.button, Phase::Up);
-                    return Ok(false);
-                }
-            },
+            _ if !engaged => false,
+            EiEvent::Button(button) => relay.button(
+                button.button,
+                match button.state {
+                    ButtonState::Press => Phase::Down,
+                    ButtonState::Released => Phase::Up,
+                },
+            ),
             EiEvent::PointerMotion(motion) => relay.motion(motion.dx, motion.dy),
             EiEvent::ScrollDelta(scroll) => relay.scroll(scroll.dx, scroll.dy),
             EiEvent::ScrollDiscrete(scroll) => {
                 relay.notches(scroll.discrete_dx, scroll.discrete_dy)
             }
-            _ => return Ok(false),
-        };
-        // O compositor não aceita de volta um evento só: a primeira recusa devolve tudo.
-        Ok(leaving || verdict == Verdict::Pass)
+            _ => false,
+        })
     }
 
     /// Manda devolver a entrada, sem esperar resposta.

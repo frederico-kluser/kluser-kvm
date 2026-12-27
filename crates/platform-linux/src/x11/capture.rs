@@ -26,6 +26,7 @@ use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
 use super::devices::{Devices, Observer, Origin, Physical};
 use super::{Bell, Fault, Link, SHARED, wait};
+use crate::consumption::Consumption;
 use crate::session;
 use crate::worker::Worker;
 
@@ -89,6 +90,7 @@ impl Capture for X11Capture {
             observer,
             hold: Arc::clone(&hold),
             tap,
+            consumption: Consumption::default(),
             exit_key: options.exit_key,
             tail: options.purpose == Purpose::Control,
             bell: Arc::clone(&bell),
@@ -327,6 +329,7 @@ struct Session {
     observer: Observer,
     hold: Arc<Hold>,
     tap: Arc<dyn Tap>,
+    consumption: Consumption,
     exit_key: KeyUsage,
     /// Ainda falta liberar a tecla de saída depois de devolver o uso local.
     tail: bool,
@@ -384,9 +387,14 @@ impl Session {
             observer,
             hold,
             tap,
+            consumption,
             ..
         } = self;
-        observer.drain(&mut |event| physical(event, hold, &**tap))
+        observer.drain(&mut |event| {
+            if ends(event, hold.exit_code, &**tap, consumption) {
+                give_back(hold, &**tap);
+            }
+        })
     }
 
     /// Eventos que chegam por sermos donos dos grabs.
@@ -426,10 +434,9 @@ fn give_back(hold: &Hold, tap: &dyn Tap) {
     }
 }
 
-/// Entrega um evento físico e cumpre a resposta. O X11 não sabe devolver um evento só, então a
-/// primeira recusa do [`Tap`] devolve o uso local inteiro.
-fn physical(event: Physical, hold: &Hold, tap: &dyn Tap) {
-    let is_exit = matches!(event, Physical::Key { code, .. } if code == hold.exit_code);
+/// Entrega um evento físico. Verdadeiro quando ele devolve o uso local.
+fn ends(event: Physical, exit_code: u8, tap: &dyn Tap, consumption: &mut Consumption) -> bool {
+    let is_exit = matches!(event, Physical::Key { code, .. } if code == exit_code);
     let (verdict, released) = match event {
         Physical::Key {
             code,
@@ -455,7 +462,5 @@ fn physical(event: Physical, hold: &Hold, tap: &dyn Tap) {
         Physical::Scroll { dx, dy } => (tap.scroll(dx, dy, ScrollUnit::Notch120), false),
     };
     // A soltura de algo pressionado antes da captura é recusada sem que isso encerre nada.
-    if !released && (is_exit || verdict == Verdict::Pass) {
-        give_back(hold, tap);
-    }
+    !released && (is_exit || consumption.over(verdict))
 }

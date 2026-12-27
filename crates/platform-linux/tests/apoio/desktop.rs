@@ -31,6 +31,10 @@ use super::{PATIENCE, missing};
 const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 
+pub const CAPTURE: &str = "InputCapture";
+pub const REMOTE: &str = "RemoteDesktop";
+pub const SHORTCUTS: &str = "GlobalShortcuts";
+
 /// Teclado e ponteiro, na numeração dos portais.
 pub const BOTH: u32 = 3;
 
@@ -217,13 +221,15 @@ struct Desk {
     heard: Sender<(Instant, Heard)>,
     did: Sender<(Instant, Did)>,
     streams: Sender<Stream>,
-    client: Mutex<Option<Client>>,
+    clients: Mutex<Vec<Client>>,
 }
 
-/// Quem abriu a sessão atual.
+/// Quem abriu uma sessão.
 #[derive(Clone)]
 struct Client {
     name: OwnedUniqueName,
+    /// Portal que ele usa.
+    portal: &'static str,
     session: OwnedObjectPath,
     /// Já pediu o fluxo EIS.
     streaming: bool,
@@ -245,7 +251,7 @@ impl Desktop {
             heard,
             did,
             streams,
-            client: Mutex::default(),
+            clients: Mutex::default(),
         });
         let portal = runtime.block_on(open(&bus.address, &desk)).unwrap();
         Some(Self {
@@ -287,27 +293,22 @@ impl Desktop {
         self.stream()
     }
 
-    /// Manda um sinal do portal ao cliente, sobre a sessão dele.
-    pub fn signal(
+    /// Manda um sinal do portal `portal` ao último cliente dele. `body` recebe a sessão do cliente.
+    pub fn signal<B: serde::Serialize + DynamicType>(
         &self,
-        interface: &str,
+        portal: &str,
         member: &str,
-        body: &(impl serde::Serialize + DynamicType),
+        body: impl FnOnce(OwnedObjectPath) -> B,
     ) {
-        let client = self.desk.client.lock().unwrap().clone().unwrap();
-        let path = if member == "Closed" {
-            client.session.as_str()
-        } else {
-            PATH
-        };
-        let sent = self.portal.emit_signal(
-            Some(&client.name),
-            path,
-            format!("org.freedesktop.portal.{interface}"),
+        let client = self.desk.client(portal);
+        let interface = format!("org.freedesktop.portal.{portal}");
+        self.send(
+            &client.name,
+            PATH,
+            &interface,
             member,
-            body,
+            &body(client.session),
         );
-        self.runtime.block_on(sent).unwrap();
     }
 
     /// Sinal da captura, com ou sem número de ativação.
@@ -316,17 +317,37 @@ impl Desktop {
         if let Some(id) = id {
             details.insert("activation_id", id.into());
         }
-        self.signal("InputCapture", member, &(self.session(), details));
+        self.signal(CAPTURE, member, |session| (session, details));
     }
 
-    pub fn session(&self) -> OwnedObjectPath {
-        let client = self.desk.client.lock().unwrap();
-        client.as_ref().unwrap().session.clone()
+    /// Aperta ou solta o atalho global de quem o pediu.
+    pub fn shortcut(&self, down: bool) {
+        let member = if down { "Activated" } else { "Deactivated" };
+        self.signal(SHORTCUTS, member, |session| {
+            (session, "parar", 0u64, Results::new())
+        });
     }
 
-    /// O sistema encerra a sessão do cliente.
+    /// O sistema encerra a última sessão aberta.
     pub fn close_session(&self) {
-        self.signal("Session", "Closed", &(Results::new(),));
+        let client = self.desk.clients.lock().unwrap().last().unwrap().clone();
+        let interface = "org.freedesktop.portal.Session";
+        let body = (Results::new(),);
+        self.send(&client.name, &client.session, interface, "Closed", &body);
+    }
+
+    fn send(
+        &self,
+        to: &OwnedUniqueName,
+        path: &str,
+        interface: &str,
+        member: &str,
+        body: &(impl serde::Serialize + DynamicType),
+    ) {
+        let sent = self
+            .portal
+            .emit_signal(Some(to), path, interface, member, body);
+        self.runtime.block_on(sent).unwrap();
     }
 
     /// O processo do portal cai.
@@ -353,10 +374,12 @@ async fn open(address: &str, desk: &Arc<Desk>) -> zbus::Result<Connection> {
     tokio::spawn(async move {
         while let Some(change) = owners.next().await {
             let args = change.args().unwrap();
-            let client = watching.client.lock().unwrap().clone();
-            if args.new_owner().is_none()
-                && client.is_some_and(|client| args.name().as_str() == client.name.as_str())
-            {
+            let known = {
+                let clients = watching.clients.lock().unwrap();
+                let mut names = clients.iter().map(|client| client.name.as_str());
+                names.any(|name| name == args.name().as_str())
+            };
+            if known && args.new_owner().is_none() {
                 watching.hear(Heard::Left);
             }
         }
@@ -386,15 +409,25 @@ impl Desk {
         ObjectPath::try_from(path).unwrap().into()
     }
 
+    /// Último cliente de um portal.
+    fn client(&self, portal: &str) -> Client {
+        let clients = self.clients.lock().unwrap();
+        let mut last = clients.iter().rev();
+        let client = last.find(|client| client.portal == portal);
+        client.expect("ninguém abriu sessão").clone()
+    }
+
     async fn create(
         self: &Arc<Self>,
+        portal: &'static str,
         bus: &Connection,
         header: &Header<'_>,
         options: &Options,
     ) -> OwnedObjectPath {
         let session = Self::handle(header, options, "session");
-        *self.client.lock().unwrap() = Some(Client {
+        self.clients.lock().unwrap().push(Client {
             name: header.sender().unwrap().to_owned().into(),
+            portal,
             session: session.clone(),
             streaming: false,
         });
@@ -445,10 +478,10 @@ impl Desk {
 
     /// Recusa o que o portal de verdade recusa antes de o fluxo existir.
     fn streaming(&self) -> Result<(), PortalError> {
-        match &*self.client.lock().unwrap() {
-            Some(client) if client.streaming => Ok(()),
-            _ => Err(PortalError::Failed("o fluxo ainda não foi aberto".into())),
+        if self.client(CAPTURE).streaming {
+            return Ok(());
         }
+        Err(PortalError::Failed("o fluxo ainda não foi aberto".into()))
     }
 
     fn connect(&self) -> OwnedFd {
@@ -456,9 +489,7 @@ impl Desk {
         let (kinds, regions) = (self.script.kinds.clone(), self.script.regions.clone());
         let (streams, did) = (self.streams.clone(), self.did.clone());
         std::thread::spawn(move || serve(near, kinds, regions, streams, did));
-        if let Some(client) = &mut *self.client.lock().unwrap() {
-            client.streaming = true;
-        }
+        self.clients.lock().unwrap().last_mut().unwrap().streaming = true;
         std::os::fd::OwnedFd::from(far).into()
     }
 
@@ -526,7 +557,7 @@ impl Capture {
             Some(1),
             "a versão 2 tem outro caminho"
         );
-        let session = self.0.create(bus, &header, &options).await;
+        let session = self.0.create(CAPTURE, bus, &header, &options).await;
         self.0
             .hear(Heard::Asked(number(&options, "capabilities").unwrap()));
         self.0
@@ -546,7 +577,7 @@ impl Capture {
         #[zbus(connection)] bus: &Connection,
     ) -> Results<'static> {
         assert!(self.0.script.capture >= Some(2));
-        let session = self.0.create(bus, &header, &options).await;
+        let session = self.0.create(CAPTURE, bus, &header, &options).await;
         Results::from([("session_handle", session.into_inner().into())])
     }
 
@@ -658,7 +689,7 @@ impl Remote {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> Result<OwnedObjectPath, PortalError> {
-        let session = self.0.create(bus, &header, &options).await;
+        let session = self.0.create(REMOTE, bus, &header, &options).await;
         // Este portal manda o caminho como texto, e assim ficou por compatibilidade.
         let session = Variant::from(session.as_str().to_owned());
         let results = Results::from([("session_handle", session)]);
@@ -723,7 +754,7 @@ impl Shortcuts {
         if self.0.script.offered == 0 {
             return Err(PortalError::NotAllowed("An app id is required".into()));
         }
-        let session = self.0.create(bus, &header, &options).await;
+        let session = self.0.create(SHORTCUTS, bus, &header, &options).await;
         let session = Variant::from(session.as_str().to_owned());
         let results = Results::from([("session_handle", session)]);
         self.0.answer(bus, &header, &options, 0, results).await

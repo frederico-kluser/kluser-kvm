@@ -97,3 +97,53 @@ fn leaves(message: &Message, session: &str) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+    use zbus::wire::DynamicType;
+
+    use super::*;
+
+    const OURS: &str = "/org/freedesktop/login1/session/_32";
+    const OTHER: &str = "/org/freedesktop/login1/session/_37";
+
+    fn signal(path: &str, member: &str, body: &(impl Serialize + DynamicType)) -> Message {
+        let signal = Message::signal(path, "org.freedesktop.login1.Session", member);
+        signal.build(body).unwrap()
+    }
+
+    #[test]
+    fn so_a_propria_sessao_e_a_suspensao_contam() {
+        let changed = |path: &str, name: &str, value: bool| {
+            let changed = HashMap::from([(name, Variant::Bool(value))]);
+            let body = (
+                "org.freedesktop.login1.Session",
+                changed,
+                Vec::<&str>::new(),
+            );
+            signal(path, "PropertiesChanged", &body)
+        };
+        let sleep = |begins: bool| signal(MANAGER, "PrepareForSleep", &(begins,));
+        for message in [
+            signal(OURS, "Lock", &()),
+            changed(OURS, "LockedHint", true),
+            changed(OURS, "Active", false),
+            sleep(true),
+        ] {
+            assert!(leaves(&message, OURS), "{message:?}");
+        }
+        for message in [
+            signal(OTHER, "Lock", &()),
+            signal(OURS, "Unlock", &()),
+            changed(OTHER, "LockedHint", true),
+            changed(OTHER, "Active", false),
+            changed(OURS, "LockedHint", false),
+            changed(OURS, "Active", true),
+            changed(OURS, "IdleHint", true),
+            sleep(false),
+        ] {
+            assert!(!leaves(&message, OURS), "{message:?}");
+        }
+    }
+}

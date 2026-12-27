@@ -10,25 +10,38 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use apoio::janela::LabWindow;
-use apoio::pipe::Pipe;
-use apoio::x::{App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, Hands, Server};
+use apoio::processo::{Agent, controlling};
+use apoio::x::{App, CODE_A, CODE_F8, CODE_SHIFT, Client, Got, HEIGHT, Hands, Server, WIDTH};
 use apoio::{A, F8, SHIFT, recorder, report, until};
-use kkvm_guard::{ExitCause, Gate};
-use kkvm_platform::{Cancel, CaptureOptions, Phase, Purpose, ScrollUnit};
+use kkvm_ipc::{Event, Order, Rehearsal};
+use kkvm_platform::{Cancel, CaptureOptions, Held, Phase, Purpose, ScrollUnit};
 use kkvm_platform_linux::detect::Environment;
-use kkvm_receiver::Status;
 use kkvm_wire::StopReason;
 use x11rb::protocol::xproto::{ConnectionExt as _, GrabStatus, InputFocus};
 
+/// O processo de verdade em cada servidor, do ensaio da tecla de saída ao controle em curso.
+fn session(near: &Server, far: &Server) -> (Agent, Agent) {
+    let hands = Hands::on(near);
+    controlling(
+        near.platform(),
+        far.platform(),
+        |a| {
+            a.saw(&Event::Rehearsal(Rehearsal::Listening));
+            hands.tap(CODE_F8);
+        },
+        |_| {},
+    )
+}
+
 #[test]
 fn um_computador_controla_o_outro() {
-    let (Some(a), Some(b)) = (Server::start(), Server::start()) else {
+    let (Some(near), Some(far)) = (Server::start(), Server::start()) else {
         return;
     };
-    let window = LabWindow::open(&[("DISPLAY", &b.display)], &["--sem-moldura"]);
+    let window = LabWindow::open(&[("DISPLAY", &far.display)], &["--sem-moldura"]);
     window.until("pronta");
     // Sem gerenciador de janelas ninguém dá o foco, então o teste dá.
-    let desk = b.client();
+    let desk = far.client();
     until("foco na janela de ensaio", || {
         let windows = desk.windows();
         windows
@@ -40,37 +53,20 @@ fn um_computador_controla_o_outro() {
             })
     });
     window.until("foco 1");
+    Hands::on(&far).motion(-WIDTH, -HEIGHT);
+    until("ponteiro no canto", || desk.pointer() == (0, 0));
 
-    let (local, hands) = (App::on(&a), Hands::on(&a));
-    let (gate, reader) = Gate::new(F8);
-    gate.accept_proof();
-    assert!(gate.engage());
-    let mut capture = a.platform().capture().unwrap();
-    let options = CaptureOptions {
-        purpose: Purpose::Control,
-        exit_key: F8,
-    };
-    capture.start(options, gate.clone()).unwrap();
-    let mut injector = b.platform().injector(&Cancel::default()).unwrap();
-    injector.monitors();
-    injector.move_to(0, 0, 0).unwrap();
-    let mut pipe = Pipe::new(reader, injector);
-    until("cursor local escondido e preso", || {
-        local.client.try_keyboard() == GrabStatus::ALREADY_GRABBED
-    });
+    let (local, hands) = (App::on(&near), Hands::on(&near));
+    let (a, b) = session(&near, &far);
+    assert_eq!(local.client.try_keyboard(), GrabStatus::ALREADY_GRABBED);
     local.received();
 
     hands.motion(40, 30);
     hands.press(CODE_SHIFT);
-    hands.press(CODE_A);
-    hands.release(CODE_A);
+    hands.tap(CODE_A);
     hands.release(CODE_SHIFT);
     hands.button(3, true);
     hands.button(3, false);
-    until("ponteiro do outro computador", || {
-        pipe.pump();
-        desk.pointer() == (40, 30) && pipe.receiver.counters().edges == 6
-    });
     let seen = window.until("botao Right sobe");
     for line in [
         "tecla ShiftLeft desce 0",
@@ -85,6 +81,7 @@ fn um_computador_controla_o_outro() {
             "faltou {line:?} em {seen:?}"
         );
     }
+    assert_eq!(desk.pointer(), (40, 30));
     assert!(
         local.received().is_empty(),
         "nada disso apareceu em quem controla"
@@ -92,24 +89,57 @@ fn um_computador_controla_o_outro() {
 
     // Uma tecla mantida repete no destino, e a saída a solta.
     hands.press(CODE_A);
-    until("tecla mantida", || {
-        pipe.pump();
-        pipe.receiver.held_count() == 1
-    });
     window.until("tecla KeyA desce 1");
     hands.press(CODE_F8);
-    until("saída", || gate.exit_cause() == Some(ExitCause::ExitKey));
-    pipe.receiver.close(StopReason::ControllerExit);
-    assert!(matches!(pipe.receiver.status(), Status::Closed(_)));
     window.until("tecla KeyA sobe");
-    assert!(!desk.key_down(CODE_A));
     until("uso local de volta", || {
         local.client.try_keyboard() == GrabStatus::SUCCESS
     });
     local.client.ungrab();
+    let (end_a, end_b) = (a.ended(), b.ended());
+    for (end, by_peer) in [(end_a, false), (end_b, true)] {
+        assert_eq!(end.reason, StopReason::ControllerExit);
+        assert_eq!((end.by_peer, end.device), (by_peer, None));
+        assert_eq!(end.tally.edges, 7);
+    }
+    assert_eq!((end_b.released, end_b.kept, end_b.failed), (1, 0, 0));
+    assert!(!desk.key_down(CODE_A));
     hands.release(CODE_A);
     hands.release(CODE_F8);
-    capture.stop();
+    a.exits();
+    b.exits();
+}
+
+/// Quem está na frente do computador controlado para com a mesma tecla, ou ao disputar uma tecla
+/// que o outro mantém pressionada.
+#[test]
+fn quem_recebe_encerra_pelo_proprio_teclado() {
+    for (code, reason, released) in [
+        (CODE_F8, StopReason::ReceiverStop, 1),
+        // A tecla já é da pessoa daqui, então não há o que soltar.
+        (CODE_A, StopReason::LocalConflict, 0),
+    ] {
+        let (Some(near), Some(far)) = (Server::start(), Server::start()) else {
+            return;
+        };
+        let (desk, hands) = (far.client(), Hands::on(&near));
+        let (a, b) = session(&near, &far);
+        hands.press(CODE_A);
+        until("tecla mantida", || desk.key_down(CODE_A));
+        let own = Hands::on(&far);
+        own.press(code);
+        let (end_a, end_b) = (a.ended(), b.ended());
+        assert_eq!((end_a.reason, end_a.by_peer), (reason, true));
+        assert_eq!((end_b.reason, end_b.by_peer), (reason, false));
+        assert_eq!((end_b.released, end_b.failed), (released, 0));
+        hands.release(CODE_A);
+        a.exits();
+        near.client().assert_free();
+        b.exits();
+        assert_eq!(desk.key_down(CODE_A), code == CODE_A, "{reason:?}");
+        own.release(code);
+        assert!(!desk.key_down(CODE_A), "nenhuma tecla sobra");
+    }
 }
 
 #[test]
@@ -215,20 +245,18 @@ fn morte_do_processo_devolve_o_uso_local_e_deixa_teclas_orfas() {
     let spent = (0..5)
         .map(|_| {
             let spent = kill_victim(&server.display, &app.client);
-            // O servidor não solta o que o XTEST pressionou: quem cuida disso é outro processo,
-            // pelo próprio contrato.
+            // O servidor não solta o que o XTEST pressionou. Quem cuida disso é um processo novo,
+            // com o diário que o painel guardou.
             assert!(app.client.key_down(CODE_A) && app.client.key_down(CODE_SHIFT));
             assert_eq!(app.client.buttons(), 1);
-            let mut nurse = server.platform().injector(&Cancel::default()).unwrap();
-            nurse.key(A, Phase::Up, false).unwrap();
-            nurse.key(SHIFT, Phase::Up, false).unwrap();
-            nurse.button(1, Phase::Up).unwrap();
-            nurse.flush().unwrap();
-            until("teclas órfãs soltas", || {
-                !app.client.key_down(CODE_A)
-                    && !app.client.key_down(CODE_SHIFT)
-                    && app.client.buttons() == 0
-            });
+            let (nurse, _packets) = Agent::start(server.platform());
+            let held = vec![Held::Key(A), Held::Key(SHIFT), Held::Button(1)];
+            nurse.order(Order::Release(held));
+            let end = nurse.ended();
+            assert_eq!((end.released, end.kept, end.failed), (3, 0, 0));
+            nurse.exits();
+            assert!(!app.client.key_down(CODE_A) && !app.client.key_down(CODE_SHIFT));
+            assert_eq!(app.client.buttons(), 0);
             spent
         })
         .collect();
