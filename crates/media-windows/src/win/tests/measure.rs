@@ -174,6 +174,64 @@ fn abrir_e_fechar_o_seletor_consulta_dos_formatos() {
     assert!(after.handles <= before.handles + 5);
 }
 
+/// Verificar separadamente a criação e a solicitação de uma escolha.
+#[test]
+fn abrir_e_fechar_o_seletor_na_mesma_janela() {
+    use crate::win::picker::Owner;
+    let Some(_turn) = screen() else { return };
+    let _apartment = crate::win::library::Apartment::enter().unwrap();
+    let canvas = Canvas::open(
+        "Ensaio das sobras",
+        Area {
+            x: 60,
+            y: 80,
+            width: 640,
+            height: 360,
+        },
+    );
+    for _ in 0..5 {
+        drop(Owner::new().unwrap());
+    }
+    let first = Usage::now();
+    for _ in 0..20 {
+        drop(Owner::new().unwrap());
+    }
+    let last = Usage::now();
+    report(format_args!(
+        "dona e seletor sem pedido, handles depois de 5 e 25: {} e {}",
+        first.handles, last.handles
+    ));
+    let owner = Owner::new().unwrap();
+    let once = |_| {
+        canvas.come_forward();
+        let close = spawn(|| {
+            eventually("seletor aberto", || !frames().is_empty());
+            for window in frames() {
+                // SAFETY: só põe a mensagem de fechar.
+                unsafe {
+                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                    PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+                }
+            }
+        });
+        let answer = owner.ask(&crate::win::share::Line::default());
+        assert!(matches!(answer, Err(kkvm_media::End::Cancelled)));
+        close.join().unwrap();
+        eventually("seletor fechado", || frames().is_empty());
+    };
+    (0..5).for_each(once);
+    sleep(Duration::from_millis(1500));
+    let before = Usage::now();
+    (0..20).for_each(once);
+    sleep(Duration::from_millis(1500));
+    let after = Usage::now();
+    report(format_args!(
+        "mesma dona, handles depois de 5 e 25: {} e {}",
+        before.handles, after.handles
+    ));
+}
+
 /// O mesmo com o seletor, que é outro programa.
 #[test]
 fn abrir_e_fechar_o_seletor_nao_deixa_nada() {

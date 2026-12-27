@@ -59,8 +59,9 @@ pub fn wake(owner: HWND) {
 }
 
 /// Janela-dona do seletor.
-struct Owner {
+pub(super) struct Owner {
     window: HWND,
+    picker: GraphicsCapturePicker,
 }
 
 /// Um seletor pedido ao sistema.
@@ -74,9 +75,10 @@ struct Open {
 }
 
 impl Owner {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         static CLASS: Once = Once::new();
         let class = w!("KluserKvmSeletor");
+        let picker = GraphicsCapturePicker::new()?;
         // SAFETY: a classe e a janela são deste módulo, com textos que vivem até o fim das chamadas.
         unsafe {
             let module = GetModuleHandleW(None)?.into();
@@ -103,12 +105,17 @@ impl Owner {
                 None,
             )?;
             SetTimer(Some(window), 1, AGAIN_MS, None);
-            Ok(Self { window })
+            let owner = Self { window, picker };
+            owner
+                .picker
+                .cast::<IInitializeWithWindow>()?
+                .Initialize(window)?;
+            Ok(owner)
         }
     }
 
     /// Atende a janela até a pessoa responder ou alguém mandar parar.
-    fn ask(&self, line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
+    pub(super) fn ask(&self, line: &Line) -> std::result::Result<GraphicsCaptureItem, End> {
         let (tell, answers) = channel();
         let mut open: Option<Open> = None;
         let mut stopping: Option<Instant> = None;
@@ -167,16 +174,9 @@ impl Owner {
         &self,
         tell: Sender<Result<GraphicsCaptureItem>>,
     ) -> Result<IAsyncOperation<GraphicsCaptureItem>> {
-        let picker = GraphicsCapturePicker::new()?;
-        // SAFETY: a janela é desta thread e vive mais que o seletor.
-        unsafe {
-            picker
-                .cast::<IInitializeWithWindow>()?
-                .Initialize(self.window)
-        }?;
         // Um número, porque o tipo não muda de thread.
         let window = self.window.0 as isize;
-        let asked = picker.PickSingleItemAsync()?;
+        let asked = self.picker.PickSingleItemAsync()?;
         asked.when(move |answer| {
             let _ = tell.send(answer);
             wake(HWND(window as *mut _));
