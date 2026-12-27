@@ -594,8 +594,13 @@ fn recusa_no_meio_limpa_so_o_que_foi_aplicado() {
     assert_eq!(session.receiver.status(), closed);
     assert_eq!(session.press(A), Err(StopReason::InjectionLost));
     assert_eq!(pressed(), [0u32; 0]);
+    // O sistema recusou C na descida e na soltura. Só ela continua registrada, e nada é solto duas vezes.
     let again = session.receiver.close(StopReason::ReceiverStop);
-    assert_eq!(again, Released::default(), "nada é solto duas vezes");
+    let only_c = Released {
+        failed: 1,
+        ..Released::default()
+    };
+    assert_eq!(again, only_c);
     stage.witness.expect(&[
         (WM_KEYDOWN, VK_A),
         (WM_KEYDOWN, VK_B),

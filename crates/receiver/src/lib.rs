@@ -296,36 +296,31 @@ impl<I: Injector> Receiver<I> {
             self.status = Status::Closed(reason);
         }
         self.repeating = None;
-        let (mut done, mut stuck) = (HeldSet::default(), HeldSet::default());
+        let mut done = HeldSet::default();
         let mut kept = 0;
-        while let Some(held) = self.held.pop() {
+        for held in self.held.clone().newest_first() {
             // Outra pessoa pode estar segurando a mesma tecla no teclado físico.
             if let Held::Key(key) = held
                 && self.injector.held_locally(key) == Some(true)
             {
+                self.held.remove(held);
                 kept += 1;
-                continue;
+            } else if self.injector.hold(held, Phase::Up).is_ok() {
+                done.insert(held);
             }
-            let pile = match self.injector.hold(held, Phase::Up) {
-                Ok(()) => &mut done,
-                Err(_) => &mut stuck,
-            };
-            pile.insert(held);
         }
+        // Sem a confirmação do lote, nada garante que as solturas chegaram.
         if done.len() > 0 && self.injector.flush().is_err() {
-            // Nada garante que as solturas chegaram.
-            while let Some(held) = done.pop() {
-                stuck.insert(held);
-            }
+            done = HeldSet::default();
+        }
+        for held in done.newest_first() {
+            self.held.remove(held);
         }
         let released = Released {
             released: done.len() as u32,
             kept,
-            failed: stuck.len() as u32,
+            failed: self.held.len() as u32,
         };
-        while let Some(held) = stuck.pop() {
-            self.held.insert(held);
-        }
         self.released.released += released.released;
         self.released.kept += released.kept;
         self.released.failed = released.failed;
