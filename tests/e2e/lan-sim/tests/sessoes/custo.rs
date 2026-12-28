@@ -6,12 +6,17 @@ use kkvm_lan_sim::{FromHands, FromWindow, Sample, ToHands, ToWindow, hear, say};
 
 use super::{EXIT, Hands, PATIENCE, Side, find_by_address, pair};
 
-fn panel(side: &mut Side) -> Sample {
-    say(&mut side.asks, &ToWindow::Measure).expect("pedido ao painel");
-    let Some(FromWindow::Usage(usage)) = hear(&mut side.answers).expect("painel") else {
-        panic!("falta a medida do painel");
-    };
-    usage
+/// Peça a medida aos dois painéis antes de aguardar qualquer
+/// resposta. Assim uma parada no primeiro não esconde a causa no segundo.
+fn panels(a: &mut Side, b: &mut Side) -> [Sample; 2] {
+    for side in [&mut *a, &mut *b] {
+        say(&mut side.asks, &ToWindow::Measure).expect("pedido ao painel");
+    }
+    let replies = [a, b].map(|side| hear(&mut side.answers));
+    replies.map(|reply| match reply.expect("painel") {
+        Some(FromWindow::Usage(usage)) => usage,
+        _ => panic!("falta a medida do painel"),
+    })
 }
 
 #[track_caller]
@@ -122,13 +127,10 @@ fn run(trials: u32, warmup: u32, measured: u32) {
 
         // A janela da bancada normalmente avança a cada 4 ms. Antes do
         // aquecimento, tiramos as duas desse modo de operação acelerado.
-        panel(&mut a);
-        panel(&mut b);
+        panels(&mut a, &mut b);
         let mut read = || {
-            [
-                [panel(&mut a), agent(&here)],
-                [panel(&mut b), agent(&there)],
-            ]
+            let [first, second] = panels(&mut a, &mut b);
+            [[first, agent(&here)], [second, agent(&there)]]
         };
         sleep(Duration::from_secs(warmup.into()));
         let start = read();
