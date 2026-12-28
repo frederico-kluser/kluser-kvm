@@ -44,6 +44,11 @@ impl Launcher for Installed {
             .stdin(Stdio::piped())
             .stdout(output)
             .stderr(Stdio::null());
+        if self.0.file_stem().is_some_and(|s| s == "lan-sim-agente")
+            && std::env::var_os("KKVM_PROVA_PULSOS").is_some()
+        {
+            command.stderr(Stdio::inherit());
+        }
         #[cfg(windows)]
         {
             /// Sem janela de console.
