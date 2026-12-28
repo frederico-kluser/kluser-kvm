@@ -31,6 +31,14 @@ dados necessários à operação solicitada.
 Não há telemetria, envio automático de falhas nem verificação de atualização em segundo plano.
 Antes de compartilhar um diagnóstico, a pessoa pode ler todo o texto.
 
+## Cadastro manual
+
+Somente **Copiar chave pública** envia para a área de transferência os 32 bytes
+da chave pública desta instalação, em hexadecimal. O sistema pode preservar a
+cópia no histórico da área de transferência. Ela identifica o computador. A pessoa
+decide se vai entregá-la a quem administra o sinalizador. A chave privada nunca
+é copiada. O diagnóstico não inclui nenhuma dessas chaves.
+
 ## Proibido em qualquer caso
 
 - capturar entrada ou tela fora de uma sessão que a pessoa iniciou;

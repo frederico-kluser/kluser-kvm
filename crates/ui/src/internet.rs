@@ -1,5 +1,8 @@
 //! A tela só pede o código depois de o servidor escolhido responder. Os dados do formulário
 //! nunca vão para as preferências nem para o diagnóstico.
+use std::time::{Duration, Instant};
+
+use data_encoding::HEXLOWER;
 use egui::{RichText, TextEdit, Ui};
 use kkvm_engine::{
     AccessStage, Command, GateProfile, OnlineView, Reach, ReasonCookie, ServerProfile, Snapshot,
@@ -14,6 +17,7 @@ pub(crate) struct Form {
     address: String,
     error: Option<String>,
     code: Zeroizing<String>,
+    copied: Option<Instant>,
     relay_only: bool,
     video: bool,
 }
@@ -23,7 +27,7 @@ impl Screens {
         let settled = self.is_settled(ui.ctx());
         let form = &mut self.internet;
         let Some(online) = &view.online else {
-            form.enter(ui, asks, settled);
+            form.enter(ui, view, asks, settled);
             return;
         };
         let exit = beside(
@@ -55,7 +59,7 @@ impl Form {
         self.code = Zeroizing::default();
     }
 
-    fn enter(&mut self, ui: &mut Ui, asks: &mut Asks, settled: bool) {
+    fn enter(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks, settled: bool) {
         parts::heading(
             ui,
             "Conectar pela internet",
@@ -99,6 +103,25 @@ impl Form {
                 }
                 Err(error) => self.error = Some(error.to_string()),
             }
+        }
+        parts::section(ui, "Cadastro no servidor");
+        weak(
+            ui,
+            "Envie a chave pública deste computador apenas a quem administra o servidor. Ela identifica esta instalação.",
+        );
+        if view.me.ephemeral {
+            weak(ui, "Esta chave é temporária e muda ao reabrir o programa.");
+        }
+        if button(ui, Look::Plain, settled, "Copiar chave pública") {
+            ui.ctx().copy_text(HEXLOWER.encode(&view.me.public_key));
+            self.copied = Some(Instant::now());
+        }
+        if let Some(left) = self
+            .copied
+            .and_then(|at| Duration::from_secs(3).checked_sub(at.elapsed()))
+        {
+            weak(ui, "Chave pública copiada.");
+            ui.ctx().request_repaint_after(left);
         }
     }
 
