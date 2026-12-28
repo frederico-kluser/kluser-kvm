@@ -1,8 +1,8 @@
 //! B5. O mesmo relógio marca os pixels da fonte sintética e a leitura de Screen.
 //! Não altera o protocolo da sessão e não tem acesso a uma tela da máquina.
-use std::io::Read;
+use std::io::Write;
+use std::ops::Range;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -43,7 +43,10 @@ fn gerar_fonte() {
     let moving = std::env::var("KKVM_MOVIMENTO").unwrap() == "true";
     gst::init().unwrap();
     let name = format!("kkvm-numbered-{trial}");
-    let index = AtomicU32::new(0);
+    // Guarde só os instantes marcados, para contar a oferta na mesma janela
+    // em que o outro processo mede a chegada dos quadros.
+    let marks = Arc::new(Mutex::new(Vec::new()));
+    let offered = marks.clone();
     let pipeline = gst::parse::launch(&format!(
             r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name={name},media.class=Video/Source,media.role=Screen""#
         )).unwrap().downcast::<gst::Pipeline>().unwrap();
@@ -64,14 +67,26 @@ fn gerar_fonte() {
         }
         // A origem é comum aos processos, renovada a cada repetição.
         let mark = (clock::now().saturating_sub(epoch) / 1_000) as u32;
-        let motion = moving.then(|| index.fetch_add(1, Ordering::Relaxed));
+        let motion = {
+            let mut marks = offered.lock().unwrap();
+            let index = marks.len() as u32;
+            marks.push(mark);
+            moving.then_some(index)
+        };
         paint_full(frame.as_mut_slice(), mark, motion);
         gst::PadProbeReturn::Ok
     })
     .unwrap();
     pipeline.set_state(gst::State::Playing).unwrap();
-    let mut byte = [0];
-    assert_eq!(std::io::stdin().read(&mut byte).unwrap(), 0);
+    let interval = std::io::read_to_string(std::io::stdin()).unwrap();
+    // Um canal fechado sem intervalo indica que o processo da bancada saiu.
+    if let Some((from, to)) = interval.trim().split_once(' ') {
+        let range = from.parse::<u32>().unwrap()..to.parse().unwrap();
+        let marks = marks.lock().unwrap();
+        let count = marks.iter().filter(|&t| range.contains(t)).count();
+        eprintln!("Quadros oferecidos pela fonte no intervalo útil {count}");
+        assert_ne!(count, 0, "fonte parada");
+    }
     // Não espere o destrutor do pipeline se o leitor já saiu.
     std::process::exit(0)
 }
@@ -86,7 +101,7 @@ impl Source {
     fn start(trial: u32, moving: bool) -> Self {
         let origin = Instant::now();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "perfil::gerar_fonte"])
+            .args(["--ignored", "--nocapture", "--exact", "perfil::gerar_fonte"])
             .env("KKVM_REPETICAO", trial.to_string())
             .env("KKVM_ORIGEM", clock::from_instant(origin).to_string())
             .env("KKVM_MOVIMENTO", moving.to_string())
@@ -101,12 +116,19 @@ impl Source {
         }
     }
 
-    fn finish(mut self) {
+    fn finish(mut self, interval: Range<Instant>) {
         assert!(
             self.child.try_wait().unwrap().is_none(),
             "a fonte parou antes da sessão"
         );
-        drop(self.child.stdin.take());
+        let micros = |at: Instant| (at - self.origin).as_micros();
+        writeln!(
+            self.child.stdin.take().unwrap(),
+            "{} {}",
+            micros(interval.start),
+            micros(interval.end)
+        )
+        .unwrap();
         let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -159,9 +181,18 @@ struct Measurements {
     skipped: usize,
 }
 
+fn interval(seconds: u32) -> Range<Instant> {
+    let start = Instant::now();
+    start..start + Duration::from_secs(seconds.into())
+}
+
 impl Measurements {
-    fn measure(&mut self, pair: &Pair, source: Option<&Source>, seconds: u32) {
-        let start = Instant::now();
+    fn measure(
+        &mut self,
+        pair: &Pair,
+        source: Option<&Source>,
+        Range { start, end }: Range<Instant>,
+    ) {
         let mut next = start;
         let mut frame = pair
             .screen
@@ -172,7 +203,6 @@ impl Measurements {
         let mut previous = None;
         let mut pending = None;
         let mut edges = Vec::new();
-        let end = start + Duration::from_secs(seconds.into());
         while Instant::now() < end || pending.is_some() {
             pair.active();
             let now = Instant::now();
@@ -191,7 +221,11 @@ impl Measurements {
                     pending = None;
                 }
             }
-            if let Some(screen) = &pair.screen {
+            // Uma soltura pendente pode terminar depois do intervalo. Os
+            // quadros seguintes já ficam fora da contagem da fonte.
+            if now < end
+                && let Some(screen) = &pair.screen
+            {
                 let (id, picture) = screen.latest().expect("imagem");
                 if id != frame {
                     let source = source.expect("uma imagem exige uma fonte");
@@ -276,22 +310,23 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
             let panel = render
                 .then(|| super::superficie::Panel::start(&pair, source.as_ref().map(|s| s.origin)));
             let mut discarded = Measurements::default();
-            discarded.measure(&pair, source.as_ref(), warmup);
+            discarded.measure(&pair, source.as_ref(), interval(warmup));
             report.discarded += (discarded.pictures.len() + discarded.keys.len()) as u64;
             let samples = if video { &mut on } else { &mut off };
             let before = samples.keys.len();
             let frames = samples.pictures.len();
-            let start = Instant::now();
-            samples.measure(&pair, source.as_ref(), seconds);
+            let measured = interval(seconds);
+            samples.measure(&pair, source.as_ref(), measured.clone());
             if let Some(panel) = panel {
                 let count = surface.len();
-                report.discarded += panel.finish(&pair, start, &mut surface, &mut samples.panel);
+                report.discarded +=
+                    panel.finish(&pair, measured.clone(), &mut surface, &mut samples.panel);
                 assert_eq!(surface.len() > count, video);
             }
             pair.stop();
             stream.lock().unwrap().take();
             if let Some(source) = source {
-                source.finish();
+                source.finish(measured);
             }
             assert_eq!(samples.keys.len() - before, (seconds * 10) as usize);
             let received = samples.pictures.len() - frames;

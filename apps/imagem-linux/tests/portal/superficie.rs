@@ -1,5 +1,6 @@
 //! Desenha o painel da sessão em outra thread. A leitura dos pixels inclui a
 //! cópia de volta da GPU, e não mede um monitor físico ou a varredura dele.
+use std::ops::Range;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
@@ -58,14 +59,17 @@ impl Panel {
     pub fn finish(
         self,
         pair: &Pair,
-        start: Instant,
+        Range { start, end }: Range<Instant>,
         into: &mut Samples,
         cost: &mut Samples,
     ) -> u64 {
-        let end = Instant::now();
+        let closing = Instant::now();
         let _ = self.stop.send(());
         while !self.worker.is_finished() {
-            assert!(end.elapsed() < Duration::from_secs(10), "o visor travou");
+            assert!(
+                closing.elapsed() < Duration::from_secs(10),
+                "o visor travou"
+            );
             pair.active();
             sleep(Duration::from_millis(5));
         }
