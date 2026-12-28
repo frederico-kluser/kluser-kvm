@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use kkvm_ipc::{Event, Frames, Order, frame};
 #[cfg(unix)]
 use tokio::net::unix::pipe::Receiver;
-#[cfg(not(unix))]
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::NamedPipeServer as Receiver;
 
 /// Pedidos à espera do pipe. Um processo que não lê tantos parou.
 const DEPTH: usize = 1_024;
@@ -22,7 +22,7 @@ pub struct Spawned {
     /// Entrada dele.
     pub orders: Box<dyn Write + Send>,
     /// Saída dele.
-    pub events: io::PipeReader,
+    pub events: EventPipe,
     /// Derruba na hora.
     pub kill: Box<dyn FnMut() + Send>,
 }
@@ -38,7 +38,7 @@ pub struct Installed(pub PathBuf);
 
 impl Launcher for Installed {
     fn launch(&self) -> io::Result<Spawned> {
-        let (events, output) = io::pipe()?;
+        let (events, output) = EventPipe::open()?;
         let mut command = Command::new(&self.0);
         command
             .stdin(Stdio::piped())
@@ -116,7 +116,7 @@ impl Drop for Reap {
 /// Conversa com um processo. Soltar fecha a entrada dele, e ele termina devolvendo tudo.
 pub(crate) struct Worker {
     orders: SyncSender<Order>,
-    events: Events,
+    events: EventPipe,
     kill: Box<dyn FnMut() + Send>,
 }
 
@@ -124,7 +124,7 @@ impl Worker {
     pub fn start(launcher: &dyn Launcher) -> io::Result<Self> {
         let Spawned {
             mut orders,
-            events: output,
+            events,
             kill,
         } = launcher.launch()?;
         let (sender, queue) = sync_channel::<Order>(DEPTH);
@@ -140,7 +140,7 @@ impl Worker {
         });
         Ok(Self {
             orders: sender,
-            events: Events::new(output)?,
+            events,
             kill,
         })
     }
@@ -160,24 +160,66 @@ impl Worker {
     }
 }
 
-/// O motor Unix já espera pelos sockets. Espere também pelo pipe, sem
+/// Saída do agente. O motor espera por ela junto com os sockets, sem
 /// acordar outra thread nem copiar cada evento para uma fila intermediária.
-#[cfg(unix)]
-struct Events {
+pub struct EventPipe {
     output: Receiver,
     frames: Frames,
+    #[cfg(windows)]
+    connected: bool,
 }
 
-#[cfg(unix)]
-impl Events {
-    fn new(output: io::PipeReader) -> io::Result<Self> {
-        Ok(Self {
-            output: Receiver::from_owned_fd(output.into())?,
-            frames: Frames::default(),
-        })
+impl EventPipe {
+    /// Abre as duas pontas dentro do runtime do motor. Só a ponta de
+    /// escrita passa ao agente, como um stdout bloqueante comum.
+    pub fn open() -> io::Result<(Self, io::PipeWriter)> {
+        #[cfg(unix)]
+        let (output, writer) = {
+            let (reader, writer) = io::pipe()?;
+            (Receiver::from_owned_fd(reader.into())?, writer)
+        };
+        #[cfg(windows)]
+        let (output, writer) = Self::windows_pair()?;
+        Ok((
+            Self {
+                output,
+                frames: Frames::default(),
+                #[cfg(windows)]
+                connected: false,
+            },
+            writer,
+        ))
+    }
+
+    // No Windows, um pipe anônimo não oferece leitura sobreposta. Damos
+    // nome só durante a abertura das pontas no pai. Se uma delas estiver
+    // ocupada, não inicie o agente. Nunca há reconexão nem cliente remoto.
+    #[cfg(windows)]
+    fn windows_pair() -> io::Result<(Receiver, io::PipeWriter)> {
+        use std::os::windows::{fs::OpenOptionsExt, io::OwnedHandle};
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let nonce = u128::from_ne_bytes(kkvm_identity::random());
+        let name = format!(r"\\.\pipe\kkvm-{nonce:032x}");
+        let reader = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .reject_remote_clients(true)
+            .access_outbound(false)
+            .create(&name)?;
+        let writer = std::fs::File::options()
+            .write(true)
+            .security_qos_flags(0) // SECURITY_ANONYMOUS
+            .open(name)?;
+        Ok((reader, OwnedHandle::from(writer).into()))
     }
 
     async fn recv(&mut self) -> Option<Event> {
+        #[cfg(windows)]
+        if !self.connected {
+            self.output.connect().await.ok()?;
+            self.connected = true;
+        }
         loop {
             if let Some(event) = self.frames.pop().ok()? {
                 return Some(event);
@@ -197,47 +239,6 @@ impl Events {
                 Err(_) => return None,
             }
         }
-    }
-}
-
-// No Windows o pipe anônimo exige uma leitura bloqueante.
-#[cfg(not(unix))]
-struct Events(UnboundedReceiver<Event>);
-
-#[cfg(not(unix))]
-impl Events {
-    fn new(output: io::PipeReader) -> io::Result<Self> {
-        use std::io::Read;
-
-        let (heard, events) = unbounded_channel();
-        std::thread::spawn(move || {
-            let mut output = output;
-            let mut frames = Frames::default();
-            let mut chunk = [0; 4_096];
-            loop {
-                match output.read(&mut chunk) {
-                    Ok(0) => return,
-                    Ok(n) => frames.push(&chunk[..n]),
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => return,
-                }
-                loop {
-                    match frames.pop() {
-                        Ok(Some(event)) => {
-                            // Ninguém mais escuta: segue lendo para o processo nunca travar no pipe.
-                            let _ = heard.send(event);
-                        }
-                        Ok(None) => break,
-                        Err(_) => return,
-                    }
-                }
-            }
-        });
-        Ok(Self(events))
-    }
-
-    async fn recv(&mut self) -> Option<Event> {
-        self.0.recv().await
     }
 }
 
@@ -285,8 +286,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelar_a_espera_conserva_a_mensagem_parcial_e_a_ordem() {
-        let (input, mut output) = io::pipe().unwrap();
-        let mut events = Events::new(input).unwrap();
+        let (mut events, mut output) = EventPipe::open().unwrap();
         let a = Event::Alive(7, 31);
         let b = Event::Alive(8, 33);
         let bytes = frame(&a);
@@ -312,8 +312,7 @@ mod tests {
 
     #[tokio::test]
     async fn um_quadro_invalido_encerra_sem_aceitar_os_seguintes() {
-        let (input, mut output) = io::pipe().unwrap();
-        let mut events = Events::new(input).unwrap();
+        let (mut events, mut output) = EventPipe::open().unwrap();
         output.write_all(&[0xff, 0xff]).unwrap();
         let _ = output.write_all(&frame(&Event::Alive(1, 4)));
         drop(output);
@@ -323,8 +322,7 @@ mod tests {
 
     #[tokio::test]
     async fn fechar_o_pipe_no_meio_de_um_evento_encerra_a_leitura() {
-        let (input, mut output) = io::pipe().unwrap();
-        let mut events = Events::new(input).unwrap();
+        let (mut events, mut output) = EventPipe::open().unwrap();
         output.write_all(&frame(&Event::Alive(1, 4))[..3]).unwrap();
         drop(output);
         assert_eq!(events.recv().await, None);

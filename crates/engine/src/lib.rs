@@ -38,7 +38,7 @@ pub use failure::Failure;
 pub use kkvm_net::{Reach, RelayTransport, RouteKind};
 pub use kkvm_online::{GateProfile, OnlineError, ReasonCookie, ServerProfile};
 pub use online::{AccessStage, EntryCode, OnlineView};
-pub use process::{Installed, Launcher, Spawned};
+pub use process::{EventPipe, Installed, Launcher, Spawned};
 pub use settings::{EXIT_KEYS, Settings};
 pub use view::{
     Abilities, Computer, ImageEnd, ImageStage, ImageView, Me, Notice, Outcome, PairingView,

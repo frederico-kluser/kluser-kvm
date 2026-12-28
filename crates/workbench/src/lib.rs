@@ -105,7 +105,7 @@ impl Launcher for Threads {
     fn launch(&self) -> io::Result<Spawned> {
         let (order_in, order_out) = io::pipe()?;
         let (mut from_agent, event_out) = io::pipe()?;
-        let (event_in, to_panel) = io::pipe()?;
+        let (event_in, to_panel) = kkvm_engine::EventPipe::open()?;
         let process = Process {
             desk: self.desk.process(),
             output: Arc::new(Mutex::new(Some(to_panel))),
