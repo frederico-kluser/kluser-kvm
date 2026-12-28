@@ -59,6 +59,15 @@ A imagem mantém a proporção e a orientação do monitor escolhido.
 | 3 | 1600 × 900 | 30 | 3,5 Mbit/s |
 | 4 | 1280 × 720 | 30 | 2 Mbit/s |
 
+Em uma queda brusca de banda no Linux, o codificador pode receber por alguns
+instantes apenas 250 kbit/s para uma imagem ainda em 900p. Para manter as mudanças
+legíveis, o adaptador reduz a cadência dentro do limite da tabela. Em 900p com
+essa taxa ele envia até quatro quadros por segundo. Enquanto espera, guarda só a
+imagem mais recente. Um pedido de quadro-chave pode interromper a espera e o fim
+da autorização sempre impede o envio. O ajuste mantém a taxa em bits pedida pela
+rede. A [prova com a cena numerada](../reports/video-linux.md#queda-de-banda)
+exercita o codificador x264.
+
 A captura informa a idade de cada quadro. Se a imagem sai tarde demais mesmo no último degrau, a
 janela avisa que está parada. Teclado e movimento relativo continuam. Cliques sobre uma imagem
 desatualizada ficam bloqueados. O motor testa a recuperação um degrau por vez e espera mais depois

@@ -5,6 +5,17 @@ use kkvm_media::Quality;
 /// A cadência dita a todo codificador. Ela só entra na conta de bits, e assim mudar a de verdade não o reabre.
 pub const NOMINAL: u32 = 60;
 
+/// Em uma queda brusca de banda, gastar a mesma taxa em menos quadros mantém legíveis
+/// as mudanças pequenas. Em 720p ou mais, reservamos até 62.500 bits por quadro, a
+/// parte de cada uma das quatro atualizações por segundo a 250 kbit/s. Uma fonte
+/// pequena precisa de menos. A área e a taxa em bits continuam as pedidas pela rede.
+pub fn readable(mut quality: Quality, size: (u32, u32)) -> Quality {
+    let pixels = size.0.saturating_mul(size.1).min(quality.pixels);
+    let per_frame = pixels.div_ceil(16).clamp(1, 62_500);
+    quality.rate = quality.rate.min((quality.bitrate / per_frame).max(4));
+    quality
+}
+
 /// Bits por segundo para um codificador que divide a taxa por [`NOMINAL`] quadros. Com menos quadros por
 /// segundo do que isso, cada um pode levar mais.
 pub fn nominal(quality: Quality) -> u32 {
@@ -25,6 +36,26 @@ pub fn is_worth(now: u32, wanted: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn so_a_cadencia_cede_para_cada_quadro_caber() {
+        let full = (1_920, 1_080);
+        assert_eq!(readable(Quality::FULL, full), Quality::FULL);
+        let low = Quality {
+            pixels: 1_600 * 900,
+            rate: 30,
+            bitrate: 250_000,
+        };
+        assert_eq!(readable(low, full), Quality { rate: 4, ..low });
+        assert_eq!(readable(low, (640, 360)).rate, 17);
+        let small = Quality {
+            pixels: 320 * 180,
+            ..low
+        };
+        assert_eq!(readable(small, full), small);
+        let slow = Quality { rate: 2, ..low };
+        assert_eq!(readable(slow, full), slow);
+    }
 
     #[test]
     fn cada_quadro_leva_a_parte_dele() {

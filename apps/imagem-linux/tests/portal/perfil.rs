@@ -8,79 +8,22 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
-use kkvm_lab::{Report, Samples, scene};
+use kkvm_lab::scene::{self, FULL_HD as SIZE, paint_full};
+use kkvm_lab::{Report, Samples};
 use kkvm_media::Studio;
 use kkvm_media_linux::clock;
 use kkvm_workbench::{A, press, release};
 
 use super::continua::Pair;
 
-const SIZE: (u32, u32) = (1920, 1080);
 const MS: Duration = Duration::from_millis(1);
 const STEP: Duration = Duration::from_millis(100);
-
-/// O mesmo desenho de scene::bgra. Preencher uma linha de cada bloco e copiar
-/// as demais evita recalcular dois milhões de cores a cada quadro.
-fn paint(bytes: &mut [u8], number: u32, motion: Option<u32>) {
-    const CELL: usize = 120;
-    const STRIDE: usize = 16 * CELL * 4;
-    for (row, band) in bytes
-        .as_chunks_mut::<{ STRIDE * CELL }>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        let (start, rest) = band.split_at_mut(STRIDE);
-        for (col, block) in start
-            .as_chunks_mut::<{ CELL * 4 }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let [r, g, b] = scene::pixel((col * CELL) as u32, (row * CELL) as u32, SIZE, number);
-            for pixel in block.as_chunks_mut::<4>().0 {
-                pixel.copy_from_slice(&[b, g, r, 255]);
-            }
-        }
-        for line in rest.as_chunks_mut::<STRIDE>().0 {
-            line.copy_from_slice(start);
-        }
-        let Some(index) = motion else { continue };
-        // Faixas em movimento acima e abaixo do centro que guarda o número.
-        // Cada faixa tem um padrão novo. Assim a compressão tem trabalho
-        // contínuo, mesmo quando dois números consecutivos diferem pouco.
-        for (part, strip) in band
-            .as_chunks_mut::<{ STRIDE * 8 }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            if (1..14).contains(&part) {
-                continue;
-            }
-            let (top, remaining) = strip.split_at_mut(STRIDE);
-            let mut state = index
-                .wrapping_mul(12347)
-                .wrapping_add((row * 15 + part) as u32);
-            for block in top.as_chunks_mut::<{ 4 * 24 }>().0 {
-                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-                let value = (state >> 24) as u8;
-                for pixel in block.as_chunks_mut::<4>().0 {
-                    *pixel = [value, value, value, 255];
-                }
-            }
-            for line in remaining.as_chunks_mut::<STRIDE>().0 {
-                line.copy_from_slice(top);
-            }
-        }
-    }
-}
 
 #[test]
 fn a_fonte_escreve_a_hora_e_o_complemento_dela_nos_pixels() {
     let mut bytes = vec![0; (SIZE.0 * SIZE.1 * 4) as usize];
     let mark = 0x5e81_0bd3;
-    paint(&mut bytes, mark, Some(1));
+    paint_full(&mut bytes, mark, Some(1));
     let read = scene::read(SIZE, |x, y| {
         let i = ((y * SIZE.0 + x) * 4) as usize;
         [bytes[i + 2], bytes[i + 1], bytes[i]]
@@ -122,7 +65,7 @@ fn gerar_fonte() {
         // A origem é comum aos processos, renovada a cada repetição.
         let mark = (clock::now().saturating_sub(epoch) / 1_000) as u32;
         let motion = moving.then(|| index.fetch_add(1, Ordering::Relaxed));
-        paint(frame.as_mut_slice(), mark, motion);
+        paint_full(frame.as_mut_slice(), mark, motion);
         gst::PadProbeReturn::Ok
     })
     .unwrap();
