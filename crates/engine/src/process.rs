@@ -311,6 +311,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn o_substituto_nao_recebe_dados_do_agente_anterior() {
+        let (mut previous, mut old) = EventPipe::open().unwrap();
+        let (mut current, mut new) = EventPipe::open().unwrap();
+        let first = Event::Alive(1, 9);
+        let second = Event::Alive(2, 1);
+        // Os dois podem enviar e terminar antes da primeira leitura.
+        old.write_all(&frame(&first)).unwrap();
+        new.write_all(&frame(&second)).unwrap();
+        drop((new, old));
+        timeout(Duration::from_secs(3), async {
+            assert_eq!(current.recv().await, Some(second));
+            assert_eq!(current.recv().await, None);
+            assert_eq!(previous.recv().await, Some(first));
+            assert_eq!(previous.recv().await, None);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn um_quadro_invalido_encerra_sem_aceitar_os_seguintes() {
         let (mut events, mut output) = EventPipe::open().unwrap();
         output.write_all(&[0xff, 0xff]).unwrap();
