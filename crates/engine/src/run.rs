@@ -29,7 +29,7 @@ use crate::view::{Abilities, Me, Notice, Outcome, Snapshot};
 use crate::{Command, Config, Failure, Launcher, Settings};
 
 /// Passo dos prazos e dos sinais de vida.
-const TICK: Duration = Duration::from_millis(100);
+const TICK: Duration = kkvm_ipc::Beat::PERIOD;
 /// Intervalo entre consultas às redes do computador.
 const RELIST: Duration = Duration::from_secs(2);
 /// Maior espera ao fechar o programa.

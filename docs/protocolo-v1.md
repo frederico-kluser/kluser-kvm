@@ -127,7 +127,10 @@ Os quadros não passam por estas vias. Aqui só se combina quando eles existem, 
 - Um pulso a cada 100 ms de cada lado, e um `Sync` a cada 100 ms pela via confiável.
 - Um pulso só conta se devolver um desafio mais novo que o último devolvido e emitido há menos de
   500 ms. Pulsos repetidos ou atrasados não renovam nada.
-- Sem eco, sem confirmação dos nossos `Sync` ou sem os `Sync` do par por 500 ms, o lado encerra.
+- Cada lado encerra em até 500 ms sem eco, sem confirmação dos nossos `Sync` ou sem os `Sync` do par.
+  Quem controla pede o fim da captura aos 475 ms sem progresso para deixar 25 ms entre
+  o vencimento da espera e o retorno do teclado e do mouse. A regra de validade dos pulsos
+  é a mesma nas duas pontas.
 - Quem recebe tem o mesmo prazo no processo que opera a entrada, então solta tudo mesmo se o resto do
   programa morrer.
 

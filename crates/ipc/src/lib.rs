@@ -81,6 +81,11 @@ pub struct Beat {
     pub network: u32,
 }
 
+impl Beat {
+    /// Intervalo entre duas leituras do contador da interface pelo motor.
+    pub const PERIOD: std::time::Duration = std::time::Duration::from_millis(100);
+}
+
 /// O que o painel pede.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {

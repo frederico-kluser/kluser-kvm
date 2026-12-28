@@ -110,12 +110,12 @@ jobs:
         timeout-minutes: 4
         run: cargo test --locked -p kkvm-engine --test motor renova_apos_quinze -- --ignored
       - name: Soltar a entrada após travamento e corte de rede
-        if: "!cancelled() && runner.os == 'Linux'"
-        timeout-minutes: 4
+        if: "!cancelled()"
+        timeout-minutes: 20
         env:
-          KKVM_AMOSTRAS: "3"
+          KKVM_AMOSTRAS: "100"
         run: >-
-          cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --test-threads=1
+          cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --nocapture --test-threads=1
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
