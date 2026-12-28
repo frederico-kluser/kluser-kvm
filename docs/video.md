@@ -59,6 +59,15 @@ A imagem mantém a proporção e a orientação do monitor escolhido.
 | 3 | 1600 × 900 | 30 | 3,5 Mbit/s |
 | 4 | 1280 × 720 | 30 | 2 Mbit/s |
 
+Em uma queda brusca de banda no Linux, o codificador pode receber por alguns
+instantes apenas 250 kbit/s para uma imagem ainda em 900p. Para manter as mudanças
+legíveis, o adaptador reduz a cadência dentro do limite da tabela. Em 900p com
+essa taxa ele envia até quatro quadros por segundo. Enquanto espera, guarda só a
+imagem mais recente. Um pedido de quadro-chave pode interromper a espera e o fim
+da autorização sempre impede o envio. O ajuste mantém a taxa em bits pedida pela
+rede. A [prova com a cena numerada](../reports/video-linux.md#queda-de-banda)
+exercita o codificador x264.
+
 A captura informa a idade de cada quadro. Se a imagem sai tarde demais mesmo no último degrau, a
 janela avisa que está parada. Teclado e movimento relativo continuam. Cliques sobre uma imagem
 desatualizada ficam bloqueados. O motor testa a recuperação um degrau por vez e espera mais depois
@@ -66,8 +75,10 @@ de uma tentativa que falhou. Se a estimativa oscila em torno do mínimo para a s
 continua medindo, com a reserva da entrada incluída na conta. As retomadas só valem dentro
 do compartilhamento que continua autorizado.
 
-A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Uma fila que cresce depressa
-ou descarta muitos pacotes interrompe o vídeo até esvaziar. Um quadro-chave recomeça a sequência.
+A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Em uma rede local
+rápida, alguns milissegundos de fila já podem dobrar a espera pelo teclado. O vídeo cede mais
+cedo nesse caso. Se a fila cresce depressa ou descarta muitos pacotes, o vídeo para até ela
+esvaziar. Um quadro-chave recomeça a sequência.
 O teto do relay também limita o reinício da estimativa e a procura por mais banda.
 Veja a [decisão técnica](adr/rtc.md#prioridade-da-entrada) e os [resultados](../reports/congestionamento.md).
 

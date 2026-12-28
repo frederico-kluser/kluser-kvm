@@ -14,6 +14,17 @@ mod state;
 mod tap;
 mod watch;
 
+#[cfg(feature = "bench")]
+pub mod bench {
+    //! Temporização da bancada sem abrir dispositivos nem pedir permissões.
+
+    /// Solicita a mesma precisão da captura e da aplicação reais. Devolver
+    /// o objeto ao fim da sessão permite ao sistema voltar a poupar energia.
+    pub fn input_activity() -> impl Drop {
+        super::awake::Awake::new()
+    }
+}
+
 use crate::diagnosis::{Diagnoser, Memory};
 use crate::inject::Applier;
 use kkvm_platform::{Cancel, Capture, DeviceError, Diagnosis, Injector, LocalWatch, Platform};

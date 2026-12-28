@@ -5,6 +5,8 @@
 mod continua;
 #[path = "portal/perfil.rs"]
 mod perfil;
+#[path = "portal/superficie.rs"]
+mod superficie;
 
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;

@@ -711,3 +711,89 @@ fn a_meta_da_sonda_cobre_a_reserva_da_entrada() {
     s.run(3 * SECOND);
     assert_eq!(s.shape, SMALL);
 }
+
+/// Com a mesma variação de 22 ms, um enlace local já precisa de alívio.
+/// Uma rota de maior latência conserva a tolerância de 25 ms.
+#[test]
+fn a_fila_na_rede_local_cede_antes() {
+    for base in [QUIET, 40 * MS] {
+        let mut s = Shower::new();
+        s.delay = base;
+        s.run(5 * SECOND);
+        s.delay = base + 22 * MS;
+        s.run(3 * SECOND);
+        assert_eq!(s.shape == FULL, base != QUIET);
+        assert!(s.holds.is_empty());
+    }
+}
+
+#[test]
+fn a_freada_antecipada_exige_caminho_curto_e_pouca_banda() {
+    for (base, budget, early) in [
+        (QUIET, 4_000_000, true),
+        (QUIET, 5_000_000, false),
+        (40 * MS, 4_000_000, false),
+    ] {
+        let mut s = Shower::new();
+        s.delay = base;
+        s.budget = budget;
+        s.run(5 * SECOND);
+        s.delay = base + 110 * MS;
+        assert_eq!(s.tick() == Some(Choice::Hold), early);
+
+        let mut sustained = Shower::new();
+        sustained.delay = base;
+        sustained.budget = budget;
+        sustained.run(5 * SECOND);
+        sustained.delay = base + 85 * MS;
+        assert_ne!(sustained.tick(), Some(Choice::Hold));
+        assert_eq!(sustained.tick() == Some(Choice::Hold), early);
+    }
+}
+
+/// A última resposta antes do silêncio era rápida. Depois de frear, a fila
+/// diminui por mais de 500 ms sem chegar àquela marca. Ainda é cedo para
+/// concluir que o caminho ficou mais longo e liberar o vídeo.
+#[test]
+fn so_as_respostas_depois_da_freada_medem_o_escoamento() {
+    let mut s = Shower::new();
+    s.run(5 * SECOND);
+    s.policy.left(s.now);
+    s.now += 150 * MS;
+    assert_eq!(s.policy.decide(s.now), Some(Choice::Hold));
+    for queued in [280, 300, 270, 230, 220, 180, 140] {
+        s.delay = QUIET + queued * MS;
+        s.tick();
+        assert_eq!(s.policy.choice(), Choice::Hold);
+    }
+    s.delay = QUIET;
+    assert!(matches!(s.tick(), Some(Choice::Show(_))));
+}
+
+/// Na menor imagem ainda cabe uma resposta a cada 50 ms. Uma resposta
+/// efetivamente atrasada pode indicar uma nova fila na rede local.
+#[test]
+fn fila_recorrente_na_menor_imagem_distingue_atraso_de_silencio() {
+    for base in [QUIET, 40 * MS] {
+        let mut s = Shower::new();
+        s.budget = 1_000_000;
+        s.delay = base;
+        s.run(5 * SECOND);
+        assert_eq!(s.shape, LEAST);
+        for _ in 0..2 {
+            s.delay = base + 150 * MS;
+            assert_eq!(s.tick(), Some(Choice::Hold));
+            s.delay = base;
+            s.tick();
+        }
+        // A segunda freada suspende o vídeo. Espere a tentativa seguinte.
+        assert_eq!(s.shape, None);
+        s.run(6 * SECOND);
+        assert_eq!(s.shape, LEAST);
+        s.policy.left(s.now);
+        s.now += 60 * MS;
+        assert_ne!(s.policy.decide(s.now), Some(Choice::Hold));
+        s.delay = base + 60 * MS;
+        assert_eq!(s.tick() == Some(Choice::Hold), base == QUIET);
+    }
+}

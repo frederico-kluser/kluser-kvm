@@ -30,5 +30,7 @@ mod watch;
 #[cfg(windows)]
 mod win;
 
+#[cfg(all(windows, feature = "bench"))]
+pub use win::bench;
 #[cfg(windows)]
 pub use win::{end_process, run};

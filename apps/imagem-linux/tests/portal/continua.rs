@@ -117,6 +117,10 @@ impl Pair {
         }
     }
 
+    pub fn view(&self) -> Arc<kkvm_engine::Snapshot> {
+        self.a.view()
+    }
+
     pub fn beat(&self) {
         self.a.beat();
         self.b.beat();

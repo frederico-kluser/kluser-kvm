@@ -18,7 +18,7 @@ export CARGO_HOME=${CARGO_HOME:-"$HOME/.cargo"}
 export RUSTUP_HOME=${RUSTUP_HOME:-"$HOME/.rustup"}
 lab=$(mktemp -d)
 trap 'rm -rf "$lab"' EXIT
-export HOME="$lab" XDG_RUNTIME_DIR="$lab"
+export HOME="$lab" XDG_RUNTIME_DIR="$lab" XDG_CACHE_HOME="$lab/cache"
 unset WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE
 seconds=${KKVM_VIDEO_SEGUNDOS:-0}
 [[ $seconds =~ ^[0-9]{1,4}$ ]] && ((10#$seconds <= 7200)) || exit 2
@@ -30,6 +30,9 @@ timeout "$((90 + 10#$seconds))" dbus-run-session -- bash -eu <<'LAB'
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 source ci/pipewire.sh
 if [[ -n ${KKVM_PERFIL_VIDEO:-} ]]; then
+  # A primeira carga cataloga todos os plugins do sistema. Faça isso uma
+  # vez no cache privado, antes de cronometrar a publicação de cada fonte.
+  gst-inspect-1.0 pipewiresink >/dev/null
   KKVM_FONTE=numerada cargo test --locked --release -p kkvm-imagem-linux --test portal -- --ignored --nocapture --exact seletor_e_captura
   exit
 fi

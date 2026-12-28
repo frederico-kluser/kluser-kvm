@@ -44,6 +44,68 @@ pub fn pixel(x: u32, y: u32, (width, height): (u32, u32), number: u32) -> [u8; 3
     cell(x * GRID.0 / width, y * GRID.1 / height, number)
 }
 
+/// Tamanho da fonte de ensaio em 1080p.
+pub const FULL_HD: (u32, u32) = (1920, 1080);
+
+/// Cena em BGRA para 1080p, com faixas móveis opcionais.
+/// Preencher uma linha de cada bloco e copiar
+/// as demais evita recalcular dois milhões de cores a cada quadro.
+pub fn paint_full(bytes: &mut [u8], number: u32, motion: Option<u32>) {
+    assert_eq!(bytes.len(), (FULL_HD.0 * FULL_HD.1 * 4) as usize);
+    const CELL: usize = 120;
+    const STRIDE: usize = 16 * CELL * 4;
+    for (row, band) in bytes
+        .as_chunks_mut::<{ STRIDE * CELL }>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        let (start, rest) = band.split_at_mut(STRIDE);
+        for (col, block) in start
+            .as_chunks_mut::<{ CELL * 4 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let [r, g, b] = pixel((col * CELL) as u32, (row * CELL) as u32, FULL_HD, number);
+            for pixel in block.as_chunks_mut::<4>().0 {
+                pixel.copy_from_slice(&[b, g, r, 255]);
+            }
+        }
+        for line in rest.as_chunks_mut::<STRIDE>().0 {
+            line.copy_from_slice(start);
+        }
+        let Some(index) = motion else { continue };
+        // Faixas em movimento acima e abaixo do centro que guarda o número.
+        // Cada faixa tem um padrão novo. Assim a compressão tem trabalho
+        // contínuo, mesmo quando dois números consecutivos diferem pouco.
+        for (part, strip) in band
+            .as_chunks_mut::<{ STRIDE * 8 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            if (1..14).contains(&part) {
+                continue;
+            }
+            let (top, remaining) = strip.split_at_mut(STRIDE);
+            let mut state = index
+                .wrapping_mul(12347)
+                .wrapping_add((row * 15 + part) as u32);
+            for block in top.as_chunks_mut::<{ 4 * 24 }>().0 {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let value = (state >> 24) as u8;
+                for pixel in block.as_chunks_mut::<4>().0 {
+                    *pixel = [value, value, value, 255];
+                }
+            }
+            for line in remaining.as_chunks_mut::<STRIDE>().0 {
+                line.copy_from_slice(top);
+            }
+        }
+    }
+}
+
 /// A cena em BGRA, de cima para baixo e sem sobra no fim das linhas.
 pub fn bgra(size: (u32, u32), number: u32) -> Vec<u8> {
     let (width, height) = size;

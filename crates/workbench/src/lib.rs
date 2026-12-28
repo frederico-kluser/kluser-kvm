@@ -8,6 +8,8 @@
 #[cfg(feature = "window")]
 pub mod room;
 pub mod studio;
+#[cfg(feature = "surface")]
+pub mod surface;
 #[cfg(feature = "window")]
 pub mod window;
 
@@ -103,7 +105,7 @@ impl Launcher for Threads {
     fn launch(&self) -> io::Result<Spawned> {
         let (order_in, order_out) = io::pipe()?;
         let (mut from_agent, event_out) = io::pipe()?;
-        let (event_in, to_panel) = io::pipe()?;
+        let (event_in, to_panel) = kkvm_engine::EventPipe::open()?;
         let process = Process {
             desk: self.desk.process(),
             output: Arc::new(Mutex::new(Some(to_panel))),
@@ -113,6 +115,8 @@ impl Launcher for Threads {
         // preciso fechar o canal e invalidar o acesso ao computador simulado.
         let watched = process.clone();
         std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            let _activity = kkvm_platform_macos::bench::input_activity();
             kkvm_agent::serve(platform, order_in, event_out, move || watched.kill())
         });
         let output = Arc::clone(&process.output);
@@ -134,7 +138,7 @@ impl Launcher for Threads {
         *lock(&self.current) = Some(process.clone());
         Ok(Spawned {
             orders: Box::new(order_out),
-            events: Box::new(event_in),
+            events: event_in,
             kill: Box::new(move || process.kill()),
         })
     }

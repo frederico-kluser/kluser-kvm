@@ -1,5 +1,7 @@
 //! Parte que fala com o Windows.
 
+#[cfg(feature = "bench")]
+pub mod bench;
 mod capture;
 mod diagnosis;
 mod injector;

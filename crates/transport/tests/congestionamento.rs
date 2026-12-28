@@ -647,7 +647,9 @@ impl Case {
     }
 
     /// O mesmo, conferindo como a imagem termina cada fase.
-    fn ends(&self, expected: &[&[&str]]) {
+    fn ends(&self, expected: &[&[&str]]) -> [f64; 2] {
+        let mut increase = [0.0_f64; 2];
+        assert_eq!(expected.len(), self.phases.len());
         let [with, without] = self.rehearse();
         let p95 = |samples: &Samples| samples.summary().p95_us / 1e3;
         for ((with, without), expected) in with.iter().zip(&without).zip(expected) {
@@ -656,14 +658,21 @@ impl Case {
             // Uma imagem que fica subindo e descendo cansa mais do que uma pior.
             assert!(with.changes.len() <= 9, "{which}: {:?}", with.changes);
             assert!(with.holds.len() <= 6, "{which}: {:?}", with.holds);
-            for (with, without) in [(&with.motion, &without.motion), (&with.keys, &without.keys)] {
+            let inputs = [(&with.motion, &without.motion), (&with.keys, &without.keys)];
+            for (worst, (with, without)) in increase.iter_mut().zip(inputs) {
+                assert!(
+                    !with.is_empty() && !without.is_empty(),
+                    "{which}: faltam amostras"
+                );
                 let (with, without) = (p95(with), p95(without));
+                *worst = worst.max(with - without);
                 assert!(
                     with <= without + 30.0,
                     "{which}: {with} ms, e sem imagem {without} ms"
                 );
             }
         }
+        increase
     }
 
     fn table(&self, [with, without]: &[Vec<Stretch>; 2]) -> String {
@@ -750,17 +759,45 @@ fn em_um_cabo_ou_na_internet() {
     CABLE.ends(&[&[FULL], &[HALF, SMALL], &[LEAST], &[FULL]]);
 }
 
-#[test]
-fn no_wifi_os_dois_sentidos_dividem_o_ar() {
+fn wifi(seed: u64, name: &'static str) -> [f64; 2] {
     let case = Case {
-        name: "Os dois sentidos dividem a vazão",
-        seed: 2,
+        name,
+        seed,
         delay: 2 * MS,
         shared: true,
         ..CABLE
     };
     // A 1 Mbit/s, o teclado e o mouse já ocupam um terço, e o resto não basta para a menor imagem em movimento.
-    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL]]);
+    case.ends(&[&[FULL], &[HALF, SMALL], &[LEAST, PAUSED], &[FULL]])
+}
+
+#[test]
+fn no_wifi_os_dois_sentidos_dividem_o_ar() {
+    wifi(2, "Os dois sentidos dividem a vazão");
+}
+
+#[test]
+fn a_entrada_continua_quando_a_fila_do_wifi_satura() {
+    // A 1 Mbit/s a confirmação da entrada se perdia após 2,4 s (108),
+    // o p95 das teclas piorava mais de 30 ms (222) ou a sessão caía
+    // enquanto a fila ainda diminuía depois da freada (300).
+    wifi(108, "Wi-Fi com a fila saturada");
+    wifi(222, "Wi-Fi com atraso nas teclas");
+    wifi(300, "Wi-Fi com escoamento demorado");
+}
+
+#[test]
+#[ignore = "360 pares de sessões de 100 s em relógio virtual"]
+fn saturacao_no_wifi() {
+    let mut worst = [0.0_f64; 2];
+    for seed in 1..=360 {
+        println!("Semente {seed}");
+        for (peak, increase) in worst.iter_mut().zip(wifi(seed, "Wi-Fi compartilhado")) {
+            *peak = peak.max(increase);
+        }
+    }
+    let [motion, keys] = worst;
+    println!("Maior aumento de p95, movimento {motion:.3} ms e teclas {keys:.3} ms");
 }
 
 #[test]

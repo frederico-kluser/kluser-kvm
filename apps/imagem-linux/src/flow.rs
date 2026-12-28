@@ -200,15 +200,27 @@ impl<I: Clone> Flow<I> {
         let Some(ask) = self.asks.front() else {
             return Step::Wait(None);
         };
-        let due = self.sent.map(|at| at + STILL).filter(|due| *due > now);
-        if !ask.key && !self.fresh && due.is_some() {
-            return Step::Wait(due);
+        let quality = crate::pace::readable(ask.quality, shot.size);
+        // O Outlet já regula a cadência pedida pela rede. Espere aqui só pelo
+        // intervalo adicional da compressão ou pela repetição de uma tela parada.
+        let interval = if !self.fresh {
+            STILL
+        } else if quality.rate < ask.quality.rate {
+            quality.interval()
+        } else {
+            Duration::ZERO
+        };
+        if !ask.key
+            && let Some(due) = self.sent.map(|at| at + interval)
+            && now < due
+        {
+            return Step::Wait(Some(due));
         }
         let step = Step::Encode {
             image: shot.image.clone(),
             new: self.fresh,
             key: ask.key,
-            quality: ask.quality,
+            quality,
             at: if self.fresh { shot.at } else { now },
         };
         self.asks.pop_front();

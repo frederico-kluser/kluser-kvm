@@ -6,20 +6,30 @@ use kkvm_lan_sim::{FromHands, FromWindow, Sample, ToHands, ToWindow, hear, say};
 
 use super::{EXIT, Hands, PATIENCE, Side, find_by_address, pair};
 
-fn panel(side: &mut Side) -> Sample {
-    say(&mut side.asks, &ToWindow::Measure).expect("pedido ao painel");
-    let Some(FromWindow::Usage(usage)) = hear(&mut side.answers).expect("painel") else {
-        panic!("falta a medida do painel");
-    };
-    usage
+/// Peça a medida aos dois painéis antes de aguardar qualquer
+/// resposta. Assim uma parada no primeiro não esconde a causa no segundo.
+fn panels(a: &mut Side, b: &mut Side) -> [Sample; 2] {
+    for side in [&mut *a, &mut *b] {
+        say(&mut side.asks, &ToWindow::Measure).expect("pedido ao painel");
+    }
+    let replies = [a, b].map(|side| hear(&mut side.answers));
+    replies.map(|reply| match reply.expect("painel") {
+        Some(FromWindow::Usage(usage)) => usage,
+        _ => panic!("falta a medida do painel"),
+    })
 }
 
+#[track_caller]
 fn agent(hands: &Hands) -> Sample {
     say(&hands.asks, &ToHands::Measure).expect("pedido ao agente");
-    let Ok(FromHands::Usage(usage)) = hands.answers.recv_timeout(PATIENCE) else {
-        panic!("falta a medida do agente");
-    };
-    usage
+    match hands.answers.recv_timeout(PATIENCE) {
+        Ok(FromHands::Usage(usage)) => usage,
+        Ok(FromHands::Over { pressed, .. }) => {
+            panic!("agente encerrou antes da medida, {pressed} itens pressionados")
+        }
+        Ok(_) => panic!("resposta fora de ordem na medida do agente"),
+        Err(error) => panic!("falta a medida do agente, {error}"),
+    }
 }
 
 fn drive(hands: &Hands, seconds: u32) -> u32 {
@@ -91,7 +101,7 @@ impl Pair {
     }
 }
 
-fn run(trials: u32, warmup: u32, measured: u32) {
+fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32) {
     let mut idle = Pair::default();
     let mut active = Pair::default();
     let mut late = 0;
@@ -117,24 +127,21 @@ fn run(trials: u32, warmup: u32, measured: u32) {
 
         // A janela da bancada normalmente avança a cada 4 ms. Antes do
         // aquecimento, tiramos as duas desse modo de operação acelerado.
-        panel(&mut a);
-        panel(&mut b);
+        panels(&mut a, &mut b);
         let mut read = || {
-            [
-                [panel(&mut a), agent(&here)],
-                [panel(&mut b), agent(&there)],
-            ]
+            let [first, second] = panels(&mut a, &mut b);
+            [[first, agent(&here)], [second, agent(&there)]]
         };
         sleep(Duration::from_secs(warmup.into()));
         let start = read();
-        sleep(Duration::from_secs(measured.into()));
+        sleep(Duration::from_secs(idle_seconds.into()));
         idle.add(&start, &read());
         drive(&here, warmup);
         let start = read();
-        late += drive(&here, measured);
+        late += drive(&here, moving_seconds);
         active.add(&start, &read());
 
-        there.ask(ToHands::Check((warmup + measured) * 1_000));
+        there.ask(ToHands::Check((warmup + moving_seconds) * 1_000));
         here.ask(ToHands::Check(0));
         here.tell(ToHands::Tap(EXIT));
         a.see("Você encerrou o controle.");
@@ -143,9 +150,10 @@ fn run(trials: u32, warmup: u32, measured: u32) {
         here.over();
     }
     println!(
-        "Sessões {trials}, {warmup} s descartados e {measured} s medidos por fase, \
+        "Sessões {trials}, {warmup} s descartados por fase, {idle_seconds} s em repouso, \
+         {moving_seconds} s em movimento, \
          {} movimentos, {late} emissões atrasadas pelo menos 1 ms",
-        trials * measured * 1_000
+        trials * moving_seconds * 1_000
     );
     idle.here.show("Repouso em A");
     idle.there.show("Repouso em B");
@@ -155,11 +163,19 @@ fn run(trials: u32, warmup: u32, measured: u32) {
 
 #[test]
 fn confere_os_contadores_dos_quatro_processos() {
-    run(1, 0, 1);
+    run(1, 0, 1, 1);
+}
+
+/// Os agentes precisam conversar mesmo sem haver entrada. No macOS, o
+/// primeiro movimento depois do repouso encontrava a sessão encerrada.
+#[test]
+#[ignore = "três minutos de repouso com os quatro processos simulados"]
+fn controle_apos_tres_minutos_sem_entrada() {
+    run(1, 0, 180, 1);
 }
 
 #[test]
 #[ignore = "25 minutos, executar sozinho com --release"]
 fn custo_por_computador_a_mil_hz() {
-    run(5, 30, 120);
+    run(5, 30, 120, 120);
 }

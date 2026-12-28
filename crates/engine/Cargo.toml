@@ -24,7 +24,7 @@ kkvm-transport.workspace = true
 kkvm-wire.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 
 zeroize = "1.9"
 

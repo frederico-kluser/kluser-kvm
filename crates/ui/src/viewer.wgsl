@@ -30,19 +30,33 @@ fn vs_corner(@builtin(vertex_index) index: u32) -> Corner {
     return Corner(vec4f(mix(place.edges.xy, place.edges.zw, uv), 0.0, 1.0), uv);
 }
 
-fn color_at(uv: vec2f) -> vec3f {
+// O NV12 já traz as duas cores no mesmo plano. Só o I420 exige ler o outro.
+fn read_at(uv: vec2f) -> vec3f {
+    let y = textureSampleLevel(light, soft, uv, 0.0).r;
+    let color = textureSampleLevel(first, soft, uv, 0.0).rg;
+    if (place.split == 1u) {
+        return vec3f(y, color.r, textureSampleLevel(second, soft, uv, 0.0).r);
+    }
+    return vec3f(y, color);
+}
+
+fn filtered(uv: vec2f) -> vec3f {
+    // No tamanho original e ao ampliar, a única amostra é o centro do pixel.
+    if (all(place.taps == vec2u(1u))) {
+        return read_at(uv);
+    }
     var yuv = vec3f(0.0);
     for (var row = 0u; row < place.taps.y; row++) {
         for (var column = 0u; column < place.taps.x; column++) {
             let inside = (vec2f(f32(column), f32(row)) + 0.5) / vec2f(place.taps) - 0.5;
-            let at = uv + inside * place.pixel;
-            let y = textureSampleLevel(light, soft, at, 0.0).r;
-            let color = textureSampleLevel(first, soft, at, 0.0).rg;
-            let other = textureSampleLevel(second, soft, at, 0.0).r;
-            yuv += vec3f(y, color.r, select(color.g, other, place.split == 1u));
+            yuv += read_at(uv + inside * place.pixel);
         }
     }
-    let mean = vec4f(yuv / f32(place.taps.x * place.taps.y), 1.0);
+    return yuv / f32(place.taps.x * place.taps.y);
+}
+
+fn color_at(uv: vec2f) -> vec3f {
+    let mean = vec4f(filtered(uv), 1.0);
     let rgb = vec3f(
         dot(place.rows[0], mean),
         dot(place.rows[1], mean),

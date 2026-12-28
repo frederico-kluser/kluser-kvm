@@ -140,6 +140,62 @@ fn uma_tela_parada_e_repetida_devagar() {
     assert_eq!(lab.encoded(), (2, true, false));
 }
 
+fn slow(key: bool) -> Ask {
+    Ask {
+        key,
+        quality: Quality {
+            pixels: 1_600 * 900,
+            rate: 30,
+            bitrate: 250_000,
+        },
+    }
+}
+
+#[test]
+fn com_pouca_banda_so_se_comprime_a_imagem_mais_nova_no_prazo() {
+    let mut lab = Lab::showing();
+    lab.flow.ask(slow(false));
+    let due = lab.now + STILL;
+    for image in 2..=6 {
+        lab.pass(ms(49));
+        lab.shot(image, (1_920, 1_080));
+        assert_eq!(lab.next(), Step::Wait(Some(due)));
+    }
+    lab.pass(ms(5));
+    lab.shot(7, (1_920, 1_080));
+    assert_eq!(
+        lab.next(),
+        Step::Encode {
+            image: 7,
+            new: true,
+            key: false,
+            quality: Quality {
+                rate: 4,
+                ..slow(false).quality
+            },
+            at: lab.now - ms(3),
+        }
+    );
+    lab.flow.ask(slow(true));
+    assert_eq!(lab.encoded(), (7, false, true));
+    lab.ask(false);
+    lab.shot(8, (1_920, 1_080));
+    assert_eq!(lab.encoded(), (8, true, false));
+}
+
+#[test]
+fn revogar_durante_a_espera_pela_banda_interrompe_a_compressao() {
+    let mut lab = Lab::showing();
+    lab.flow.ask(slow(false));
+    lab.shot(2, (1_920, 1_080));
+    assert_eq!(lab.next(), Step::Wait(Some(lab.now + STILL)));
+    lab.flow.warn(Sign::Closed, lab.now);
+    lab.pass(STILL);
+    assert_eq!(lab.next(), Step::Wait(Some(lab.now - STILL + GRACE)));
+    lab.pass(GRACE - STILL);
+    assert_eq!(lab.next(), Step::End(End::Cancelled));
+}
+
 #[test]
 fn um_pedido_de_quadro_inteiro_nao_espera_novidade() {
     let mut lab = Lab::showing();

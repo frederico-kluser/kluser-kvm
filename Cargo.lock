@@ -3087,6 +3087,8 @@ dependencies = [
  "kkvm-lab",
  "kkvm-platform",
  "kkvm-platform-linux",
+ "kkvm-platform-macos",
+ "kkvm-platform-windows",
  "kkvm-workbench",
  "rustix 1.1.7",
  "serde",
@@ -3377,6 +3379,7 @@ name = "kkvm-workbench"
 version = "0.0.0"
 dependencies = [
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "kkvm-agent",
  "kkvm-engine",
@@ -3386,6 +3389,7 @@ dependencies = [
  "kkvm-net",
  "kkvm-pairing",
  "kkvm-platform",
+ "kkvm-platform-macos",
  "kkvm-session",
  "kkvm-ui",
 ]
