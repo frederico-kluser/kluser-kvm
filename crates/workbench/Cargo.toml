@@ -12,7 +12,11 @@ publish.workspace = true
 # As telas do aplicativo, sem monitor, operadas pelo nome dos botões.
 window = ["dep:egui", "dep:egui_kittest", "dep:kkvm-ui"]
 
+# Lê os pixels do visor depois do desenho, sem criar uma janela no sistema.
+surface = ["window", "dep:egui-wgpu", "egui_kittest/wgpu", "egui_kittest/snapshot"]
+
 [dependencies]
+egui-wgpu = { version = "0.38.1", default-features = false, optional = true }
 egui = { version = "0.38.1", optional = true }
 egui_kittest = { version = "0.38.1", optional = true }
 kkvm-agent.workspace = true

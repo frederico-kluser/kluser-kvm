@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 pub const BENCH: &str = "KKVM_BANCADA";
 
 /// Leituras de CPU de um processo da bancada, em um instante monotônico.
-#[cfg(unix)]
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Sample {
     /// Tempo do sistema desde uma origem fixa.
@@ -28,8 +27,23 @@ pub struct Sample {
     pub caller: std::time::Duration,
 }
 
-#[cfg(unix)]
 impl Sample {
+    /// Relógios do Windows, sem acesso à entrada ou à tela.
+    #[cfg(windows)]
+    pub fn now() -> Self {
+        use std::sync::LazyLock;
+        use std::time::Instant;
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        let elapsed = START.elapsed();
+        let (process, caller) = kkvm_platform_windows::bench::cpu_times().expect("relógios de CPU");
+        Self {
+            elapsed,
+            process,
+            caller,
+        }
+    }
+
+    #[cfg(unix)]
     /// Na janela, quem consulta desenha a tela. No agente, é o gerador de carga.
     pub fn now() -> Self {
         use rustix::time::{ClockId, clock_gettime};
@@ -60,7 +74,6 @@ pub enum ToWindow {
     /// Espera o seletor do sistema abrir e escolhe um monitor.
     Choose,
     /// Passa a desenhar dez vezes por segundo sem comandos e mede o custo da janela.
-    #[cfg(unix)]
     Measure,
 }
 
@@ -74,7 +87,6 @@ pub enum FromWindow {
     /// Não aconteceu a tempo. O que estava escrito.
     Late(Vec<String>),
     /// Consumo acumulado da janela com o motor.
-    #[cfg(unix)]
     Usage(Sample),
 }
 
@@ -90,13 +102,10 @@ pub enum ToHands {
     /// Espera os aplicativos receberem ao todo esta quantidade de descidas e subidas.
     Await(usize),
     /// Envia um movimento por milissegundo durante a quantidade de segundos pedida.
-    #[cfg(unix)]
     Move(u32),
     /// Confere o deslocamento acumulado com o total de movimentos gerados.
-    #[cfg(unix)]
     Check(u32),
     /// Lê o consumo do agente e do gerador da carga.
-    #[cfg(unix)]
     Measure,
 }
 
@@ -106,10 +115,8 @@ pub enum FromHands {
     /// Feito.
     Done,
     /// Custos acumulados do processo e da thread da bancada.
-    #[cfg(unix)]
     Usage(Sample),
     /// Quantas emissões começaram ao menos um período depois da hora.
-    #[cfg(unix)]
     Late(u32),
     /// O processo de entrada terminou.
     Over {

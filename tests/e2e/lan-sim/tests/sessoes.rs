@@ -14,7 +14,6 @@ use kkvm_lan_sim::{BENCH, Edge, FromHands, FromWindow, ToHands, ToWindow, hear, 
 #[path = "sessoes/mesas.rs"]
 mod mesas;
 
-#[cfg(unix)]
 #[path = "sessoes/custo.rs"]
 mod custo;
 
@@ -79,7 +78,6 @@ impl Side {
             Some(FromWindow::Done) => Vec::new(),
             Some(FromWindow::Texts(texts)) => texts,
             Some(FromWindow::Late(texts)) => panic!("prazo da janela, {} elementos", texts.len()),
-            #[cfg(unix)]
             Some(FromWindow::Usage(_)) => panic!("medição não solicitada"),
             None => panic!("a janela fechou"),
         }
@@ -172,7 +170,6 @@ impl Hands {
                     assert_eq!(pressed, 0, "ficou algo pressionado: {edges:?}");
                     return edges;
                 }
-                #[cfg(unix)]
                 Ok(FromHands::Late(_) | FromHands::Usage(_)) => panic!("medição não solicitada"),
                 Err(why) => panic!("o processo de entrada não contou o que viu: {why}"),
             }

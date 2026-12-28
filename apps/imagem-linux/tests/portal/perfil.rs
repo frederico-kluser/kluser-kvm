@@ -311,6 +311,12 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
         .with("fonte", "1920 × 1080 a 60 Hz")
         .with("movimento nas faixas", moving)
         .with("intervalo de consulta (ms)", 1);
+    let render = match std::env::var("KKVM_SUPERFICIE").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(_) => false,
+        _ => panic!("use 0 ou 1 em KKVM_SUPERFICIE"),
+    };
+    let mut surface = Samples::default();
     report.trials = trials;
     report.warmup_ms = u64::from(warmup) * 1_000;
     let mut off = Measurements::default();
@@ -323,13 +329,21 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
             let source = video.then(|| Source::start(trial, moving));
             *stream.lock().unwrap() = source.as_ref().map(Source::node);
             let pair = Pair::start(studio.clone(), video);
+            let panel = render
+                .then(|| super::superficie::Panel::start(&pair, source.as_ref().map(|s| s.origin)));
             let mut discarded = Measurements::default();
             discarded.measure(&pair, source.as_ref(), warmup);
             report.discarded += (discarded.pictures.len() + discarded.keys.len()) as u64;
             let samples = if video { &mut on } else { &mut off };
             let before = samples.keys.len();
             let frames = samples.pictures.len();
+            let start = Instant::now();
             samples.measure(&pair, source.as_ref(), seconds);
+            if let Some(panel) = panel {
+                let count = surface.len();
+                report.discarded += panel.finish(&pair, start, &mut surface);
+                assert_eq!(surface.len() > count, video);
+            }
             pair.stop();
             stream.lock().unwrap().take();
             if let Some(source) = source {
@@ -347,6 +361,13 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
     report.add("tecla até a soltura em B, sem imagem", &off.keys, None);
     report.add("tecla até a soltura em B, com imagem", &on.keys, None);
     report.add("fonte até a imagem decodificada", &on.pictures, None);
+    if render {
+        report.add(
+            "fonte até o visor desenhado e lido de volta",
+            &surface,
+            None,
+        );
+    }
     println!("{report}");
     println!(
         "Novos em 1080p {}, repetidos {}, não lidos {}, diferença p95 da entrada {:.2} µs",

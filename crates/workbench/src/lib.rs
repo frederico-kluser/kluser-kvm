@@ -8,6 +8,8 @@
 #[cfg(feature = "window")]
 pub mod room;
 pub mod studio;
+#[cfg(feature = "surface")]
+pub mod surface;
 #[cfg(feature = "window")]
 pub mod window;
 
