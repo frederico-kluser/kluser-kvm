@@ -42,12 +42,13 @@ impl Vitals {
     }
 }
 
-/// Depois de 500 ms sem progresso, ainda é preciso detectar a parada, derrubar o auxiliar
-/// e iniciar outro para soltar a entrada antes dos 750 ms. Reservar 150 ms para estes passos.
+/// Depois que o vigia detecta a parada, o auxiliar tem uma última oportunidade
+/// de sair. O substituto ainda precisa soltar a entrada antes dos 750 ms.
 const GRACE: Duration = Duration::from_millis(100);
 
-/// Vigia enquanto a sessão existir. Painel parado devolve o uso local. Thread principal parada, depois de
-/// `limit` e uma folga, chama `abort`: o sistema desfaz a captura quando o processo termina.
+/// Vigia enquanto a sessão existir. Painel parado devolve o uso local. Se a
+/// thread principal continuar parada além da tolerância, `abort` deixa o
+/// sistema desfazer a captura ao terminar o processo.
 pub(crate) fn watch(
     vitals: &Arc<Vitals>,
     gate: Arc<Gate>,
@@ -59,13 +60,22 @@ pub(crate) fn watch(
     std::thread::spawn(move || run(&vitals, &gate, &inbox, limit, abort));
 }
 
+fn sampled(limit: Duration, period: Duration) -> Supervisor {
+    // O vigia pode demorar um ciclo para ver a última mudança e outro
+    // para perceber o vencimento. O contador da interface ainda passa
+    // pela leitura periódica do motor antes de chegar ao agente.
+    let local = limit.saturating_sub(2 * period);
+    Supervisor::new(local).with_limit(Source::Interface, local.saturating_sub(Beat::PERIOD))
+}
+
 fn run(vitals: &Weak<Vitals>, gate: &Gate, inbox: &Inbox, limit: Duration, abort: impl Fn()) {
     let born = Instant::now();
-    let mut supervisor = Supervisor::new(limit);
+    let period = limit / 20;
+    let mut supervisor = sampled(limit, period);
     let mut stakes = Stakes::None as u8;
     let mut hung: Option<Duration> = None;
     loop {
-        std::thread::sleep(limit / 20);
+        std::thread::sleep(period);
         let Some(vitals) = vitals.upgrade() else {
             return;
         };
@@ -108,6 +118,37 @@ fn run(vitals: &Weak<Vitals>, gate: &Gate, inbox: &Inbox, limit: Duration, abort
                 supervisor.unwatch(panel);
             }
             None => hung = None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prazo_conta_desde_o_ultimo_progresso_inclusive_a_amostragem() {
+        let limit = Supervisor::LIMIT;
+        let period = limit / 20;
+        let last = limit * 2;
+        for (source, delay) in [
+            (Source::Interface, Beat::PERIOD),
+            (Source::Network, Duration::ZERO),
+            (Source::Agent, Duration::ZERO),
+        ] {
+            let mut supervisor = sampled(limit, period);
+            supervisor.watch(source, last - Beat::PERIOD);
+            // A última mudança ocorre logo depois da coleta. O motor só a
+            // repassa na leitura seguinte e o vigia pode gastar mais um ciclo.
+            let seen = last + delay + period;
+            supervisor.progress(source, 1, seen);
+            assert_eq!(supervisor.stalled(seen + Beat::PERIOD * 2), None);
+            // Um contador repetido não renova. Reserve outro ciclo para
+            // observar o vencimento antes de esgotar o prazo da pessoa.
+            let check = last + limit - period;
+            assert_eq!(supervisor.stalled(check - period), None, "{source:?}");
+            supervisor.progress(source, 1, check);
+            assert_eq!(supervisor.stalled(check), Some(source), "{source:?}");
         }
     }
 }

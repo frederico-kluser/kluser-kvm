@@ -17,7 +17,7 @@ const SOURCES: usize = 3;
 /// uma thread viva não mascara outra travada.
 #[derive(Clone, Debug)]
 pub struct Supervisor {
-    limit: Duration,
+    limits: [Duration; SOURCES],
     seen: [Option<(u32, Duration)>; SOURCES],
 }
 
@@ -28,9 +28,15 @@ impl Supervisor {
     /// Supervisiona com o prazo dado.
     pub fn new(limit: Duration) -> Self {
         Self {
-            limit,
+            limits: [limit; SOURCES],
             seen: [None; SOURCES],
         }
+    }
+
+    /// Ajusta o prazo de uma fonte que recebe provas de progresso em outro ritmo.
+    pub fn with_limit(mut self, source: Source, limit: Duration) -> Self {
+        self.limits[source as usize] = limit;
+        self
     }
 
     /// Começa a cobrar uma fonte a partir de agora.
@@ -58,7 +64,8 @@ impl Supervisor {
         [Source::Interface, Source::Network, Source::Agent]
             .into_iter()
             .find(|s| {
-                self.seen[*s as usize].is_some_and(|(_, at)| now.saturating_sub(at) >= self.limit)
+                self.seen[*s as usize]
+                    .is_some_and(|(_, at)| now.saturating_sub(at) >= self.limits[*s as usize])
             })
     }
 }
