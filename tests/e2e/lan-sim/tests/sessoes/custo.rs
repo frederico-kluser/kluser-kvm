@@ -101,7 +101,7 @@ impl Pair {
     }
 }
 
-fn run(trials: u32, warmup: u32, measured: u32) {
+fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32) {
     let mut idle = Pair::default();
     let mut active = Pair::default();
     let mut late = 0;
@@ -134,14 +134,14 @@ fn run(trials: u32, warmup: u32, measured: u32) {
         };
         sleep(Duration::from_secs(warmup.into()));
         let start = read();
-        sleep(Duration::from_secs(measured.into()));
+        sleep(Duration::from_secs(idle_seconds.into()));
         idle.add(&start, &read());
         drive(&here, warmup);
         let start = read();
-        late += drive(&here, measured);
+        late += drive(&here, moving_seconds);
         active.add(&start, &read());
 
-        there.ask(ToHands::Check((warmup + measured) * 1_000));
+        there.ask(ToHands::Check((warmup + moving_seconds) * 1_000));
         here.ask(ToHands::Check(0));
         here.tell(ToHands::Tap(EXIT));
         a.see("Você encerrou o controle.");
@@ -150,9 +150,10 @@ fn run(trials: u32, warmup: u32, measured: u32) {
         here.over();
     }
     println!(
-        "Sessões {trials}, {warmup} s descartados e {measured} s medidos por fase, \
+        "Sessões {trials}, {warmup} s descartados por fase, {idle_seconds} s em repouso, \
+         {moving_seconds} s em movimento, \
          {} movimentos, {late} emissões atrasadas pelo menos 1 ms",
-        trials * measured * 1_000
+        trials * moving_seconds * 1_000
     );
     idle.here.show("Repouso em A");
     idle.there.show("Repouso em B");
@@ -162,11 +163,19 @@ fn run(trials: u32, warmup: u32, measured: u32) {
 
 #[test]
 fn confere_os_contadores_dos_quatro_processos() {
-    run(1, 0, 1);
+    run(1, 0, 1, 1);
+}
+
+/// Os agentes precisam conversar mesmo sem haver entrada. No macOS, o
+/// primeiro movimento depois do repouso encontrava a sessão encerrada.
+#[test]
+#[ignore = "três minutos de repouso com os quatro processos simulados"]
+fn controle_apos_tres_minutos_sem_entrada() {
+    run(1, 0, 180, 1);
 }
 
 #[test]
 #[ignore = "25 minutos, executar sozinho com --release"]
 fn custo_por_computador_a_mil_hz() {
-    run(5, 30, 120);
+    run(5, 30, 120, 120);
 }
