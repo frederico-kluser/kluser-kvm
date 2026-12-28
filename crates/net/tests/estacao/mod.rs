@@ -368,7 +368,7 @@ impl Desk {
                 () = sleep_until(wake.into()) => continue,
             };
             if self.shared.frozen.load(SeqCst) {
-                use turn_client_proto::types::stun::message::{BINDING, Message, MessageClass};
+                use turn_server_proto::types::stun::message::{BINDING, Message, MessageClass};
                 // A conexão TCP pendente precisa ficar aberta. Descartar
                 // o canal de escrita aqui transformaria silêncio em recusa.
                 if matches!(self.exit, Exit::Stream(_)) {
