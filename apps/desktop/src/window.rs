@@ -15,6 +15,7 @@ use crate::folder::Folder;
 use crate::start;
 
 const NAME: &str = "Kluser KVM";
+const ICON: &[u8] = include_bytes!("../../../packaging/kluser-kvm.png");
 
 type Problem = Box<dyn Error + Send + Sync>;
 
@@ -54,8 +55,11 @@ fn run<'a>(
     size: [f32; 2],
     create: impl FnOnce(&CreationContext<'_>) -> Result<Box<dyn eframe::App + 'a>, Problem> + 'a,
 ) -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(ICON)
+        .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     let mut options = NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_icon(icon)
             .with_title(NAME)
             .with_app_id("kluser-kvm")
             .with_inner_size(size)
@@ -75,6 +79,12 @@ fn run<'a>(
         create(cc)
     };
     eframe::run_native(NAME, options, Box::new(create))
+}
+
+#[test]
+fn icone_da_janela() {
+    let icon = eframe::icon_data::from_png_bytes(ICON).unwrap();
+    assert_eq!((icon.width, icon.height), (128, 128));
 }
 
 /// O aplicativo.

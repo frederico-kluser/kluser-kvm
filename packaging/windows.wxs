@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Kluser KVM" Language="1046" Codepage="1252"
+           Manufacturer="Kluser KVM" Version="$(var.Version)"
+           UpgradeCode="FC5F3A21-8CBF-42A3-AE90-EAE5104F9395">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="Já há uma versão mais recente do Kluser KVM." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="KluserKVM.ico" SourceFile="$(var.Assets)\kluser-kvm.ico" />
+    <Property Id="ARPPRODUCTICON" Value="KluserKVM.ico" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Kluser KVM">
+          <Component Id="Desktop" Guid="*" Win64="yes">
+            <File Id="DesktopExe" Source="$(var.Files)\kluser-kvm.exe" KeyPath="yes">
+              <Shortcut Id="Start" Directory="ProgramMenuFolder" Name="Kluser KVM"
+                        WorkingDirectory="INSTALLDIR" Advertise="yes" Icon="KluserKVM.ico" />
+            </File>
+          </Component>
+          <Component Id="Agent" Guid="*" Win64="yes">
+            <File Id="AgentExe" Source="$(var.Files)\kluser-kvm-agent.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Capture" Guid="*" Win64="yes">
+            <File Id="CaptureExe" Source="$(var.Files)\kluser-kvm-captura.exe" KeyPath="yes" />
+          </Component>
+          <Component Id="Notices" Guid="*" Win64="yes">
+            <File Id="NoticesTxt" Source="$(var.Files)\AVISOS.txt" KeyPath="yes" />
+          </Component>
+          <Component Id="Rust" Guid="*" Win64="yes">
+            <File Id="RustHtml" Source="$(var.Files)\RUST.html" KeyPath="yes" />
+          </Component>
+          <Component Id="Apache" Guid="*" Win64="yes">
+            <File Id="ApacheFile" Source="$(var.Files)\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="MIT" Guid="*" Win64="yes">
+            <File Id="MitFile" Source="$(var.Files)\LICENSE-MIT" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Application" Title="Kluser KVM" Level="1">
+      <ComponentRef Id="Desktop" />
+      <ComponentRef Id="Agent" />
+      <ComponentRef Id="Capture" />
+      <ComponentRef Id="Notices" />
+      <ComponentRef Id="Rust" />
+      <ComponentRef Id="Apache" />
+      <ComponentRef Id="MIT" />
+    </Feature>
+  </Product>
+</Wix>
