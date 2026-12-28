@@ -14,12 +14,16 @@ publish = false
 [workspace.dependencies]
 kkvm-wire = { path = "crates/wire" }
 kkvm-media = { path = "crates/media" }
+kkvm-media-macos = { path = "crates/media-macos" }
+kkvm-media-windows = { path = "crates/media-windows" }
+kkvm-media-linux = { path = "crates/media-linux" }
 kkvm-session = { path = "crates/session" }
 kkvm-input-map = { path = "crates/input-map" }
 kkvm-input-flow = { path = "crates/input-flow" }
 kkvm-guard = { path = "crates/guard" }
 kkvm-receiver = { path = "crates/receiver" }
 kkvm-platform = { path = "crates/platform" }
+kkvm-platform-linux = { path = "crates/platform-linux" }
 kkvm-platform-macos = { path = "crates/platform-macos" }
 kkvm-platform-windows = { path = "crates/platform-windows" }
 kkvm-identity = { path = "crates/identity" }
@@ -75,3 +79,8 @@ is.opt-level = 2
 sctp-proto.opt-level = 2
 str0m.opt-level = 2
 str0m-proto.opt-level = 2
+
+# Retirar junto com o último consumidor de zbus 5 (AccessKit e cofre do Linux).
+# Veja vendor/zbus/CORRECAO.md e o teste de leitura dos cabeçalhos em platform-linux.
+[patch.crates-io]
+zbus = { path = "vendor/zbus" }

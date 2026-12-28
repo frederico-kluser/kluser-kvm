@@ -7,7 +7,7 @@ use crate::bancada::{
     A, BOTH, EXIT, Side, arm, ask_with_image, begin, paired, press, rehearse, release, until,
 };
 use kkvm_engine::{Command, ImageEnd, ImageStage, Outcome, Snapshot, Stage};
-use kkvm_media::{Area, End, Format, Screen};
+use kkvm_media::{Area, End, Format, Quality, Screen};
 use kkvm_platform::{Held, Monitor, Phase};
 use kkvm_session::{Cause, Limits};
 use kkvm_wire::{PointerMode, VideoEnd};
@@ -263,6 +263,44 @@ fn com_a_imagem_parada_ninguem_clica() {
     click(&a, &b, true);
 }
 
+/// Um computador que não acompanha a própria tela mostra menos e, se nem assim der, nada. O teclado não espera por
+/// ela, e ela volta sozinha.
+#[test]
+fn a_imagem_diminui_para_e_volta_conforme_da() {
+    let [a, b] = paired();
+    connect(&a, &b);
+    show(&a, &b);
+    begin_over_image(&a, &b);
+    let wait_quality = |rate: u32, pixels: u32| {
+        until(&format!("{pixels} pixels a {rate} quadros"), || {
+            let asked = b.projector.asked();
+            asked.is_some_and(|(_, q)| (q.rate, q.pixels) == (rate, pixels))
+        });
+    };
+    wait_quality(60, Quality::FULL.pixels);
+    b.projector.lag(Duration::from_millis(300));
+    wait_quality(30, 1_280 * 720);
+    click(&a, &b, true);
+    b.projector.lag(Duration::from_millis(800));
+    for side in [&a, &b] {
+        side.wait_image(ImageStage::Stalled);
+    }
+    click(&a, &b, false);
+    // Volta com uma imagem diferente. Uma indicação Live com o quadro antigo não basta.
+    b.projector.paint(179);
+    b.projector.lag(Duration::ZERO);
+    for side in [&a, &b] {
+        side.wait_image(ImageStage::Live);
+    }
+    until("imagem nova depois da pausa", || shade(&a) == Some(179));
+    wait_current(&a);
+    click(&a, &b, true);
+    // O teste de congestionamento exige a volta a 1080p60 em 20 s com banda conhecida.
+    // Aqui a estimativa do loopback varia, mas têm de continuar chegando quadros.
+    b.projector.paint(63);
+    until("segunda imagem nova", || shade(&a) == Some(63));
+}
+
 /// Uma imagem deitada de um monitor em pé, ou o contrário, não diz onde um clique cairia.
 #[test]
 fn a_imagem_precisa_ter_a_forma_do_monitor() {
@@ -410,6 +448,18 @@ fn sem_formato_em_comum_ninguem_ve_um_seletor() {
     wait_ended(&b, ImageEnd::NoFormat);
     assert_eq!(b.projector.pickers(), 0);
     begin(&a, &b);
+}
+
+/// Sem o codificador preferido, a imagem segue com o de reserva.
+#[test]
+fn sem_o_codificador_do_sistema_vale_o_de_reserva() {
+    let [a, b] = kkvm_workbench::group(["Mesa", "Sala"], Limits::default());
+    b.0.projector.speaks(&[Format::Vp8], &[Format::H264]);
+    let [a, b] = [a, b].map(Side::from);
+    connect(&a, &b);
+    show(&a, &b);
+    let format = b.projector.asked().map(|(format, _)| format);
+    assert_eq!(format, Some(Format::Vp8));
 }
 
 #[test]

@@ -2,12 +2,12 @@
 
 mod comum;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use comum::{A, B, Pair, lan, settings};
 use kkvm_lab::Conditions;
 use kkvm_transport::{Down, Fence, Link, LinkError, LinkEvent, SendError, Sent, Settings, Subnet};
-use kkvm_wire::Lane;
+use kkvm_wire::{Lane, MAX_PACKET};
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -38,6 +38,62 @@ fn encerrar_avisa_o_outro_lado_sem_esperar_o_prazo() {
     assert_eq!(pair.b.down(), Some(Down::Remote));
     assert!(pair.now() - start < MS * 100, "{:?}", pair.now() - start);
     assert_eq!(pair.send_a(Lane::Input, b"x"), Err(SendError::NotUp));
+}
+
+/// Quando o SCTP desiste de uma mensagem, ele avisa o par a cada confirmação que chega, e cada aviso pede outra
+/// confirmação na hora. Com uma fila na rede, esse vaivém se sustentava sozinho e tomava a vazão toda.
+#[test]
+fn uma_fila_nao_poe_a_pilha_a_conversar_sozinha() {
+    let slow = |bandwidth| Conditions {
+        bandwidth: Some(bandwidth),
+        queue: MS * 200,
+        ..Conditions::default()
+    };
+    let mut pair = Pair::connected(1, slow(4_000_000));
+    pair.share_air();
+    // Um mouse de 1000 Hz. Devolve os bytes por milissegundo, nos dois sentidos.
+    let moves = |pair: &mut Pair, time: u32| {
+        let before = pair.a.data_bytes + pair.b.data_bytes;
+        for _ in 0..time {
+            let _ = pair.send_a(Lane::Motion, &[0; 48]);
+            pair.run(MS);
+        }
+        (pair.a.data_bytes + pair.b.data_bytes - before) / u64::from(time)
+    };
+    let usual = moves(&mut pair, 2_000);
+    pair.set(slow(100_000));
+    moves(&mut pair, 300);
+    pair.set(slow(4_000_000));
+    let after: Vec<_> = (0..20).map(|_| moves(&mut pair, 100)).collect();
+    let worst = after.iter().max().copied().unwrap_or_default();
+    assert!(worst < usual * 3, "de {usual} para {after:?}");
+}
+
+/// As três vias são da entrada e dos avisos: um quadro da tela não passa por nenhuma, nem por engano.
+#[test]
+fn nenhuma_via_leva_mais_do_que_um_pacote() {
+    for lane in Lane::ALL {
+        let mut pair = Pair::connected(1, Conditions::default());
+        assert_eq!(pair.send_b(lane, &[7; MAX_PACKET]), Ok(Sent::Queued));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 1);
+        let sent = pair.send_b(lane, &[7; MAX_PACKET + 1]);
+        assert_eq!(sent, Err(SendError::TooBig));
+        assert_eq!(pair.b.down(), Some(Down::Malformed));
+        pair.run(MS * 50);
+        assert_eq!(pair.a.packets().count(), 0);
+    }
+}
+
+/// Executar ensaios demorados antes da perda não deve consumir o prazo da abertura.
+#[test]
+fn cada_par_comeca_com_um_relogio_novo() {
+    let first = Pair::new(1, Conditions::default());
+    let before = Instant::now();
+    let second = Pair::new(2, Conditions::default());
+    assert!(second.instant() >= before);
+    assert_eq!(second.now(), Duration::ZERO);
+    assert_eq!(first.now(), Duration::ZERO);
 }
 
 /// Perder qualquer datagrama da abertura só atrasa. Cada lado fala assim que pode, como faz o programa, e o
@@ -92,7 +148,7 @@ fn canal_extra_encerra() {
     use str0m::net::{Protocol, Receive};
     use str0m::{Candidate, Event, Input, Output, Rtc};
 
-    let start = comum::start();
+    let start = Instant::now();
     let mut rogue = Rtc::builder()
         .set_crypto_provider(std::sync::Arc::new(str0m::crypto::from_feature_flags()))
         .set_dtls_version(str0m::config::DtlsVersion::Dtls13)
@@ -226,17 +282,17 @@ fn so_conecta_dentro_da_rede_escolhida() {
     let inside = settings(A, lan(A));
     // O par anuncia um endereço de outra rede.
     let elsewhere = "198.51.100.7:5000".parse().expect("endereço");
-    let (offered, _) = Link::offer(&inside, comum::start()).expect("proposta");
-    let (_, offer) = Link::offer(&inside, comum::start()).expect("proposta");
+    let (offered, _) = Link::offer(&inside, Instant::now()).expect("proposta");
+    let (_, offer) = Link::offer(&inside, Instant::now()).expect("proposta");
     let outside = settings(elsewhere, Fence::Open);
-    let (_, answer) = Link::answer(&outside, &offer, comum::start()).expect("responde");
+    let (_, answer) = Link::answer(&outside, &offer, Instant::now()).expect("responde");
     assert_eq!(
-        offered.accept(&answer, comum::start()).err(),
+        offered.accept(&answer, Instant::now()).err(),
         Some(LinkError::NoRemotePath)
     );
-    let (_, foreign) = Link::offer(&outside, comum::start()).expect("proposta");
+    let (_, foreign) = Link::offer(&outside, Instant::now()).expect("proposta");
     assert_eq!(
-        Link::answer(&settings(B, lan(B)), &foreign, comum::start()).err(),
+        Link::answer(&settings(B, lan(B)), &foreign, Instant::now()).err(),
         Some(LinkError::NoRemotePath)
     );
 }
@@ -262,7 +318,7 @@ fn pacote_de_fora_e_recusado() {
 
 #[test]
 fn descricao_com_secao_inesperada_e_recusada() {
-    let (_, offer) = Link::offer(&settings(A, lan(A)), comum::start()).expect("proposta");
+    let (_, offer) = Link::offer(&settings(A, lan(A)), Instant::now()).expect("proposta");
     let with = |kind: &str| format!("{offer}m={kind} 9 UDP/TLS/RTP/SAVPF 111\r\n");
     // Nem a conexão que pode levar imagem aceita combiná-la aqui.
     for video in [false, true] {
@@ -270,10 +326,10 @@ fn descricao_com_secao_inesperada_e_recusada() {
             video,
             ..settings(B, lan(B))
         };
-        assert!(Link::answer(&mine, &offer, comum::start()).is_ok());
+        assert!(Link::answer(&mine, &offer, Instant::now()).is_ok());
         for text in [&with("audio"), &with("video"), "v=0"] {
             assert_eq!(
-                Link::answer(&mine, text, comum::start()).err(),
+                Link::answer(&mine, text, Instant::now()).err(),
                 Some(LinkError::BadDescription),
                 "{text}"
             );
@@ -286,7 +342,7 @@ fn sem_endereco_local_nao_ha_conexao() {
     let mut none = settings(A, lan(A));
     none.paths.clear();
     assert_eq!(
-        Link::offer(&none, comum::start()).err(),
+        Link::offer(&none, Instant::now()).err(),
         Some(LinkError::NoLocalPath)
     );
 }
@@ -353,6 +409,9 @@ fn cerca_da_rede_local() {
     let open = |a: &str| Fence::Open.allows(a.parse().expect("endereço"));
     assert!(open("8.8.8.8:5000") && open("[2001:db8::1]:40000"));
     assert!(!open("127.0.0.1:5000") && !open("8.8.8.8:80") && !open("224.0.0.1:5000"));
+    let relayed = Fence::Relayed(Box::new(Fence::Open));
+    let relayed = |a: &str| relayed.allows(a.parse().expect("endereço"));
+    assert!(relayed("8.8.8.8:5000") && !relayed("8.8.8.8:80") && !relayed("127.0.0.1:5000"));
     // Prefixos extremos não estouram a conta.
     let all = Subnet {
         address: "10.0.0.1".parse().expect("ip"),
@@ -368,7 +427,7 @@ fn cerca_da_rede_local() {
 
 #[test]
 fn quem_nao_recebe_a_resposta_nao_envia() {
-    let start = comum::start();
+    let start = Instant::now();
     let (offered, offer) = Link::offer(&settings(A, lan(A)), start).expect("proposta");
     let (mut b, _) = Link::answer(&settings(B, lan(B)), &offer, start).expect("resposta");
     drop(offered);

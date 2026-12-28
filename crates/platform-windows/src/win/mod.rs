@@ -17,6 +17,23 @@ use windows_sys::Win32::UI::HiDpi::{
 
 struct Windows;
 
+/// Um pedido por captura ou aplicação ativa. O diagnóstico não muda o relógio.
+struct Clock;
+
+impl Clock {
+    fn request() -> Option<Self> {
+        // SAFETY: a API do sistema só recebe o período em milissegundos.
+        (unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) } == 0).then(|| Self)
+    }
+}
+
+impl Drop for Clock {
+    fn drop(&mut self) {
+        // SAFETY: corresponde a um único pedido que teve sucesso, com o mesmo período.
+        unsafe { windows_sys::Win32::Media::timeEndPeriod(1) };
+    }
+}
+
 impl Platform for Windows {
     fn diagnosis(&self) -> Box<dyn Diagnosis> {
         Box::new(diagnosis::WindowsDiagnosis)

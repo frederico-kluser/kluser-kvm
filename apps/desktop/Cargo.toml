@@ -28,7 +28,14 @@ kkvm-ui.workspace = true
 # Só pelos recursos padrão: barra de título no GNOME e bibliotecas do Wayland carregadas ao abrir.
 winit = "0.30.13"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+kkvm-media-linux.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+kkvm-media-macos.workspace = true
+
 [target.'cfg(windows)'.dependencies]
+kkvm-media-windows.workspace = true
 windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 
 [dev-dependencies]

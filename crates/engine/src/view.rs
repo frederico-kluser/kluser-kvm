@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub interface: Option<String>,
     /// Se a procura está ligada.
     pub searching: bool,
+    /// Conexão com o sinalizador. Ausente ao iniciar.
+    pub online: Option<crate::OnlineView>,
     /// Recepção aberta.
     pub receiving: Option<Receiving>,
     /// Computadores conhecidos e vistos.
@@ -41,6 +43,8 @@ pub struct Snapshot {
     /// Quem controla ou controlava este computador ainda pode estar por trás de um clique. Só encerrar e fechar
     /// avisos funciona.
     pub locked: bool,
+    /// Se a consulta de formatos terminou, inclusive quando nenhum está disponível.
+    pub video_checked: bool,
     /// Se este computador consegue mostrar a própria tela a quem o controla.
     pub can_show: bool,
     /// Se este computador consegue abrir a imagem da tela de outro.
@@ -48,8 +52,10 @@ pub struct Snapshot {
 }
 
 /// Identidade desta instalação.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Me {
+    /// Só a chave pública, para cadastro manual a pedido da pessoa.
+    pub public_key: PeerId,
     /// Nome mostrado aos outros.
     pub nickname: String,
     /// Forma curta da chave.
@@ -58,6 +64,14 @@ pub struct Me {
     pub ephemeral: bool,
     /// Tecla de saída e de parada.
     pub exit_key: KeyUsage,
+}
+
+impl std::fmt::Debug for Me {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Me")
+            .field("ephemeral", &self.ephemeral)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Recepção aberta, com prazo.
@@ -140,6 +154,10 @@ pub enum Stage {
 /// Sessão em andamento.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionView {
+    /// Opção do convite assinado, ausente na rede local.
+    pub reach: Option<kkvm_net::Reach>,
+    /// Caminho em uso pela internet. Ausente na negociação e na rede local.
+    pub route: Option<kkvm_net::RouteKind>,
     /// Papel deste computador.
     pub role: Role,
     /// Par.
@@ -184,7 +202,8 @@ pub enum ImageStage {
     Opening,
     /// Em dia. Em quem recebe, está sendo mostrada.
     Live,
-    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá.
+    /// Parou de chegar. O que está na janela pode não ser mais o que acontece lá. Em quem recebe, parou de sair,
+    /// porque a rede ou este computador não dá conta dela.
     Stalled,
 }
 
@@ -291,6 +310,8 @@ pub enum Notice {
 /// Como uma sessão terminou.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
+    /// O convite foi pela internet. Uma repetição deve passar novamente pelo servidor.
+    pub online: bool,
     /// Papel deste computador nela.
     pub role: Role,
     /// O par.
@@ -313,6 +334,9 @@ impl std::fmt::Display for Outcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(failure) = &self.failure {
             return failure.fmt(f);
+        }
+        if self.cause == Cause::LeaseExpired {
+            return f.write_str("O servidor deixou de renovar a autorização. O controle terminou.");
         }
         let other = &self.nickname;
         let by_peer = self.ending.is_some_and(|e| e.by_peer) || self.cause == Cause::PeerStop;

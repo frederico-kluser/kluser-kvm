@@ -46,7 +46,30 @@ nessa área, com a mesma proporção. Quem comprime e abre é o sistema operacio
 próprio. VP8 fica de reserva. Quem recebe usa o primeiro formato que conhece entre os que quem controla sabe abrir. Sem
 nenhum em comum, o controle segue sem imagem.
 
-A taxa de bits acompanha o que a rede aguenta, até 12 Mbit/s. Mudar também o tamanho e a cadência ainda não está pronto.
+## Quando a rede ou o computador não acompanham
+
+A taxa diminui primeiro. Se o aperto continua, a imagem perde cadência e depois tamanho.
+A intenção é preservar a leitura e deixar a entrada passar. Os tamanhos abaixo são limites de área.
+A imagem mantém a proporção e a orientação do monitor escolhido.
+
+| Ordem | Limite de área | Quadros por segundo | Teto de vídeo |
+|---|---:|---:|---:|
+| 1 | 1920 × 1080 | 60 | 12 Mbit/s |
+| 2 | 1920 × 1080 | 30 | 6 Mbit/s |
+| 3 | 1600 × 900 | 30 | 3,5 Mbit/s |
+| 4 | 1280 × 720 | 30 | 2 Mbit/s |
+
+A captura informa a idade de cada quadro. Se a imagem sai tarde demais mesmo no último degrau, a
+janela avisa que está parada. Teclado e movimento relativo continuam. Cliques sobre uma imagem
+desatualizada ficam bloqueados. O motor testa a recuperação um degrau por vez e espera mais depois
+de uma tentativa que falhou. Se a estimativa oscila em torno do mínimo para a subida, o motor
+continua medindo, com a reserva da entrada incluída na conta. As retomadas só valem dentro
+do compartilhamento que continua autorizado.
+
+A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Uma fila que cresce depressa
+ou descarta muitos pacotes interrompe o vídeo até esvaziar. Um quadro-chave recomeça a sequência.
+O teto do relay também limita o reinício da estimativa e a procura por mais banda.
+Veja a [decisão técnica](adr/rtc.md#prioridade-da-entrada) e os [resultados](../reports/congestionamento.md).
 
 ## Na janela de quem controla
 
@@ -96,6 +119,7 @@ Com captura, codificador e decodificador simulados:
 |---|---|
 | Filas, vez de comprimir, recomeço depois de uma falta e fim que apaga a última imagem | `crates/media/tests` |
 | Perda, rede estreita, cinquenta trilhas seguidas e nenhum pacote de vídeo sem imagem | `crates/transport/tests/imagem.rs` |
+| Perdas de 1% e 3%, fila curta, tela parada e banda compartilhada | [Ensaio de congestionamento](../reports/congestionamento.md) |
 | Imagem e teclas na mesma conexão, por soquetes reais | `crates/net/tests/loopback.rs` |
 | Pedido, escolha, recusa, retirada, falha, ponteiro sobre a imagem e cinquenta vezes sem sobrar nada | `crates/engine/tests/motor/imagem.rs` |
 | As telas, do pedido ao fim | `crates/ui/tests` |
@@ -105,4 +129,4 @@ Com captura, codificador e decodificador simulados:
 
 O desenho foi conferido no CI: por software no Linux e no Windows, e na placa de uma máquina virtual no macOS.
 
-Pendente: captura e codificadores de cada sistema, a janela em um monitor de verdade e qualquer medida de tempo.
+Consulte [o estado por sistema](estado.md). A apresentação em monitor físico e a latência entre duas máquinas continuam pendentes.

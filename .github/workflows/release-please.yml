@@ -30,5 +30,8 @@ jobs:
         if: steps.versao.outputs.prs_created == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RAMO: ${{ fromJSON(steps.versao.outputs.pr).headBranchName }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$RAMO"
+          # O runner avalia env mesmo quando o passo será pulado. Sem mudança, a ação omite pr.
+          RAMO: ${{ fromJSON(steps.versao.outputs.pr || '{}').headBranchName }}
+        run: |
+          test -n "$RAMO"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$RAMO"

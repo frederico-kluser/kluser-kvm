@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod home;
+mod internet;
 mod pairing;
 mod parts;
 mod report;
@@ -41,6 +42,7 @@ enum Tab {
     #[default]
     Control,
     Receive,
+    Internet,
     Settings,
 }
 
@@ -67,6 +69,7 @@ struct Start {
 #[derive(Default)]
 pub struct Screens {
     tab: Tab,
+    internet: internet::Form,
     scene: Scene,
     /// Até quando os botões que autorizam ficam desligados.
     calm: Option<Instant>,
@@ -92,6 +95,13 @@ pub struct Screens {
 impl Screens {
     /// Desenha a tela do momento e devolve o que a pessoa pediu.
     pub fn show(&mut self, ui: &mut Ui, view: &Snapshot) -> Vec<Command> {
+        if view
+            .online
+            .as_ref()
+            .is_none_or(|online| online.stage != kkvm_engine::AccessStage::Code)
+        {
+            self.internet.clear_code();
+        }
         self.follow(ui.ctx(), view);
         let mut asks = Asks::new();
         match (&view.session, &view.pairing) {

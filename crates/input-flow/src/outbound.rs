@@ -3,11 +3,12 @@ use std::time::Duration;
 use kkvm_wire::{Anchor, Body, KeyUsage, MAX_TOTAL, Packet, Phase, PointerMode, ScrollUnit};
 
 use crate::Time;
+use crate::cadence::Cadence;
 
 /// Cadência de envio de movimento.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SendPolicy {
-    /// Intervalo mínimo entre amostras. Movimento mais rápido é agregado.
+    /// Intervalo mínimo entre amostras, por melhor que seja a rede. Movimento mais rápido é agregado.
     pub min_interval: Duration,
     /// Primeira espera antes de repetir a última amostra não confirmada.
     pub resend_after: Duration,
@@ -79,6 +80,7 @@ impl Position {
 pub struct Outbound {
     generation: u32,
     policy: SendPolicy,
+    cadence: Cadence,
     position: Position,
     /// Há movimento que nenhuma amostra ou âncora representou ainda.
     dirty: bool,
@@ -104,6 +106,7 @@ impl Outbound {
         Self {
             generation,
             policy,
+            cadence: Cadence::default(),
             position: Position::start(mode),
             dirty: false,
             input_seq: 0,
@@ -210,13 +213,21 @@ impl Outbound {
         self.sync
     }
 
+    /// Ida e volta medida agora. Em uma rede lenta ou com fila, o movimento passa a sair em menos amostras.
+    pub fn pace(&mut self, now: Time, rtt: Duration) {
+        self.cadence.measured(now, rtt);
+    }
+
+    /// Quando a próxima amostra nova pode sair.
+    fn next_sample_at(&self) -> Time {
+        let interval = self.policy.min_interval.max(self.cadence.interval());
+        self.last_sent_at.map_or(Time::ZERO, |at| at + interval)
+    }
+
     /// Amostra de movimento devida agora, se houver: nova, ou repetição da última não confirmada.
     pub fn poll_motion(&mut self, now: Time) -> Option<Packet> {
         if self.dirty {
-            if self
-                .last_sent_at
-                .is_some_and(|t| now < t + self.policy.min_interval)
-            {
+            if now < self.next_sample_at() {
                 return None;
             }
             self.dirty = false;
@@ -267,10 +278,7 @@ impl Outbound {
     /// Quando [`Outbound::poll_motion`] terá algo a dizer.
     pub fn next_motion_at(&self) -> Option<Time> {
         if self.dirty {
-            return Some(
-                self.last_sent_at
-                    .map_or(Time::ZERO, |t| t + self.policy.min_interval),
-            );
+            return Some(self.next_sample_at());
         }
         self.unconfirmed.map(|p| p.next_at)
     }

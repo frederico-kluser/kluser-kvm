@@ -5,7 +5,7 @@ mod comum;
 use std::sync::Arc;
 use std::time::Duration;
 
-use comum::Pair;
+use comum::{Pair, number};
 use kkvm_lab::Conditions;
 use kkvm_media::{Coded, Format};
 use kkvm_transport::{LinkEvent, Pace, TrackError};
@@ -18,20 +18,8 @@ const PACE: Pace = Pace {
     most: 20_000_000,
 };
 
-/// Um quadro com cara de VP8: o primeiro bit diz se ele depende do anterior. O resto identifica o quadro.
 fn vp8(pair: &Pair, number: u32, key: bool, size: usize) -> Coded {
-    let mut bytes = vec![u8::from(!key)];
-    bytes.extend(number.to_be_bytes());
-    bytes.resize(size.max(bytes.len()), number as u8);
-    Coded {
-        key,
-        at: pair.instant(),
-        bytes: bytes.into(),
-    }
-}
-
-fn number(frame: &Coded) -> u32 {
-    u32::from_be_bytes(frame.bytes[1..5].try_into().expect("número"))
+    comum::vp8(pair.instant(), number, key, size)
 }
 
 fn open(pair: &mut Pair, stream: u16, format: Format) {
@@ -348,11 +336,91 @@ fn a_rede_estreita_segura_a_origem_e_e_medida() {
         }
     }
     let budget = pair.b.log.iter().rev().find_map(|(_, e)| match e {
-        LinkEvent::Budget(bits) => Some(*bits),
+        LinkEvent::Measure(measure) => Some(measure.budget),
         _ => None,
     });
     let budget = budget.expect("medida");
     assert!((1_000_000..4_500_000).contains(&budget), "{budget}");
     // Cerca de quinze quadros por segundo cabem, e não os sessenta pedidos.
     assert!((100..600).contains(&n), "{n} quadros");
+}
+
+/// Faz o papel de um codificador que segue as estimativas, a sessenta quadros por segundo.
+struct Encoder {
+    rate: u32,
+    shown: u32,
+}
+
+impl Encoder {
+    /// Trabalha por um tempo. Devolve a vazão e a maior estimativa avisada.
+    fn run(&mut self, pair: &mut Pair, time: Duration) -> (u64, u32) {
+        let (start, before) = (pair.now(), pair.b.link.counters().bytes_sent);
+        let (mut room, mut most) = (true, 0);
+        while pair.now() - start < time {
+            for (_, event) in pair.b.log.drain(..) {
+                match event {
+                    LinkEvent::Room => room = true,
+                    LinkEvent::Measure(measure) => self.rate = measure.budget,
+                    _ => {}
+                }
+            }
+            most = most.max(self.rate);
+            if room {
+                let frame = vp8(pair, self.shown, self.shown == 0, self.rate as usize / 480);
+                self.shown += 1;
+                room = pair.show(&frame);
+            }
+            pair.run(17 * MS);
+        }
+        let sent = pair.b.link.counters().bytes_sent - before;
+        (sent * 8 / time.as_secs(), most)
+    }
+}
+
+/// Um relay tem teto. A imagem fica abaixo dele enquanto o caminho passa por ali, e volta ao normal depois.
+#[test]
+fn o_teto_do_caminho_vale_para_a_trilha_aberta_e_para_a_proxima() {
+    const LIMIT: u32 = 4_000_000;
+    let mut pair = Pair::with_video(9, Conditions::default());
+    let mut encoder = Encoder {
+        rate: PACE.first,
+        shown: 0,
+    };
+    let under = |(sent, most): (u64, u32)| {
+        assert!(sent < u64::from(LIMIT) * 6 / 5, "{sent} bits por segundo");
+        assert!(most <= LIMIT, "avisou {most}");
+    };
+    open(&mut pair, 1, Format::Vp8);
+    let (free, _) = encoder.run(&mut pair, 4 * SECOND);
+    assert!(free > u64::from(LIMIT) * 2, "{free}");
+
+    // O aviso vem na hora, sem esperar uma medição.
+    pair.act(|_, b, now| b.limit_images(now, Some(LIMIT)));
+    assert!(
+        pair.b.count(&LinkEvent::Measure(kkvm_transport::Measure {
+            budget: LIMIT,
+            loss: 0,
+            delay: None
+        })) > 0
+    );
+    // Uma retomada e uma nova busca por banda também obedecem ao limite da rota.
+    pair.act(|_, b, now| {
+        b.hold(now);
+        b.pace(now, PACE);
+        b.seek(now, PACE.most);
+    });
+    under(encoder.run(&mut pair, 5 * SECOND));
+
+    // A trilha seguinte já nasce com ele. Quem mostra não sabe disso até a primeira medição.
+    close(&mut pair);
+    encoder = Encoder {
+        rate: LIMIT,
+        shown: 0,
+    };
+    open(&mut pair, 2, Format::Vp8);
+    under(encoder.run(&mut pair, 5 * SECOND));
+
+    pair.act(|_, b, now| b.limit_images(now, None));
+    let (again, _) = encoder.run(&mut pair, 5 * SECOND);
+    assert!(again > u64::from(LIMIT) * 2, "{again}");
 }

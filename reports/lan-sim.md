@@ -53,7 +53,7 @@ controla. A lista tem de ser igual, item por item: nada perdido, repetido ou for
 cargo test --locked -p kkvm-lan-sim
 
 # as cem, em cerca de dez minutos
-KKVM_RELATORIO=cem.md cargo test --locked -p kkvm-lan-sim -- --ignored
+KKVM_RELATORIO=cem.md cargo test --locked -p kkvm-lan-sim cem_sessoes -- --ignored
 ```
 
 O segundo comando grava a tabela no arquivo indicado. Nenhum dos dois toca no teclado, no mouse ou na tela do

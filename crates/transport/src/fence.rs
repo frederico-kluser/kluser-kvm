@@ -54,6 +54,8 @@ pub enum Fence {
     Loopback,
     /// Internet, sem endereços que não fazem sentido como par.
     Open,
+    /// Somente endereços que o par reservou em um relay e assinou, entre os que a outra cerca permite.
+    Relayed(Box<Fence>),
 }
 
 /// Portas abaixo desta são de serviços do sistema. Um par nunca as usa, e aceitá-las permitiria
@@ -76,7 +78,13 @@ impl Fence {
             }
             Self::Loopback => ip.is_loopback(),
             Self::Open => is_routable(ip),
+            Self::Relayed(within) => within.allows(address),
         }
+    }
+
+    /// Se só os endereços de relay do par servem.
+    pub(crate) fn wants_relay(&self) -> bool {
+        matches!(self, Self::Relayed(_))
     }
 }
 

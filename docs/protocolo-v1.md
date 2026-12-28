@@ -80,6 +80,18 @@ intervalo depois do clique e diz isso no campo “última transição enviada = 
 Como os totais são cumulativos, perder um movimento não perde deslocamento: o próximo já o inclui. O
 último é reenviado algumas vezes até ser confirmado pelo pulso.
 
+Pelo mesmo motivo, quem controla pode mandar menos amostras sem perder nada, e faz isso quando a rede aperta. O
+normal é uma por milissegundo, ou uma a cada oitavo da ida e volta se a rota é longa, até 4 ms. Se os pulsos mostram
+uma fila que não passa, o intervalo dobra até chegar a 8 ms, e volta aos poucos depois que ela acaba. Mil amostras por
+segundo gastam 1,2 Mbit/s, e em uma rede estreita elas tomariam a vez das teclas.
+
+Para distinguir variação de uma fila pequena, o emissor compara o menor e o maior
+tempo de três pulsos. Em cinco grupos nos últimos 15 segundos, se houve ao menos
+uma resposta até 5 ms acima da rota livre e a diferença entre as respostas passou
+de 10 ms em cada grupo, considera que o atraso oscila. Nesse caso, espera uma
+ida e volta mínima acima de 16 ms no grupo para frear. Uma fila maior continua
+freando na primeira decisão. A regra só afeta a frequência do movimento.
+
 ## Imagem da tela
 
 Os quadros não passam por estas vias. Aqui só se combina quando eles existem, com quatro passos:

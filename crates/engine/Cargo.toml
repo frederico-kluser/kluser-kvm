@@ -15,6 +15,7 @@ kkvm-ipc.workspace = true
 kkvm-lan-signaling.workspace = true
 kkvm-media.workspace = true
 kkvm-net.workspace = true
+kkvm-online.workspace = true
 kkvm-pairing.workspace = true
 kkvm-platform.workspace = true
 kkvm-session.workspace = true
@@ -25,9 +26,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
+zeroize = "1.9"
+
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+kkvm-signal-api.workspace = true
+reqwest.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { version = "0.26", default-features = false }
+turn-server-proto = "0.8"
+kkvm-online = { workspace = true, features = ["loopback"] }
+kkvm-signal = { path = "../../apps/signal" }
+tempfile = "3"
 kkvm-lab.workspace = true
 kkvm-workbench.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["time"] }
 
 [lints]
 workspace = true

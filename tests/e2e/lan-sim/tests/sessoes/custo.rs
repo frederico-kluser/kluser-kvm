@@ -1,0 +1,165 @@
+//! B6. Duas janelas e dois agentes, cada qual no seu processo. Só as mesas são simuladas.
+use std::thread::sleep;
+use std::time::Duration;
+
+use kkvm_lan_sim::{FromHands, FromWindow, Sample, ToHands, ToWindow, hear, say};
+
+use super::{EXIT, Hands, PATIENCE, Side, find_by_address, pair};
+
+fn panel(side: &mut Side) -> Sample {
+    say(&mut side.asks, &ToWindow::Measure).expect("pedido ao painel");
+    let Some(FromWindow::Usage(usage)) = hear(&mut side.answers).expect("painel") else {
+        panic!("falta a medida do painel");
+    };
+    usage
+}
+
+fn agent(hands: &Hands) -> Sample {
+    say(&hands.asks, &ToHands::Measure).expect("pedido ao agente");
+    let Ok(FromHands::Usage(usage)) = hands.answers.recv_timeout(PATIENCE) else {
+        panic!("falta a medida do agente");
+    };
+    usage
+}
+
+fn drive(hands: &Hands, seconds: u32) -> u32 {
+    say(&hands.asks, &ToHands::Move(seconds)).expect("pedido de movimento");
+    let limit = PATIENCE + Duration::from_secs(seconds.into());
+    let Ok(FromHands::Late(late)) = hands.answers.recv_timeout(limit) else {
+        panic!("o gerador não terminou a carga");
+    };
+    late
+}
+
+#[derive(Default)]
+struct Counter {
+    elapsed: Duration,
+    process: Duration,
+    caller: Duration,
+}
+
+impl Counter {
+    fn add(&mut self, from: &Sample, to: &Sample) {
+        self.elapsed += to.elapsed - from.elapsed;
+        self.process += to.process - from.process;
+        self.caller += to.caller - from.caller;
+    }
+
+    fn percent(&self, used: Duration) -> f64 {
+        100.0 * used.as_secs_f64() / self.elapsed.as_secs_f64()
+    }
+}
+
+#[derive(Default)]
+struct Work {
+    panel: Counter,
+    agent: Counter,
+}
+
+impl Work {
+    fn add(&mut self, from: &[Sample; 2], to: &[Sample; 2]) {
+        self.panel.add(&from[0], &to[0]);
+        self.agent.add(&from[1], &to[1]);
+    }
+
+    fn show(&self, label: &str) {
+        // O painel inclui a interface. A thread geradora do agente pertence à
+        // bancada, mas também mostramos o total bruto, com todas as threads.
+        let panel = self.panel.percent(self.panel.process);
+        let ui = self.panel.percent(self.panel.caller);
+        let agent = self.agent.percent(self.agent.process);
+        let load = self.agent.percent(self.agent.caller);
+        println!(
+            "{label}, painel {panel:.3}% (desenho {ui:.3}%), agente {agent:.3}% \
+             (gerador {load:.3}%), total {:.3}%, sem gerador {:.3}%",
+            panel + agent,
+            panel + agent - load
+        );
+    }
+}
+
+#[derive(Default)]
+struct Pair {
+    here: Work,
+    there: Work,
+}
+
+impl Pair {
+    fn add(&mut self, from: &[[Sample; 2]; 2], to: &[[Sample; 2]; 2]) {
+        self.here.add(&from[0], &to[0]);
+        self.there.add(&from[1], &to[1]);
+    }
+}
+
+fn run(trials: u32, warmup: u32, measured: u32) {
+    let mut idle = Pair::default();
+    let mut active = Pair::default();
+    let mut late = 0;
+    for _ in 0..trials {
+        let [mut a, mut b] = ["Mesa", "Sala"].map(Side::open);
+        pair(&mut a, &mut b);
+        a.click("Controlar");
+        a.ask(ToWindow::Miss("Pronto para receber".into()));
+        find_by_address(&mut a, &mut b, false);
+        a.see("Pronto para receber");
+        a.click("Controlar: Sala");
+        b.see("Mesa quer usar este computador");
+        b.click("Permitir");
+        a.see("Teclado e mouse permitidos.");
+        let (mut here, mut there) = (a.hands(), b.hands());
+        a.click("Testar a tecla");
+        a.see("Aperte e solte F8.");
+        here.tap(EXIT);
+        a.see("F8 funciona neste teclado.");
+        a.click("Começar a controlar");
+        a.see("Controlando Sala");
+        b.see("Mesa está usando este computador");
+
+        // A janela da bancada normalmente avança a cada 4 ms. Antes do
+        // aquecimento, tiramos as duas desse modo de operação acelerado.
+        panel(&mut a);
+        panel(&mut b);
+        let mut read = || {
+            [
+                [panel(&mut a), agent(&here)],
+                [panel(&mut b), agent(&there)],
+            ]
+        };
+        sleep(Duration::from_secs(warmup.into()));
+        let start = read();
+        sleep(Duration::from_secs(measured.into()));
+        idle.add(&start, &read());
+        drive(&here, warmup);
+        let start = read();
+        late += drive(&here, measured);
+        active.add(&start, &read());
+
+        there.ask(ToHands::Check((warmup + measured) * 1_000));
+        here.ask(ToHands::Check(0));
+        here.tell(ToHands::Tap(EXIT));
+        a.see("Você encerrou o controle.");
+        b.see("Mesa encerrou o controle.");
+        assert!(there.over().is_empty());
+        here.over();
+    }
+    println!(
+        "Sessões {trials}, {warmup} s descartados e {measured} s medidos por fase, \
+         {} movimentos, {late} emissões atrasadas pelo menos 1 ms",
+        trials * measured * 1_000
+    );
+    idle.here.show("Repouso em A");
+    idle.there.show("Repouso em B");
+    active.here.show("Movimento em A");
+    active.there.show("Movimento em B");
+}
+
+#[test]
+fn confere_os_contadores_dos_quatro_processos() {
+    run(1, 0, 1);
+}
+
+#[test]
+#[ignore = "25 minutos, executar sozinho com --release"]
+fn custo_por_computador_a_mil_hz() {
+    run(5, 30, 120);
+}

@@ -18,6 +18,7 @@ fn testes_do_verificador() {
     };
     let output = Command::new(python)
         .args(["-B", "-m", "unittest", "discover", "-s", "ops/preflight"])
+        .env("KKVM_PILOTO", env!("CARGO_BIN_EXE_kluser-kvm-signal"))
         .current_dir(root)
         .output()
         .unwrap();

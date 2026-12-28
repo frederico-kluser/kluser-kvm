@@ -24,6 +24,8 @@ use kkvm_transport::{Down, LinkEvent};
 use kkvm_wire::{Body, PointerMode, StopReason};
 use tokio::time::timeout;
 
+mod internet;
+
 use crate::Failure;
 use crate::image::Image;
 use crate::lan::addresses_of;
@@ -31,6 +33,7 @@ use crate::process::Worker;
 use crate::run::{Core, Inside};
 use crate::tasks::{Clock, Task};
 use crate::view::{Notice, Outcome, SessionView, Stage};
+use internet::{Contact, Dialog};
 
 /// Tempo para a conexão direta abrir depois do acordo.
 const CONNECT: Duration = Duration::from_secs(12);
@@ -59,10 +62,17 @@ enum Talk {
     Calling { _task: Task },
     /// Quem recebe ainda não decidiu.
     Deciding(Invited, Reply),
+    /// A mesma decisão para um convite assinado pela internet.
+    OnlineDecision(Invited, Box<Dialog>),
     /// Quem recebe autorizou e espera a proposta.
     Awaiting(AwaitingOffer),
     /// Nada mais a combinar.
     Settled,
+}
+
+enum Path {
+    Lan(Interface),
+    Internet(Contact),
 }
 
 /// Sessão em andamento.
@@ -72,7 +82,7 @@ pub(crate) struct Session {
     peer: PeerId,
     nickname: String,
     pub grants: Grants,
-    pub interface: Interface,
+    path: Path,
     talk: Talk,
     id: Option<SessionId>,
     address: Option<SocketAddr>,
@@ -224,7 +234,7 @@ impl Core {
         role: Role,
         peer: PeerId,
         grants: Grants,
-        interface: Interface,
+        path: Path,
         talk: Talk,
     ) -> Session {
         let nickname = self.peers.get(&peer).map(|p| p.nickname.clone());
@@ -234,7 +244,7 @@ impl Core {
             peer,
             nickname: nickname.unwrap_or_default(),
             grants,
-            interface,
+            path,
             talk,
             id: None,
             address: None,
@@ -267,6 +277,9 @@ impl Core {
         let stage = match (self.machine.state(), session.role) {
             (State::Local, _) => return None,
             (State::Validating, Role::Controller) => Stage::Asking,
+            (State::Validating, Role::Receiver) if matches!(session.talk, Talk::Calling { .. }) => {
+                Stage::Connecting
+            }
             (State::Validating, Role::Receiver) => Stage::Invited,
             (State::Ready, _) if !session.open => Stage::Connecting,
             (State::Ready, _) => Stage::Ready,
@@ -274,7 +287,10 @@ impl Core {
             (State::Active, _) => Stage::Active,
             (State::Leaving, _) => Stage::Leaving,
         };
+        let reach = session.contact().map(|contact| contact.reach);
         Some(SessionView {
+            reach,
+            route: reach.and_then(|_| session.wire.as_ref()?.route_kind()),
             role: session.role,
             peer: session.peer,
             nickname: session.nickname.clone(),
@@ -353,8 +369,14 @@ impl Core {
             let _ = inside.send(Inside::Answered(epoch, asking.await));
         });
         let talk = Talk::Calling { _task: task };
-        self.session =
-            Some(self.new_session(epoch, Role::Controller, peer, wants, interface, talk));
+        self.session = Some(self.new_session(
+            epoch,
+            Role::Controller,
+            peer,
+            wants,
+            Path::Lan(interface),
+            talk,
+        ));
     }
 
     fn session_of(&mut self, epoch: Epoch) -> Option<&mut Session> {
@@ -383,13 +405,15 @@ impl Core {
             // Só uma pista para a próxima vez: não gravar não atrapalha esta sessão.
             let _ = self.peers.set_hint(&client.peer(), client.address());
         }
-        if !self.authorize(epoch, grants) {
+        if !self.authorize(epoch, grants, None) {
             return;
         }
         let (me, clock) = (Arc::clone(&self.me), self.clock);
         let inside = self.inside.clone();
         if let Some(session) = self.session_of(epoch) {
-            let interface = session.interface.clone();
+            let Some(interface) = session.local().cloned() else {
+                return;
+            };
             let proposing = propose(client, granted, interface, me, epoch.get(), clock);
             session.talk = Talk::Calling {
                 _task: Task::spawn(async move {
@@ -401,11 +425,14 @@ impl Core {
 
     /// As duas pontas combinaram a conexão.
     pub(crate) fn agreed(&mut self, epoch: Epoch, result: Result<(Agreement, Wire), Failure>) {
+        let ready = self.machine.state() == State::Ready;
         let Some(session) = self.session_of(epoch) else {
             return;
         };
         match result {
-            Ok((agreement, wire)) => session.connect(&agreement, wire),
+            Ok((agreement, wire)) if ready => session.connect(&agreement, wire),
+            Ok(_) => self.stop(Cause::Protocol, None),
+            Err(failure @ Failure::Refused(_)) => self.stop(Cause::Refused, Some(failure)),
             Err(failure) => self.stop(Cause::LinkLost, Some(failure)),
         }
     }
@@ -436,7 +463,14 @@ impl Core {
         self.outcome = None;
         let (id, wants) = (invited.session(), invited.wants());
         let talk = Talk::Deciding(invited, request.reply);
-        let mut session = self.new_session(epoch, Role::Receiver, peer, wants, interface, talk);
+        let mut session = self.new_session(
+            epoch,
+            Role::Receiver,
+            peer,
+            wants,
+            Path::Lan(interface),
+            talk,
+        );
         session.id = Some(id);
         self.session = Some(session);
     }
@@ -457,7 +491,8 @@ impl Core {
 
     /// Resposta da pessoa daqui a um pedido.
     pub(crate) fn decide(&mut self, grants: Option<Grants>) {
-        let deciding = |s: &Session| matches!(s.talk, Talk::Deciding(..));
+        let deciding =
+            |s: &Session| matches!(s.talk, Talk::Deciding(..) | Talk::OnlineDecision(..));
         if !self.session.as_ref().is_some_and(deciding) {
             return;
         }
@@ -480,15 +515,25 @@ impl Core {
             input: true,
             video: grants.video && session.grants.video && !self.encodes.is_empty(),
         };
-        let Talk::Deciding(invited, reply) = std::mem::replace(&mut session.talk, Talk::Settled)
-        else {
-            return;
+        let (invited, reply) = match std::mem::replace(&mut session.talk, Talk::Settled) {
+            Talk::Deciding(invited, reply) => (invited, reply),
+            Talk::OnlineDecision(invited, dialog) => {
+                match invited.grant(&self.me, grants, now) {
+                    Ok((awaiting, bytes)) => {
+                        session.setup = Some(Instant::now() + SETUP_LIFETIME);
+                        session.talk = dialog.answer(awaiting, bytes, grants);
+                    }
+                    Err(error) => self.stop(Cause::Expired, Some(error.into())),
+                }
+                return;
+            }
+            _ => return,
         };
         match invited.grant(&self.me, grants, now) {
             Ok((awaiting, bytes)) => {
                 reply.send(bytes);
                 session.talk = Talk::Awaiting(awaiting);
-                self.authorize(epoch, grants);
+                self.authorize(epoch, grants, None);
             }
             Err(error) => self.stop(Cause::Expired, Some(error.into())),
         }
@@ -514,19 +559,32 @@ impl Core {
     }
 
     /// Registra a autorização. Devolve falso se a sessão acabou aqui.
-    fn authorize(&mut self, epoch: Epoch, grants: Grants) -> bool {
+    fn authorize(
+        &mut self,
+        epoch: Epoch,
+        grants: Grants,
+        lease: Option<kkvm_session::Lease>,
+    ) -> bool {
+        if self
+            .session_of(epoch)
+            .is_none_or(|session| session.contact().is_some() != lease.is_some())
+        {
+            return false;
+        }
         let missing = |s: &Session| s.agent.is_none();
         if self.session.as_ref().is_some_and(missing) && !self.start_agent() {
             return false;
         }
         if let Some(session) = &mut self.session {
             session.grants = grants;
-            session.setup = Some(Instant::now() + SETUP_LIFETIME);
+            session
+                .setup
+                .get_or_insert_with(|| Instant::now() + SETUP_LIFETIME);
         }
         self.drive(&[Step::Authorized {
             epoch,
             grants,
-            lease: None,
+            lease,
         }]);
         self.machine.state() == State::Ready
     }
@@ -544,11 +602,14 @@ impl Core {
                 return;
             }
         };
+        let Some(interface) = session.local() else {
+            return;
+        };
         let video = session.grants.video;
         let answered = (|| {
             let offered = awaiting.offer(&self.me, &request.body, now)?;
             let remote = &offered.agreement().remote.0;
-            let (wire, sdp) = Wire::answer(&session.interface, video, remote)?;
+            let (wire, sdp) = Wire::answer(interface, video, remote)?;
             let (agreement, bytes) = offered.answer(&self.me, Sdp(sdp))?;
             Ok::<_, Failure>((agreement, wire, bytes))
         })();
@@ -566,6 +627,7 @@ impl Core {
         let valid = self.session.as_ref().is_some_and(|s| {
             let signed = |id| is_cancel(&self.me, &s.peer, id, &request.body);
             !s.open
+                && s.local().is_some()
                 && s.role == Role::Receiver
                 && s.peer == request.from
                 && s.id.is_some_and(signed)
@@ -600,7 +662,11 @@ impl Core {
                         } => session.image.push(frame, time, contiguous),
                         LinkEvent::Refresh => session.image.refresh(),
                         LinkEvent::Room => session.image.make_room(),
-                        LinkEvent::Budget(budget) => session.image.spend(budget),
+                        LinkEvent::Measure(measure) => {
+                            if let Some(wire) = &mut session.wire {
+                                self.dirty |= session.image.measure(measure, wire);
+                            }
+                        }
                         LinkEvent::Up | LinkEvent::Down(_) | LinkEvent::Packet(..) => {}
                     }
                 }
@@ -633,6 +699,7 @@ impl Core {
             return;
         };
         let epoch = session.epoch;
+        self.online.connected = session.contact().is_some();
         session.open = true;
         session.setup = None;
         session.heard = Instant::now();
@@ -657,7 +724,14 @@ impl Core {
             Down::ExtraChannel | Down::Malformed => Cause::Protocol,
             _ => Cause::LinkLost,
         };
-        let failure = (!open && cause == Cause::LinkLost).then_some(Failure::NoDirectPath);
+        let failure = match self.session.as_ref().filter(|s| s.contact().is_some()) {
+            Some(session) if matches!(down, Down::PathLost | Down::Stalled) => session
+                .wire
+                .as_ref()
+                .map(|wire| Failure::Path(wire.troubles())),
+            Some(_) => None,
+            None => (!open && cause == Cause::LinkLost).then_some(Failure::NoDirectPath),
+        };
         self.stop(cause, failure);
     }
 
@@ -685,6 +759,9 @@ impl Core {
             }
             Event::Alive(_, micros) => {
                 let rtt = (micros > 0).then(|| Duration::from_micros(micros.into()));
+                if let Some(rtt) = rtt {
+                    session.image.feel(rtt);
+                }
                 if self.rtt_shown.elapsed() < Duration::from_millis(500) || rtt == session.rtt {
                     return;
                 }
@@ -921,9 +998,13 @@ impl Core {
         if cause == Cause::Expired {
             session.failure = match talk {
                 Talk::Calling { .. } => Some(Failure::Refused(RefusalReason::TimedOut)),
-                Talk::Deciding(..) => Some(Failure::Unanswered),
+                Talk::Deciding(..) | Talk::OnlineDecision(..) => Some(Failure::Unanswered),
                 Talk::Awaiting(_) | Talk::Settled => session.failure.take(),
             };
+        }
+        if let Path::Internet(contact) = &mut session.path {
+            contact.goodbye(talk, &self.me, session.role, cause);
+            return;
         }
         match talk {
             Talk::Deciding(invited, reply) => {
@@ -939,7 +1020,10 @@ impl Core {
                 let (Some(id), Some(address)) = (session.id, session.address) else {
                     return;
                 };
-                let (peer, interface) = (session.peer, session.interface.clone());
+                let Some(interface) = session.local().cloned() else {
+                    return;
+                };
+                let peer = session.peer;
                 let me = Arc::clone(&self.me);
                 self.farewells.spawn_local(async move {
                     let telling = async {
@@ -1007,6 +1091,7 @@ impl Core {
             self.quarantine = Some(Instant::now() + QUARANTINE);
         }
         self.outcome = Some(Outcome {
+            online: session.contact().is_some(),
             role: session.role,
             peer: session.peer,
             nickname: session.nickname,
@@ -1016,6 +1101,11 @@ impl Core {
             ending: session.ending,
             image: session.image.ended,
         });
+        if let Path::Internet(contact) = session.path
+            && let Some(account) = self.online.take()
+        {
+            self.farewells.spawn_local(contact.close(account));
+        }
         if let Some(wire) = session.wire {
             self.farewells.spawn_local(say_last(wire));
         }
@@ -1049,6 +1139,7 @@ impl Core {
         if session.setup.is_some_and(|until| Instant::now() >= until) {
             // O contato por TCP deu certo. Se já havia conexão a abrir, foi o UDP que não passou.
             let failure = match session.wire {
+                Some(ref wire) if session.contact().is_some() => Failure::Path(wire.troubles()),
                 Some(_) => Failure::NoDirectPath,
                 None => Failure::Refused(RefusalReason::TimedOut),
             };
@@ -1067,6 +1158,20 @@ impl Core {
 }
 
 impl Session {
+    pub fn local(&self) -> Option<&Interface> {
+        match &self.path {
+            Path::Lan(interface) => Some(interface),
+            Path::Internet(_) => None,
+        }
+    }
+
+    fn contact(&self) -> Option<&Contact> {
+        match &self.path {
+            Path::Lan(_) => None,
+            Path::Internet(contact) => Some(contact),
+        }
+    }
+
     pub fn is_with(&self, peer: &PeerId) -> bool {
         self.peer == *peer
     }

@@ -14,6 +14,8 @@ use std::process::ExitCode;
 use args::Task;
 
 fn main() -> ExitCode {
+    // A mensagem padrão de pânico pode conter dados da sessão.
+    std::panic::set_hook(Box::new(|_| eprintln!("falhas internas: 1")));
     let args = match args::parse(std::env::args_os().skip(1)) {
         Ok(args) => args,
         Err(problem) => {

@@ -79,7 +79,7 @@ pub struct Turn {
     pub key: bool,
     /// Vale a partir deste quadro.
     pub quality: Quality,
-    place: u32,
+    round: u32,
     given: bool,
 }
 
@@ -94,6 +94,8 @@ struct Desk {
 struct State {
     /// Quem assiste está pronto, e sabe onde o monitor está.
     live: bool,
+    /// Nenhum quadro cabe na rede por enquanto.
+    paused: bool,
     over: bool,
     quality: Quality,
     key: bool,
@@ -104,12 +106,22 @@ struct State {
     ready: VecDeque<Coded>,
     /// Lugar do monitor, depois da escolha.
     area: Option<Option<Area>>,
-    /// Quantos lugares ele já teve.
-    place: u32,
     /// O motor ainda não soube do último.
     moved: bool,
+    /// Muda quando os quadros que ainda não saíram deixam de servir.
+    round: u32,
     end: Option<End>,
     waker: Option<Waker>,
+}
+
+impl State {
+    /// Descarta o que ainda não saiu, inclusive o quadro de uma vez já dada. O próximo se decodifica sozinho.
+    fn restart(&mut self) {
+        self.round = self.round.wrapping_add(1);
+        self.out -= self.ready.len();
+        self.ready.clear();
+        self.key = true;
+    }
 }
 
 impl Desk {
@@ -138,6 +150,7 @@ impl Sharing {
         let desk = Arc::new(Desk {
             state: Mutex::new(State {
                 live: false,
+                paused: false,
                 over: false,
                 quality: Quality::FULL,
                 key: true,
@@ -145,8 +158,8 @@ impl Sharing {
                 due: None,
                 ready: VecDeque::with_capacity(TURNS),
                 area: None,
-                place: 0,
                 moved: false,
+                round: 0,
                 end: None,
                 waker: None,
             }),
@@ -161,9 +174,19 @@ impl Sharing {
         self.0.change(|state| state.live = !state.moved);
     }
 
-    /// Muda a qualidade dos próximos quadros.
+    /// Muda a qualidade dos próximos quadros. Depois de uma pausa, eles voltam.
     pub fn tune(&self, quality: Quality) {
-        self.0.change(|state| state.quality = quality);
+        self.0
+            .change(|state| (state.quality, state.paused) = (quality, false));
+    }
+
+    /// Nenhum quadro sai até [`Self::tune`]. Os que ainda não saíram são descartados: na volta, só a tela de
+    /// então interessa.
+    pub fn pause(&self) {
+        self.0.change(|state| {
+            state.paused = true;
+            state.restart();
+        });
     }
 
     /// Pede que o próximo quadro se decodifique sozinho.
@@ -219,10 +242,8 @@ impl Outlet {
                 return;
             }
             state.area = Some(area);
-            state.place = state.place.wrapping_add(1);
-            (state.moved, state.live, state.key) = (true, false, true);
-            state.out -= state.ready.len();
-            state.ready.clear();
+            (state.moved, state.live) = (true, false);
+            state.restart();
         });
     }
 
@@ -242,7 +263,7 @@ impl Outlet {
                     .wait(state)
                     .unwrap_or_else(PoisonError::into_inner)
             };
-            if !state.live || state.out == TURNS {
+            if !state.live || state.paused || state.out == TURNS {
                 state = wait(state);
                 continue;
             }
@@ -266,7 +287,7 @@ impl Outlet {
                 desk: desk.clone(),
                 key: std::mem::take(&mut state.key),
                 quality: state.quality,
-                place: state.place,
+                round: state.round,
                 given: false,
             });
         }
@@ -303,7 +324,7 @@ impl Turn {
         self.desk.clone().change(|state| {
             // O codificador não atendeu ao pedido: a próxima vez o repete.
             state.key |= self.key && !frame.key;
-            if self.place != state.place {
+            if self.round != state.round {
                 state.out -= 1;
             } else if !state.over {
                 state.ready.push_back(frame);

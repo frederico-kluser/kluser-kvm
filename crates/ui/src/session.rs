@@ -10,6 +10,7 @@ use egui::{
 use kkvm_engine::{Command, ImageEnd, ImageStage, SessionView, Snapshot, Stage};
 use kkvm_ipc::{Rehearsal, Waiting};
 use kkvm_media::Screen;
+use kkvm_net::{Reach, RelayTransport, RouteKind};
 use kkvm_platform::{Function, KeyUsage, Limitation};
 use kkvm_session::{Grants, Role};
 
@@ -87,6 +88,9 @@ impl Screens {
                 (Role::Receiver, Stage::Active) => controlled(ui, view, session, asks),
                 (_, Stage::Leaving) => parts::heading(ui, "Encerrando", "Soltando as teclas."),
             }
+            if session.reach.is_some() && session.stage != Stage::Active {
+                weak(ui, connection(session));
+            }
             if let Some(until) = session.until {
                 weak(ui, format!("Restam {}", text::left(until)));
             }
@@ -100,6 +104,13 @@ impl Screens {
             &format!("{name} quer usar este computador"),
             "Escolha o que permitir. Vale só para esta sessão.",
         );
+        if session.reach == Some(Reach::Any) {
+            parts::note(
+                ui,
+                Tone::Warning,
+                "Pela internet, a conexão direta revela o endereço de rede ao par. Se preferir ocultá-lo, recuse e peça um convite só por relay.",
+            );
+        }
         let video = session.grants.video && view.can_show;
         card(ui, |ui| {
             ui.checkbox(&mut self.allow_input, "Teclado e mouse");
@@ -479,6 +490,14 @@ fn shown(ui: &mut Ui, session: &SessionView, asks: &mut Asks) {
             "Escolha o que mostrar na janela do sistema.".into(),
             Some("Não mostrar a tela"),
         ),
+        (ImageStage::Stalled, _) => (
+            Tone::Warning,
+            format!(
+                "A imagem desta tela parou em {name}: a rede ou este computador não dá conta dela agora. Ela \
+                 volta sozinha."
+            ),
+            Some("Parar de mostrar a tela"),
+        ),
         _ => (
             Tone::Danger,
             format!("A imagem desta tela aparece em {name}."),
@@ -522,7 +541,9 @@ fn without_image(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut
     let name = &session.nickname;
     Frame::new().inner_margin(24).show(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.28);
+            // Com a rota, o tempo e o atraso em duas linhas, ainda cabe o botão de saída.
+            let height = ui.available_height();
+            ui.add_space((height * 0.28).min((height - 242.0).max(0.0)));
             ui.label(RichText::new(format!("Controlando {name}")).size(28.0));
             let back = format!("{} para voltar", text::key_name(view.me.exit_key));
             ui.label(RichText::new(back).size(20.0));
@@ -562,12 +583,23 @@ fn controlled(ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut As
 fn connection(session: &SessionView) -> String {
     let time = session.since.map(|since| text::clock(since.elapsed()));
     let trip = session.rtt.map(text::round_trip);
-    let route = Some("Rede local".into());
+    let route = Some(
+        match (session.reach, session.route) {
+            (None, _) => "Rede local",
+            (Some(Reach::RelayOnly), None) => "Internet · só por relay",
+            (Some(Reach::Any), None) => "Internet · direta ou relay",
+            (_, Some(RouteKind::Direct)) => "Internet · direta",
+            (_, Some(RouteKind::Relay(RelayTransport::Udp))) => "Internet · relay UDP",
+            (_, Some(RouteKind::Relay(RelayTransport::Tcp))) => "Internet · relay TCP",
+            (_, Some(RouteKind::Relay(RelayTransport::Tls))) => "Internet · relay TLS",
+        }
+        .into(),
+    );
     let parts: Vec<_> = [route, time, trip].into_iter().flatten().collect();
     parts.join(" · ")
 }
 
-/// Como quem é controlado retoma o computador. Não promete a tecla onde ela não é vista.
+/// Como quem é controlado retoma o computador. Não promete a tecla onde ela pode não ser vista.
 fn how_to_stop(view: &Snapshot, session: &SessionView) -> String {
     if limitations(view, session).contains(&Limitation::StopByButton) {
         return "Para encerrar, use o botão Encerrar desta janela.".into();

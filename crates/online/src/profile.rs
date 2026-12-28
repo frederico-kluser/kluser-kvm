@@ -20,12 +20,18 @@ use serde::{Deserialize, Serialize};
 /// let perfil: kkvm_online::ServerProfile = serde_json::from_str(perfil).unwrap();
 /// assert!(perfil.has_gate());
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Raw")]
 pub struct ServerProfile {
     pub(crate) origin: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) gate: Option<GateProfile>,
+}
+
+impl std::fmt::Debug for ServerProfile {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ServerProfile(..)")
+    }
 }
 
 #[derive(Deserialize)]

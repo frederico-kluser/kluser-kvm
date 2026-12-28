@@ -15,6 +15,7 @@ use reqwest::{Client, Method, RequestBuilder, Response};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use crate::edge::explain;
 use crate::error::{ClockSkew, OnlineError};
@@ -101,7 +102,11 @@ impl Server {
         if self.0.busy.load(SeqCst) {
             return Err(OnlineError::StillOnline);
         }
-        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        let code = Zeroizing::new(
+            code.chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>(),
+        );
         if !(6..=8).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err(OnlineError::CodeMalformed);
         }

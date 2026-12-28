@@ -48,11 +48,8 @@ const DEFAULT_STUN: &str = "stun:stun.cloudflare.com:3478";
 const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
-    // A mensagem de uma falha pode carregar o valor que a causou. Só o lugar no código é mostrado.
-    std::panic::set_hook(Box::new(|info| {
-        let place = info.location().map_or(("?", 0), |l| (l.file(), l.line()));
-        eprintln!("falha interna em {}:{}", place.0, place.1);
-    }));
+    // A mensagem e a localização podem revelar um valor ou um caminho privado.
+    std::panic::set_hook(Box::new(|_| eprintln!("falhas internas: 1")));
     match run() {
         Ok(text) => {
             if !text.is_empty() {
@@ -91,14 +88,12 @@ impl Args {
             let (name, value) = match option.split_once('=') {
                 Some((name, value)) => (name.to_owned(), value.to_owned()),
                 None => {
-                    let value = raw
-                        .next()
-                        .ok_or_else(|| format!("Falta o valor de {word}."))?;
+                    let value = raw.next().ok_or("Falta o valor de uma opção.")?;
                     (option.to_owned(), value?)
                 }
             };
             if args.options.insert(name, value).is_some() {
-                return Err(format!("{word} aparece duas vezes.").into());
+                return Err("Uma opção aparece duas vezes.".into());
             }
         }
         Ok(args)
@@ -118,7 +113,7 @@ impl Args {
 
     fn finish(self) -> Result<(), Failure> {
         match self.options.into_keys().next() {
-            Some(name) => Err(format!("Opção desconhecida aqui: --{name}.").into()),
+            Some(_) => Err("Opção desconhecida para este comando.".into()),
             None => Ok(()),
         }
     }
@@ -325,10 +320,10 @@ fn serve_here(folder: Folder, mut args: Args) -> Result<String, Failure> {
         let listener = Listener::bind(port)
             .await
             .map_err(|_| format!("A porta {port} de 127.0.0.1 já está em uso."))?;
-        println!(
-            "Sinalizador em 127.0.0.1:{}, só neste computador.",
-            listener.port()?
-        );
+        // Quem pede uma porta efêmera precisa da resposta para se conectar.
+        if port == 0 {
+            println!("porta={}", listener.port()?);
+        }
         let reports = tokio::spawn(report(service.clone()));
         serve(listener, service.clone(), stop_signal()).await;
         reports.abort();
@@ -350,7 +345,7 @@ async fn report(service: Arc<Service>) {
         let (issued, limit) = service.relay_usage();
         let high = limit > 0 && u64::from(issued) * 10 >= u64::from(limit) * 8;
         if high && !warned {
-            println!("aviso: 80% das credenciais de relay do mês já foram usadas");
+            println!("alerta_relay_80_por_cento=1 relay_no_mes={issued}/{limit}");
         }
         warned = high;
     }

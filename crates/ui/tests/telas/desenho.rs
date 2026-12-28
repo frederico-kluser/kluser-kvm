@@ -106,7 +106,9 @@ fn abilities(control: Availability) -> Option<Abilities> {
 fn idle() -> Snapshot {
     let wired = interface("en0", "Ethernet", Kind::Wired, [192, 0, 2, 10]);
     Snapshot {
+        online: None,
         me: Me {
+            public_key: somebody(),
             nickname: "Mesa".into(),
             short_id: "K7QF-M2XD-9TRB".into(),
             ephemeral: false,
@@ -123,6 +125,7 @@ fn idle() -> Snapshot {
         abilities: abilities(Availability::Granted),
         notice: None,
         locked: false,
+        video_checked: true,
         can_show: true,
         can_watch: true,
     }
@@ -150,6 +153,8 @@ fn computers() -> Vec<Computer> {
 fn session(role: Role, stage: Stage) -> SessionView {
     let limited = matches!(stage, Stage::Ready | Stage::Arming | Stage::Active);
     SessionView {
+        reach: None,
+        route: None,
         role,
         peer: somebody(),
         nickname: "Sala".into(),
@@ -199,6 +204,49 @@ fn scenes() -> Vec<Scene> {
         session
     };
     vec![
+        scene("internet", "Internet", idle()),
+        scene(
+            "internet-codigo",
+            "Internet",
+            Snapshot {
+                online: Some(kkvm_engine::OnlineView {
+                    stage: kkvm_engine::AccessStage::Code,
+                    peers: Vec::new(),
+                    visible_until: None,
+                    updating: false,
+                }),
+                ..idle()
+            },
+        ),
+        scene("internet-visivel", "Internet", {
+            let computers = computers();
+            let peers = computers[0].peer.into_iter().collect();
+            Snapshot {
+                online: Some(kkvm_engine::OnlineView {
+                    stage: kkvm_engine::AccessStage::Ready,
+                    peers,
+                    visible_until: Some(in_two_minutes()),
+                    updating: false,
+                }),
+                computers,
+                ..idle()
+            }
+        }),
+        during(
+            "convite-internet",
+            SessionView {
+                reach: Some(kkvm_net::Reach::Any),
+                ..session(Role::Receiver, Stage::Invited)
+            },
+        ),
+        during(
+            "internet-relay",
+            SessionView {
+                reach: Some(kkvm_net::Reach::RelayOnly),
+                route: Some(kkvm_net::RouteKind::Relay(kkvm_net::RelayTransport::Tls)),
+                ..session(Role::Controller, Stage::Active)
+            },
+        ),
         scene("controlar", "Controlar", {
             Snapshot {
                 searching: true,
@@ -255,6 +303,7 @@ fn scenes() -> Vec<Scene> {
         scene("fim-sem-imagem", "Controlar", {
             Snapshot {
                 outcome: Some(Outcome {
+                    online: false,
                     role: Role::Controller,
                     peer: somebody(),
                     nickname: "Sala".into(),
@@ -278,6 +327,7 @@ fn scenes() -> Vec<Scene> {
         scene("fim", "Controlar", {
             Snapshot {
                 outcome: Some(Outcome {
+                    online: false,
                     role: Role::Controller,
                     peer: somebody(),
                     nickname: "Sala".into(),
@@ -351,6 +401,9 @@ fn scenes() -> Vec<Scene> {
         during("controlado", session(Role::Receiver, Stage::Active)),
         during("controlado-com-imagem", {
             with_image(Role::Receiver, Stage::Active, ImageStage::Live, None)
+        }),
+        during("controlado-imagem-parada", {
+            with_image(Role::Receiver, Stage::Active, ImageStage::Stalled, None)
         }),
         during("encerrando", session(Role::Receiver, Stage::Leaving)),
     ]
@@ -450,7 +503,12 @@ fn o_teclado_alcanca_todos_os_controles() {
                     .filter_map(|n| n.accesskit_node().label()),
             );
         }
-        if scene.name.starts_with("controlando") {
+        if scene
+            .view
+            .session
+            .as_ref()
+            .is_some_and(|s| s.role == Role::Controller && s.stage == Stage::Active)
+        {
             // Nada reage ao teclado durante o controle.
             assert!(reached.is_empty(), "{reached:?}");
             continue;
@@ -555,6 +613,15 @@ fn o_controle_fica_escrito_nos_dois_lados() {
     for expected in ["Sala está usando este computador", "aperte F8", "Encerrar"] {
         assert!(there.contains(expected), "{there}");
     }
+    // Onde a tecla pode não ser vista, como no Wayland, a janela não a promete.
+    let mut unsure = named("controlado");
+    let session = unsure.view.session.as_mut().unwrap();
+    session.limitations.push(Limitation::StopByButton);
+    let there = texts(&open(&unsure, SIZE.into(), 1.0, Theme::Light)).join("\n");
+    assert!(
+        there.contains("use o botão Encerrar") && !there.contains("F8"),
+        "{there}"
+    );
 }
 
 fn named(name: &str) -> Scene {
@@ -738,4 +805,147 @@ fn gravar_imagens() {
             image.save(path).expect("arquivo");
         }
     }
+}
+
+#[test]
+fn internet_so_envia_o_codigo_mascarado_quando_a_pessoa_pede() {
+    let mut stand = open(&named("internet-codigo"), SIZE.into(), 1.0, Theme::Light);
+    let name = "Código de uso único do autenticador";
+    control(&stand, name).unwrap().click();
+    stand.step();
+    control(&stand, name).unwrap().type_text("123456");
+    stand.step();
+    assert!(!texts(&stand).join(" ").contains("123456"));
+    assert!(stand.state().2.is_empty());
+    control(&stand, "Enviar código").unwrap().click();
+    stand.step();
+    assert_eq!(
+        stand.state().2,
+        [Command::SubmitCode(String::from("123456").into())]
+    );
+    stand.step();
+    assert!(
+        control(&stand, "Enviar código")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn sair_do_desafio_descarta_o_codigo_ainda_nao_enviado() {
+    let mut stand = open(&named("internet-codigo"), SIZE.into(), 1.0, Theme::Dark);
+    let name = "Código de uso único do autenticador";
+    control(&stand, name).unwrap().click();
+    stand.step();
+    control(&stand, name).unwrap().type_text("123456");
+    stand.step();
+    assert!(
+        !control(&stand, "Enviar código")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+    stand.state_mut().1 = named("internet").view;
+    stand.step();
+    stand.state_mut().1 = named("internet-codigo").view;
+    stand.step();
+    assert!(
+        control(&stand, "Enviar código")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(stand.state().2.is_empty());
+}
+
+#[test]
+fn opcao_de_relay_vai_no_convite_e_aparece_na_sessao() {
+    let mut stand = open(&named("internet-visivel"), SIZE.into(), 1.0, Theme::Dark);
+    let peer = stand.state().1.online.as_ref().unwrap().peers[0];
+    assert!(control(&stand, "Procurar na rede").is_none());
+    control(&stand, "Usar só relay").unwrap().click();
+    stand.step();
+    assert!(stand.state().2.is_empty());
+    control(&stand, "Controlar: Sala").unwrap().click();
+    stand.step();
+    assert_eq!(
+        stand.state().2,
+        [Command::ConnectOnline {
+            peer,
+            reach: kkvm_net::Reach::RelayOnly,
+            video: false
+        }]
+    );
+    let active = open(&named("internet-relay"), SIZE.into(), 1.0, Theme::Dark);
+    assert!(texts(&active).join(" ").contains("Internet · relay TLS"));
+    let invite = open(&named("convite-internet"), SIZE.into(), 1.0, Theme::Light);
+    assert!(texts(&invite).join(" ").contains("revela o endereço"));
+}
+
+#[test]
+fn so_copia_a_chave_publica_a_pedido_e_sem_fazer_contato() {
+    fn copied(stand: &Stand) -> Vec<&str> {
+        stand
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+    let mut stand = open(&named("internet"), SIZE.into(), 1.0, Theme::Light);
+    let me = &stand.state().1.me;
+    let public = me.public_key;
+    let key = data_encoding::HEXLOWER.encode(&public);
+    assert!(copied(&stand).is_empty());
+    assert!(!texts(&stand).join(" ").contains(&key));
+    assert!(!kkvm_ui::report(&stand.state().1).contains(&key));
+    assert!(!format!("{me:?}").contains(&format!("{public:?}")));
+    control(&stand, "Copiar chave pública").unwrap().click();
+    stand.step();
+    let values = copied(&stand);
+    assert_eq!(values.len(), 1);
+    assert!(kkvm_signal::files::parse_key(values[0]) == Some(public));
+    stand.step();
+    assert!(copied(&stand).is_empty());
+    assert!(stand.state().2.is_empty());
+    assert!(!texts(&stand).join(" ").contains(&key));
+}
+
+#[test]
+fn o_cadastro_avisa_se_a_chave_muda_e_bloqueia_a_copia_apos_controle_remoto() {
+    let mut scene = named("internet");
+    scene.view.me.ephemeral = true;
+    let mut stand = open(&scene, SIZE.into(), 1.0, Theme::Dark);
+    assert!(texts(&stand).join(" ").contains("Esta chave é temporária"));
+    stand.state_mut().1.locked = true;
+    stand.run_ok();
+    assert!(
+        control(&stand, "Copiar chave pública")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn abrir_a_aba_nao_faz_contato_e_so_aceita_https() {
+    let mut stand = open(&named("internet"), SIZE.into(), 1.0, Theme::Light);
+    assert!(stand.state().2.is_empty());
+    let field = "Endereço HTTPS do servidor";
+    control(&stand, field).unwrap().click();
+    stand.step();
+    control(&stand, field)
+        .unwrap()
+        .type_text("http://kvm.example.com");
+    stand.step();
+    control(&stand, "Entrar no servidor").unwrap().click();
+    stand.step();
+    assert!(stand.state().2.is_empty());
+    stand.run_ok();
+    assert!(texts(&stand).join(" ").contains("Use só o endereço"));
 }

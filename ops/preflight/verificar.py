@@ -59,6 +59,7 @@ REASONS = {
     "zona-divergente": "o inventário é de outra zona.",
     "dns-divergente": "o registro de nomes não é o que o inventário diz.",
     "rota-ausente": "a rota desta implantação não está no inventário.",
+    "rota-inativa": "o roteador não confirma uma rota ativa e atual.",
     "rota-de-outro-dono": "a rota com este nome não é a que esta implantação criou.",
     "mudanca-inesperada": "algo além desta única rota mudou.",
     "erro-interno": "a conferência não terminou.",
@@ -253,11 +254,14 @@ class Inventory:
         pid, connections, routes = router.get("pid"), router.get("connections"), router.get("routes")
         if not fits(routes, [str]) or not fits(connections, int):
             raise Refused("inventario-parcial")
-        if not fits(pid, int) or router.get("ready") is not True or connections < 1:
+        if not fits(pid, int) or pid < 1 or router.get("ready") is not True or connections < 1:
             raise Refused("roteador-parado")
         # O gerenciador devolve sucesso mesmo quando a consulta de rotas falha pela metade. O roteador
         # diz por conta própria o que está servindo, e as duas listas precisam ser a mesma.
-        if {name(h) for h in routes} != {h for h, row in self.live.items() if row["live"]}:
+        hosts = {name(h) for h in routes}
+        if len(hosts) != len(routes):
+            raise Refused("inventario-contraditorio")
+        if hosts != {h for h, row in self.live.items() if row["live"]}:
             raise Refused("inventario-parcial")
 
     def _agree(self, policy):
@@ -348,7 +352,7 @@ def check_free(policy, proposal, inventory):
     return codes
 
 
-def check_ours(policy, proposal, inventory):
+def check_ours(policy, proposal, inventory, require_live=False):
     """A rota existe e é exatamente a que esta implantação criou."""
     host = name(proposal["host"])
     row, entry = inventory.live.get(host), inventory.registry.get(host)
@@ -367,9 +371,15 @@ def check_ours(policy, proposal, inventory):
         codes.append("rota-de-outro-dono")
     if row["dns"] != "cname":
         codes.append("dns-divergente")
-    if row["gate"]:
+    # A rota pode ter caído e ainda ser nossa. A queda impede a aprovação da publicação,
+    # mas preservar a possibilidade de retirar essa única rota é parte da recuperação.
+    if require_live and (not row["live"] or row.get("stale", False) is not False):
+        codes.append("rota-inativa")
+    if any(r.get("login_exempt", False) is not False for r in (row, entry)):
+        codes.append("login-dispensado")
+    if row["gate"] or entry.get("gate", False) is not False:
         codes.append("senha-no-endereco")
-    if row["persist"] != policy["persist"]:
+    if row["persist"] != policy["persist"] or entry.get("persist", row["persist"]) is not policy["persist"]:
         codes.append("persistencia-inesperada")
     if any(name(other.get("alias_of") or "") == host for other in inventory.live.values()):
         codes.append("alias")
@@ -400,7 +410,7 @@ def judge(action, policy_raw, proposal_raw, inventory_raw, previous_raw=None):
         if action in ("publicar", "revertida"):
             codes += check_free(policy, proposal, inventory)
         else:
-            codes += check_ours(policy, proposal, inventory)
+            codes += check_ours(policy, proposal, inventory, require_live=action == "publicada")
         if previous_raw is not None:
             previous = Inventory(previous_raw, policy)
             pair = (previous, inventory) if action == "publicada" else (inventory, previous)

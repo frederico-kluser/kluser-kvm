@@ -9,13 +9,16 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
-// Fora do macOS, este adaptador responde que nada está disponível.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+use kkvm_platform_linux as system;
+#[cfg(target_os = "macos")]
 use kkvm_platform_macos as system;
 #[cfg(windows)]
 use kkvm_platform_windows as system;
 
 fn main() -> ExitCode {
+    // Uma falha não pode registrar o evento em curso nem bloquear a captura em stderr.
+    std::panic::set_hook(Box::new(|_| {}));
     // Aberto à mão, não há quem lhe diga o que fazer.
     if std::io::stdin().is_terminal() {
         eprintln!(

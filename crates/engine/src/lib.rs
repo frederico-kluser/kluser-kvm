@@ -10,6 +10,7 @@ mod failure;
 mod image;
 mod lan;
 mod meeting;
+mod online;
 mod process;
 mod run;
 mod session;
@@ -34,6 +35,9 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
 pub use failure::Failure;
+pub use kkvm_net::{Reach, RelayTransport, RouteKind};
+pub use kkvm_online::{GateProfile, OnlineError, ReasonCookie, ServerProfile};
+pub use online::{AccessStage, EntryCode, OnlineView};
 pub use process::{Installed, Launcher, Spawned};
 pub use settings::{EXIT_KEYS, Settings};
 pub use view::{
@@ -42,7 +46,7 @@ pub use view::{
 };
 
 /// O que a pessoa pede.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     /// Trocar o nome mostrado aos outros.
     Rename(String),
@@ -69,6 +73,25 @@ pub enum Command {
     RenamePeer(PeerId, String),
     /// Esquecer um par, encerrando a sessão com ele.
     Forget(PeerId),
+    /// Iniciar a entrada no servidor escolhido e sair da descoberta local.
+    GoOnline(ServerProfile),
+    /// Enviar uma única resposta à solicitação de código da borda.
+    SubmitCode(EntryCode),
+    /// Consultar novamente quais pares estão visíveis.
+    RefreshOnline,
+    /// Ficar visível para os pares por dois minutos, ou esconder-se já.
+    VisibleOnline(bool),
+    /// Encerrar a sessão pela internet e sair do servidor.
+    GoOffline,
+    /// Convidar um par anunciado, pela internet.
+    ConnectOnline {
+        /// Par já conhecido neste computador.
+        peer: PeerId,
+        /// Caminhos permitidos.
+        reach: Reach,
+        /// Se pede também a imagem.
+        video: bool,
+    },
     /// Pedir para controlar um par.
     Connect {
         /// Quem.
@@ -117,6 +140,13 @@ pub enum Command {
     Quit,
 }
 
+// Os argumentos podem incluir endereço, chave, apelido, tecla ou código de entrada.
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Command(..)")
+    }
+}
+
 /// O que o motor precisa para começar.
 pub struct Config {
     /// Chave desta instalação.
@@ -129,6 +159,8 @@ pub struct Config {
     pub launcher: Box<dyn Launcher>,
     /// Lista as redes do computador.
     pub networks: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
+    /// Placas para a internet, sem VPN ou endereços IPv6 permanentes dispensáveis.
+    pub cards: Arc<dyn Fn() -> Vec<Interface> + Send + Sync>,
     /// Porta TCP em que recebe contatos.
     pub port: u16,
     /// Prazos da sessão.
@@ -154,6 +186,7 @@ impl Config {
             settings,
             launcher,
             networks: Arc::new(Interface::list),
+            cards: Arc::new(Interface::cards),
             port: kkvm_lan_signaling::PORT,
             limits: Limits::default(),
             studio: None,

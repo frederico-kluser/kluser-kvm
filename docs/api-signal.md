@@ -11,6 +11,10 @@ ponta.
 ## Rodar
 
 Quem publica o serviço administra a lista de computadores. Não existe cadastro pela rede.
+Para obter a chave pública de cada instalação, peça à pessoa que use **Internet → Copiar
+chave pública**. Confira com ela a origem dos 64 dígitos hexadecimais pelo canal combinado
+antes de permitir o par. Nunca peça a chave privada, arquivos do aplicativo ou códigos
+de entrada.
 
 ```bash
 kluser-kvm-signal registrar "<ficha ou chave>" --nome Mesa
