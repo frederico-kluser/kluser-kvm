@@ -12,6 +12,7 @@ use super::continua::Pair;
 const INTERVAL: Duration = Duration::from_millis(200);
 
 struct Reading {
+    began: Instant,
     ready: Instant,
     picture: Option<(Instant, (u32, u32))>,
 }
@@ -40,7 +41,11 @@ impl Panel {
                 let picture = seen.map(|(micros, size)| {
                     (origin.unwrap() + Duration::from_micros(micros.into()), size)
                 });
-                readings.push(Reading { ready, picture });
+                readings.push(Reading {
+                    began: start,
+                    ready,
+                    picture,
+                });
                 let left = INTERVAL.saturating_sub(start.elapsed());
                 if closing.recv_timeout(left) != Err(RecvTimeoutError::Timeout) {
                     return readings;
@@ -50,7 +55,13 @@ impl Panel {
         Self { stop, worker }
     }
 
-    pub fn finish(self, pair: &Pair, start: Instant, into: &mut Samples) -> u64 {
+    pub fn finish(
+        self,
+        pair: &Pair,
+        start: Instant,
+        into: &mut Samples,
+        cost: &mut Samples,
+    ) -> u64 {
         let end = Instant::now();
         let _ = self.stop.send(());
         while !self.worker.is_finished() {
@@ -61,8 +72,13 @@ impl Panel {
 
         let (mut frames, mut full, mut discarded, mut previous) = (0, 0, 0, None);
         let mut sizes = std::collections::BTreeMap::<_, usize>::new();
-        for Reading { ready, picture } in self.worker.join().expect("desenho do painel") {
-            if !(start..end).contains(&ready) {
+        for Reading {
+            began,
+            ready,
+            picture,
+        } in self.worker.join().expect("desenho do painel")
+        {
+            if began < start || ready >= end {
                 discarded += 1;
                 continue;
             }
@@ -78,6 +94,9 @@ impl Panel {
                 full += usize::from(size == (1920, 1080));
                 *sizes.entry(size).or_default() += 1;
             }
+            // O custo da mesma leitura inclui desenhar e conferir os pixels.
+            // Ele já está na latência desde a fonte, não se somam os percentis.
+            cost.add(ready - began);
             frames += 1;
         }
         println!("Leituras úteis do painel {frames}, visor em 1080p {full}");

@@ -153,6 +153,7 @@ impl Drop for Source {
 struct Measurements {
     keys: Samples,
     pictures: Samples,
+    panel: Samples,
     full: usize,
     repeated: usize,
     skipped: usize,
@@ -284,7 +285,7 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
             samples.measure(&pair, source.as_ref(), seconds);
             if let Some(panel) = panel {
                 let count = surface.len();
-                report.discarded += panel.finish(&pair, start, &mut surface);
+                report.discarded += panel.finish(&pair, start, &mut surface, &mut samples.panel);
                 assert_eq!(surface.len() > count, video);
             }
             pair.stop();
@@ -305,6 +306,9 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
     report.add("tecla até a soltura em B, com imagem", &on.keys, None);
     report.add("fonte até a imagem decodificada", &on.pictures, None);
     if render {
+        assert_eq!(surface.len(), on.panel.len());
+        report.add("desenho e leitura do painel, sem imagem", &off.panel, None);
+        report.add("desenho e leitura do painel, com imagem", &on.panel, None);
         report.add(
             "fonte até o visor desenhado e lido de volta",
             &surface,
