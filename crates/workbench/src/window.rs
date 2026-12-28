@@ -60,8 +60,13 @@ impl Window {
         let stage = view.session.as_ref().map(|session| session.stage);
         assert!(
             stage == Some(kkvm_engine::Stage::Active),
-            "controle interrompido, etapa {stage:?}, causa {:?}",
-            view.outcome.as_ref().map(|outcome| outcome.cause),
+            "controle interrompido, etapa {stage:?}, causa e motivo {:?}",
+            view.outcome.as_ref().map(|outcome| (
+                outcome.cause,
+                outcome
+                    .ending
+                    .map(|end| (end.reason, end.by_peer, end.tally))
+            )),
         );
     }
 

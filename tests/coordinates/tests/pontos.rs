@@ -2,6 +2,7 @@
 //!
 //! As contas partem do lugar em que um leitor de tela encontra a imagem, e não do que as telas dizem ao motor.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use kkvm_platform::{Held, Monitor, Phase, SessionKind};
@@ -122,6 +123,8 @@ impl Hand {
 
 /// Distância entre o ponteiro de lá e o pixel do monitor que aparece neste ponto da imagem, em pixels do monitor.
 fn off(room: &Room, monitor: &Monitor, at: [f64; 2]) -> f64 {
+    room[A].require_control();
+    room[B].require_control();
     let (x, y) = room[B].computer.desk.cursor();
     let far = |cursor: i64, origin: i32, side: u32, at: f64| {
         // O centro do primeiro pixel fica meio pixel depois da borda.
@@ -160,21 +163,29 @@ fn nine_points(session: SessionKind) {
     }
 }
 
+// Cada prova mantém duas janelas e os dois agentes em tempo real. Uma
+// sessão de cada vez, para a renderização das outras não atrasar os pulsos.
+fn one_session(test: impl Fn()) {
+    static DESK: Mutex<()> = Mutex::new(());
+    let _desk = DESK.lock().unwrap_or_else(PoisonError::into_inner);
+    steady(test);
+}
+
 #[test]
 fn nove_pontos_com_o_mouse_em_pixels() {
-    steady(|| nine_points(SessionKind::X11));
+    one_session(|| nine_points(SessionKind::X11));
 }
 
 #[test]
 fn nove_pontos_com_o_mouse_em_pontos() {
-    steady(|| nine_points(SessionKind::MacAqua));
+    one_session(|| nine_points(SessionKind::MacAqua));
 }
 
 /// O ponteiro que se vê é o de lá, dentro da imagem. Mudar a janela daqui não o tira do lugar, e um clique cai onde
 /// ele está.
 #[test]
 fn mudar_a_janela_nao_move_o_ponteiro_de_la() {
-    steady(|| {
+    one_session(|| {
         let mut room = Room::paired();
         room.connect_with_image(A, B);
         room[B].computer.show(0);
