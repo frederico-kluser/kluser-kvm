@@ -50,7 +50,11 @@ impl Seat {
         });
         lab.until("foco 1");
         let driver = Path::new(env!("CARGO_BIN_EXE_lan-sim-janela"));
-        let program = driver.with_file_name("kluser-kvm-agent");
+        let program = if std::env::var("KKVM_PACOTE_LINUX").as_deref() == Ok("1") {
+            Path::new("/opt/kluser-kvm/kluser-kvm-agent").to_path_buf()
+        } else {
+            driver.with_file_name("kluser-kvm-agent")
+        };
         assert!(program.is_file(), "compile o processo de entrada primeiro");
         let mut command = Command::new(driver);
         command

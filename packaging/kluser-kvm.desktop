@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kluser KVM
+Comment=Controle teclado e mouse entre dois computadores com permissão
+Exec=/usr/bin/kluser-kvm
+TryExec=/usr/bin/kluser-kvm
+Icon=kluser-kvm
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=kluser-kvm
