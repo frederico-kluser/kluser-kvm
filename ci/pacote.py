@@ -75,6 +75,7 @@ def build(target):
         for key in ("CFLAGS", "CXXFLAGS"):
             env[f"{key}_{suffix}"] = shlex.join([f"/clang:-ffile-prefix-map={m}" for m in maps])
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    print(f"Compilando para {target}", flush=True)
     run("cargo", "build", "--locked", "--release", *args, env=env)
     sizes = [file.stat().st_size for file in (dest / name for name in PROGRAMS)]
     print(f"Compilação {target}, tempo {time.monotonic() - start:.1f} s, bytes {sizes}", flush=True)
@@ -190,8 +191,8 @@ def wix(command):
 def windows_package(work, files, package):
     obj = work / "windows.wixobj"
     run(wix("candle"), "-nologo", "-arch", "x64", "-out", obj, f"-dVersion={VERSION}",
-        f"-dFiles={files}", f"-dAssets={ASSETS}", ASSETS / "windows.wxs")
-    run(wix("light"), "-nologo", "-spdb", "-out", package, obj)
+        f"-dFiles={files}", f"-dAssets={ASSETS}", ASSETS / "windows.wxs", timeout=60)
+    run(wix("light"), "-nologo", "-spdb", "-out", package, obj, timeout=180)
 
 
 def window_test(exe):
