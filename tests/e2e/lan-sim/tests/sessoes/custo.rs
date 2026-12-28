@@ -14,12 +14,17 @@ fn panel(side: &mut Side) -> Sample {
     usage
 }
 
+#[track_caller]
 fn agent(hands: &Hands) -> Sample {
     say(&hands.asks, &ToHands::Measure).expect("pedido ao agente");
-    let Ok(FromHands::Usage(usage)) = hands.answers.recv_timeout(PATIENCE) else {
-        panic!("falta a medida do agente");
-    };
-    usage
+    match hands.answers.recv_timeout(PATIENCE) {
+        Ok(FromHands::Usage(usage)) => usage,
+        Ok(FromHands::Over { pressed, .. }) => {
+            panic!("agente encerrou antes da medida, {pressed} itens pressionados")
+        }
+        Ok(_) => panic!("resposta fora de ordem na medida do agente"),
+        Err(error) => panic!("falta a medida do agente, {error}"),
+    }
 }
 
 fn drive(hands: &Hands, seconds: u32) -> u32 {

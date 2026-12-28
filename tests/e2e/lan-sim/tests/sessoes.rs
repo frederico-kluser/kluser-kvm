@@ -148,7 +148,11 @@ impl Hands {
         say(&self.asks, &ask).expect("processo de entrada");
         match self.answers.recv_timeout(PATIENCE) {
             Ok(FromHands::Done) => {}
-            other => panic!("{ask:?}: {other:?}"),
+            Ok(FromHands::Over { pressed, .. }) => {
+                panic!("agente encerrou antes da resposta, {pressed} itens pressionados")
+            }
+            Ok(_) => panic!("resposta fora de ordem do agente"),
+            Err(error) => panic!("falta a resposta do agente, {error}"),
         }
     }
 
@@ -167,7 +171,7 @@ impl Hands {
             match self.answers.recv_timeout(PATIENCE) {
                 Ok(FromHands::Done) => {}
                 Ok(FromHands::Over { edges, pressed }) => {
-                    assert_eq!(pressed, 0, "ficou algo pressionado: {edges:?}");
+                    assert_eq!(pressed, 0, "ficou algo pressionado");
                     return edges;
                 }
                 Ok(FromHands::Late(_) | FromHands::Usage(_)) => panic!("medição não solicitada"),

@@ -53,6 +53,18 @@ impl Window {
         Self(harness)
     }
 
+    /// Uma fase de medição só conta enquanto o controle continua ativo.
+    /// Em caso de parada, informe apenas a causa, sem reproduzir o conteúdo da tela.
+    pub fn require_control(&self) {
+        let view = self.0.state().engine().view();
+        let stage = view.session.as_ref().map(|session| session.stage);
+        assert!(
+            stage == Some(kkvm_engine::Stage::Active),
+            "controle interrompido, etapa {stage:?}, causa {:?}",
+            view.outcome.as_ref().map(|outcome| outcome.cause),
+        );
+    }
+
     /// Uma volta do laço da janela.
     pub fn turn(&mut self) {
         self.0.step();

@@ -73,7 +73,10 @@ fn main() {
 /// Faz o que foi pedido, se já for possível.
 fn attempt(window: &mut Window, computer: &Computer, ask: &ToWindow) -> Option<FromWindow> {
     let done = match ask {
-        ToWindow::Measure => return Some(FromWindow::Usage(kkvm_lan_sim::Sample::now())),
+        ToWindow::Measure => {
+            window.require_control();
+            return Some(FromWindow::Usage(kkvm_lan_sim::Sample::now()));
+        }
         ToWindow::See(text) => window.shows(text),
         ToWindow::Miss(text) => !window.shows(text),
         ToWindow::Click(name) => window.click(name),
