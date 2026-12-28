@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kkvm_platform::{
     Availability, Backend, Cancel, Capability, Capture, CaptureOptions, DeviceError, Diagnosis,
@@ -44,6 +44,7 @@ struct State {
     /// Ponteiro, em 1/256 de pixel.
     cursor: (i64, i64),
     tap: Option<Arc<dyn Tap>>,
+    released: Option<Instant>,
     watch: Option<Arc<dyn LocalSink>>,
     monitors: Vec<Monitor>,
     refused: HashMap<Function, DeviceError>,
@@ -177,6 +178,12 @@ impl Desk {
     /// Um dos monitores.
     pub fn monitor(&self, index: u8) -> Option<Monitor> {
         self.state().monitors.get(usize::from(index)).copied()
+    }
+
+    /// Primeira devolução da captura atual ou mais recente. A observação das
+    /// solturas de teclas ainda pode continuar depois de liberar o ponteiro.
+    pub fn released_at(&self) -> Option<Instant> {
+        self.state().released
     }
 
     /// Se o programa tem uma captura ou uma observação instalada.
@@ -322,6 +329,7 @@ impl Capture for Desk {
             return Err(DeviceError::Unsupported);
         }
         tap.state(TapState::Engaged);
+        state.released = None;
         state.tap = Some(tap);
         Ok(())
     }
@@ -330,7 +338,9 @@ impl Capture for Desk {
         self.state().physical.is_empty()
     }
 
-    fn release(&mut self) {}
+    fn release(&mut self) {
+        self.state().released.get_or_insert_with(Instant::now);
+    }
 
     fn stop(&mut self) {
         self.state().tap = None;
