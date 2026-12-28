@@ -49,7 +49,11 @@ fn main() {
     });
 
     let platform = person.desk.platform();
-    kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
+    {
+        #[cfg(target_os = "macos")]
+        let _activity = kkvm_platform_macos::bench::input_activity();
+        kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
+    }
     tell(&FromHands::Over {
         edges: person.look().clone(),
         pressed: person.desk.pressed().len(),
