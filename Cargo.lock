@@ -3330,6 +3330,7 @@ dependencies = [
 name = "kkvm-ui"
 version = "0.0.0"
 dependencies = [
+ "data-encoding",
  "egui",
  "egui-wgpu",
  "egui_kittest",

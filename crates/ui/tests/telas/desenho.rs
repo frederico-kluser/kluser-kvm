@@ -108,6 +108,7 @@ fn idle() -> Snapshot {
     Snapshot {
         online: None,
         me: Me {
+            public_key: somebody(),
             nickname: "Mesa".into(),
             short_id: "K7QF-M2XD-9TRB".into(),
             ephemeral: false,
@@ -880,6 +881,55 @@ fn opcao_de_relay_vai_no_convite_e_aparece_na_sessao() {
     assert!(texts(&active).join(" ").contains("Internet · relay TLS"));
     let invite = open(&named("convite-internet"), SIZE.into(), 1.0, Theme::Light);
     assert!(texts(&invite).join(" ").contains("revela o endereço"));
+}
+
+#[test]
+fn so_copia_a_chave_publica_a_pedido_e_sem_fazer_contato() {
+    fn copied(stand: &Stand) -> Vec<&str> {
+        stand
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+    let mut stand = open(&named("internet"), SIZE.into(), 1.0, Theme::Light);
+    let me = &stand.state().1.me;
+    let public = me.public_key;
+    let key = data_encoding::HEXLOWER.encode(&public);
+    assert!(copied(&stand).is_empty());
+    assert!(!texts(&stand).join(" ").contains(&key));
+    assert!(!kkvm_ui::report(&stand.state().1).contains(&key));
+    assert!(!format!("{me:?}").contains(&format!("{public:?}")));
+    control(&stand, "Copiar chave pública").unwrap().click();
+    stand.step();
+    let values = copied(&stand);
+    assert_eq!(values.len(), 1);
+    assert!(kkvm_signal::files::parse_key(values[0]) == Some(public));
+    stand.step();
+    assert!(copied(&stand).is_empty());
+    assert!(stand.state().2.is_empty());
+    assert!(!texts(&stand).join(" ").contains(&key));
+}
+
+#[test]
+fn o_cadastro_avisa_se_a_chave_muda_e_bloqueia_a_copia_apos_controle_remoto() {
+    let mut scene = named("internet");
+    scene.view.me.ephemeral = true;
+    let mut stand = open(&scene, SIZE.into(), 1.0, Theme::Dark);
+    assert!(texts(&stand).join(" ").contains("Esta chave é temporária"));
+    stand.state_mut().1.locked = true;
+    stand.run_ok();
+    assert!(
+        control(&stand, "Copiar chave pública")
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 #[test]
