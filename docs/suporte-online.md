@@ -56,7 +56,13 @@ O [ensaio das duas telas](../crates/ui/tests/telas/internet.rs) iniciou a sessã
 direta onze vezes, com um servidor em loopback configurado pela bancada. Depois da
 entrada, acionou os controles pelos nomes, confirmou o aviso de endereço, a escolha
 da imagem, a tecla de saída e a exigência de novo acesso ao final. A validação de
-HTTPS do formulário tem um teste separado. Nenhum servidor público foi usado.
+HTTPS do formulário tem um teste separado. Também conferimos o percurso de
+**Copiar chave pública** até a saída por F8 em [dois painéis instalados do
+DEB](../reports/instalacao-final.md#controle-com-o-deb-e-o-sinalizador).
+A borda privada usou um certificado descartável e códigos simulados.
+Repetimos o teste com **Usar só relay**, bloqueando a troca direta de UDP.
+Os dois painéis identificaram o relay UDP e a sessão incluiu imagem e
+entrada. Nenhum servidor público foi usado.
 
 Na execução de 27 de dezembro de 2026 o controle parou nos dois lados em 44,733 s após
 interromper o servidor logo depois da primeira renovação periódica. É uma observação

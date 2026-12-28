@@ -27,6 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Conferir os guias, os relatórios e as matrizes de ensaio
+        run: |
+          python3 -B ci/test_evidencias.py
+          set -o pipefail
+          python3 -B ci/evidencias.py | tee -a "$GITHUB_STEP_SUMMARY"
       - run: ci/dependencias-linux.sh
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

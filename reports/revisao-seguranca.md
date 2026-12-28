@@ -19,6 +19,13 @@ participante pode observar.
 | Um pânico podia imprimir a mensagem e o caminho da compilação | A janela e o sinalizador contam a falha. Os auxiliares suprimem o conteúdo. O processo Linux de vídeo encerra ao falhar | [Aplicativo](../apps/desktop/src/main.rs), [entrada](../apps/agent/src/main.rs), [vídeo](../apps/imagem-linux/src/system/mod.rs), [servidor](../apps/signal/src/main.rs) |
 | Escritas simultâneas da cota de relay podiam desfazer uma contagem mais recente | A gravação compara uso e mês sob a trava compartilhada | [Uso](../apps/signal/tests/uso.rs) |
 
+O [cadastro manual](../docs/suporte-online.md) acrescentou uma cópia explícita
+da chave pública para a área de transferência. O teste usa o mesmo leitor do
+sinalizador para validar o resultado. Também verifica que abrir a tela não
+copia a chave, que o bloqueio após controle remoto impede o clique e que o
+diagnóstico não imprime o identificador. O histórico da área de transferência
+está sob controle do sistema.
+
 Os [dados permitidos](../docs/dados-permitidos.md) separam o diagnóstico solicitado dos
 registros operacionais. O teste de sentinelas lê o que o servidor escreveu e os arquivos que
 sobraram depois de duas instalações entrarem, trocarem mensagens e saírem. Nenhum coletor de
@@ -38,7 +45,8 @@ sobraram depois de duas instalações entrarem, trocarem mensagens e saírem. Ne
   300 ms para executar o encerramento. A recusa explícita encerra ao chegar.
 - Sem relay disponível no modo exclusivo, a sessão falha antes de uma oferta direta. Com a
   rota aberta, perder o relay devolve a entrada. Ver [internet](../crates/engine/tests/motor/internet.rs)
-  e [recuperação](recuperacao.md).
+  e [recuperação](recuperacao.md). A [prova com as janelas do DEB](instalacao-final.md#controle-com-o-deb-e-o-sinalizador)
+  exigiu o caminho por relay UDP e bloqueou os outros caminhos UDP na rede do controlador.
 - O cliente recusa certificado desconhecido, redirecionamento externo e acesso só com o
   cookie da borda. Há ensaios separados para código reutilizado, sessão vencida e resposta
   tardia. As mensagens de entrada e imagem não passam pelo sinalizador.

@@ -51,3 +51,8 @@ x11-x11-lan-ent,Linux X11,Linux X11,nao,dois computadores,pendente,
 x11-x11-lan-img,Linux X11,Linux X11,sim,dois computadores,pendente,
 xvfb-a-b,Xvfb A,Xvfb B,nao,VM loopback,aprovado,m1-lan.md
 xvfb-b-a,Xvfb B,Xvfb A,nao,VM loopback,aprovado,m1-lan.md
+deb-a-b,Xvfb A,Xvfb B,nao,VM DEB instalado,aprovado,instalacao-final.md
+deb-b-a,Xvfb B,Xvfb A,nao,VM DEB instalado,aprovado,instalacao-final.md
+deb-video-a-b,Xvfb A,Xvfb B,sim,VM DEB instalado e portal de teste,aprovado,instalacao-final.md
+video-q04,Linux A,Linux B,sim,VM loopback duas horas em 360p30,aprovado,benchmark-video.md
+video-b5,Linux A,Linux B,sim,VM loopback manter 1080p60,reprovado,benchmark-video.md

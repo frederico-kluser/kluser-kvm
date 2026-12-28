@@ -12,18 +12,26 @@ sinalizador próprio. O retorno de tela é opcional e começa sempre desligado.
 > you host. Screen sharing is optional and off by default. The interface and docs are in Brazilian
 > Portuguese.*
 
-**Situação: desenvolvimento pausado, sem versão publicada.** O que falta e por onde retomar está em
-[`ROADMAP.md`](ROADMAP.md). O que já foi comprovado, em qual sistema e com qual evidência, está em
-[`docs/estado.md`](docs/estado.md). O que não aparece lá como comprovado não deve ser considerado pronto.
+**Compilação de teste, sem versão pública.** O programa foi exercitado com entrada simulada, telas virtuais
+e redes de laboratório. Ainda falta validar o uso entre dois computadores físicos. Consulte o
+[roadmap](ROADMAP.md), o [estado de cada recurso](docs/estado.md) e a
+[decisão de entrega](reports/decisao-final.md).
 
 ## Como funciona
 
 1. No computador que vai **receber**, abra o programa e fique visível na rede por dois minutos.
 2. No computador que tem o teclado e o mouse, escolha **controlar** e selecione o outro. Na primeira
    vez, confira o mesmo número de segurança nas duas telas.
-3. Quem recebe decide o que permitir: teclado e mouse, e à parte um monitor. Vale só para a sessão.
-4. Para voltar, aperte a **tecla de saída** (F8, ou outra que você escolher). Ela é decidida no seu
-   próprio computador, antes da rede, então funciona com a conexão caída ou o outro lado travado.
+3. Quem recebe decide se permite teclado e mouse e, separadamente, a imagem de um monitor.
+   A autorização vale só para aquela sessão.
+4. Teste a **tecla de saída** (F8 ou outra que você escolher) antes de iniciar. Use-a para voltar
+   ao controle local. O próprio computador que controla toma essa decisão antes de enviar qualquer
+   pacote, inclusive quando a conexão cai ou o outro computador trava.
+
+Para uma demonstração segura, siga o [roteiro em uma VM](docs/operacao.md). Para preparar uma
+bancada, consulte a [compatibilidade](docs/compatibilidade.md), a [instalação](docs/instalar.md)
+e as [permissões](docs/permissoes.md). Há guias para [rede local](docs/suporte-lan.md),
+[internet](docs/suporte-online.md) e [retorno de tela](docs/video.md).
 
 ## O que ele não faz, de propósito
 
@@ -46,6 +54,8 @@ não tem áudio, área de transferência, transferência de arquivos nem termina
 | Identidade e negociação | `crates/{identity,pairing,signaling-protocol}` | Chave da instalação, número de segurança e envelopes assinados |
 | Conexão | `crates/{transport,net}` | ICE, DTLS e SCTP presos à rede escolhida, com repetição própria das transições |
 | Rede local | `crates/{discovery,lan-signaling}` | Anúncio por mDNS e contato direto, sem servidor |
+| Internet | `apps/signal`, `crates/online` | Convites assinados, renovação da autorização e credenciais temporárias de relay |
+| Imagem | `crates/media`, `crates/media-*`, `apps/imagem-linux` | Escolha da fonte, codecs nativos, adaptação à rede e decodificação |
 | Motor do aplicativo | `crates/engine` | Liga rede, pareamento e sessão, em uma thread própria. A interface só pede e mostra |
 | Interface | `crates/ui`, `apps/desktop` | Telas para teclado, mouse e leitor de tela, e o programa `kluser-kvm` |
 | Ensaios | `crates/{lab,workbench}`, `apps/lab-window` | Computadores simulados, rede ruim e a janela para ensaios com dispositivos reais |
@@ -55,9 +65,16 @@ testado com dispositivos simulados. Um teste de arquitetura impede que isso mude
 
 ## Desenvolver
 
+Prepare as [dependências da plataforma](docs/build.md) antes de compilar. No Linux, isso inclui
+as bibliotecas de desenvolvimento do GStreamer.
+
 ```bash
-rustup toolchain install   # usa a versão fixada em rust-toolchain.toml
-cargo test --workspace
+rustup toolchain install
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check
+python3 -B ci/evidencias.py
 ```
 
 Veja [`CONTRIBUTING.md`](CONTRIBUTING.md) para o fluxo de contribuição e

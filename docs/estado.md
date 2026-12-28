@@ -1,37 +1,64 @@
 # Estado e evidências
 
-Esta página separa o que foi comprovado do que ainda não foi. “Comprovado” exige um teste que falharia
-se a afirmação fosse falsa, com o sistema em que rodou.
+O Kluser KVM está em teste. Uma afirmação aparece aqui como verificada quando há
+uma prova que falharia se ela fosse falsa. Cada linha delimita o ambiente da prova.
+**Nenhuma das 150 combinações de hardware foi aprovada.** Para escolher um
+cenário de laboratório, consulte a [compatibilidade](compatibilidade.md) e o
+[roteiro de operação](operacao.md).
 
-| Parte | Situação | Evidência |
+## Entrada e sessão
+
+| Parte | Onde foi exercitada | Evidência |
 |---|---|---|
-| Protocolo binário | comprovado em simulação | `crates/wire/tests` |
-| Máquina de estados da sessão | comprovado em simulação | `crates/session/tests` |
-| Cliques e arrastes com perda e reordenação | comprovado em simulação | `crates/input-flow/tests` |
-| Mapa de teclas contra as fontes dos sistemas | comprovado | `crates/input-map/tests` |
-| Tecla de saída e supervisão | comprovado em simulação | `crates/guard/tests` |
-| Soltura garantida e falha unilateral | comprovado em simulação | `crates/receiver/tests` |
-| Processo que opera a entrada, com os dois lados, rede ruim, painel travado e processo morto | comprovado em simulação | `crates/agent/src/ensaio.rs`, `crates/agent/tests/processo.rs` |
-| Programa de entrada aberto e consultado pelo aplicativo, com o adaptador do sistema | comprovado em runners com macOS e Windows. No Linux ele abre e responde que o adaptador ainda não vem junto | `apps/agent/tests`, passo “Diagnóstico pelos programas de verdade” do CI |
-| Captura e aplicação no macOS, com teclado e mouse simulados no nível físico | comprovado em um runner com macOS 26.7.3 | `reports/macos-entrada.md` |
-| Teclado, mouse e trackpad de verdade no macOS, e a permissão nova do 27.3 | pendente | |
-| Captura e aplicação no Windows, com teclado e mouse simulados | comprovado em um runner com Windows Server 2025 | `reports/windows-entrada.md` |
-| Teclado e mouse de verdade no Windows 11 | pendente | |
-| Adaptadores de Wayland e X11 | pendente | |
-| Identidade, pareamento e negociação assinada | comprovado em simulação | `crates/{identity,pairing,signaling-protocol}/tests`, `fixtures/signaling` |
-| Cofre de senhas de cada sistema | pendente | ensaio em `crates/identity/examples/cofre.rs` |
-| Transporte com perda, corte e canal extra | comprovado em simulação | `crates/transport/tests` |
-| Transporte por soquetes reais | comprovado em um só computador | `crates/net/tests/loopback.rs` |
-| Descoberta e negociação direta, sem internet | comprovado em um só computador | `crates/{discovery,lan-signaling}/tests` |
-| Motor do aplicativo, do pareamento ao fim da sessão, com rede real e teclado e mouse simulados | comprovado em um só computador | `crates/engine/tests` |
-| Descoberta e modo somente LAN entre computadores | pendente | |
-| Telas, do pareamento à troca de papéis, operadas pelos nomes dos botões | comprovado em um só computador, com teclado e mouse simulados | `crates/ui/tests` |
-| Cem sessões seguidas alternando os papéis, com mais de cem mil descidas e subidas conferidas | comprovado em um só computador, com teclado, mouse e imagem simulados | `reports/lan-sim.md` |
-| Janela aberta em um monitor de verdade, em cada sistema | pendente | |
-| Sinalizador, com login e credenciais do relay | comprovado em um só computador | `apps/signal/tests` |
-| Cliente do modo online, contra o sinalizador e uma réplica do portão de entrada | comprovado em um só computador | `crates/online/tests` |
-| Modo online no aplicativo, com servidor e relay de verdade | pendente | |
-| Retorno de tela na sessão, do pedido ao fim, com captura, codificador e decodificador simulados | comprovado em um só computador | `crates/{media,transport,engine}/tests` |
-| Janela que mostra a imagem, com o ponteiro no lugar certo em monitores deitados, em pé e em quatro escalas | comprovado com imagens sintéticas, por software no Linux e no Windows e na placa de uma máquina virtual no macOS | `crates/ui/src/viewer.rs`, `tests/coordinates` |
-| Captura da tela e codificadores de cada sistema | pendente | |
-| Instaladores | pendente | |
+| Protocolo binário, transições e máquina de estados | Simulações com duplicação, perda, atraso e reordenação | [Pacotes](../crates/wire/tests), [sessão](../crates/session/tests), [cliques e arrastes](../crates/input-flow/tests) |
+| Tecla de saída local, supervisão e limpeza de quem recebe | Simulações com falha unilateral, aplicação parcial e encerramento concorrente | [Guarda](../crates/guard/tests), [recepção](../crates/receiver/tests), [processos](../crates/agent/tests/processo.rs) |
+| Posições de teclas | Comparação com tabelas dos sistemas | [Mapa](../crates/input-map/tests) e [leiautes](teclas.md) |
+| Lançamento do agente e diagnóstico pelo aplicativo | Programas nativos nos runners | [Testes do agente instalado](../apps/agent/tests) e [CI](../.github/workflows/ci.yml) |
+| Entrada do macOS | Runner macOS 26.7.3, dispositivos simulados | [Captura e aplicação](../reports/macos-entrada.md) |
+| Entrada do Windows | Windows Server 2025, teclado e mouse simulados | [Captura e aplicação](../reports/windows-entrada.md) |
+| Entrada do Linux | Xvfb, KDE Plasma e GNOME 50.1 sem tela e dublês de portais | [X11](../reports/x11.md) e [Wayland](../reports/wayland.md) |
+| Interrupção da interface, agente, tráfego e saída por tecla | 100 sessões por caso em VM, com entrada sintética | [Recuperação](../reports/recuperacao.md) |
+
+Continuam sem comprovação os periféricos físicos, o controle no GNOME em hardware,
+a retirada de um teclado físico, o Windows 11 com dispositivos, o macOS 27.3 e
+sua nova permissão, a suspensão e a troca física de monitores. Os
+[procedimentos de permissão](permissoes.md) indicam onde conferir cada função.
+
+## Identidade e rotas
+
+| Parte | Onde foi exercitada | Evidência |
+|---|---|---|
+| Identidade, número de segurança, pareamento e envelopes assinados | Testes de protocolo, duas interfaces em memória e duas janelas instaladas no Xvfb | [Identidade](../crates/identity/tests), [pareamento](../crates/pairing/tests), [sinalização](../crates/signaling-protocol/tests), [telas](../crates/ui/tests) |
+| Gravar, reabrir, substituir e apagar uma identidade de ensaio | Cofres nativos em runners descartáveis de [Linux](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376819894), [macOS](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820273) e [Windows](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820278) | [Programa de ensaio](../crates/identity/examples/cofre.rs) e [execução isolada](../ci/cofre.sh) |
+| Descoberta e negociação sem sinalizador | Duas séries de 30 tentativas em redes isoladas | [Descoberta](../reports/descoberta.md) |
+| Primeiro controle nos dois sentidos | 12 sessões com duas mesas X11, agentes separados e janelas de destino no Xvfb | [Controle sem internet](../reports/m1-lan.md) e [sessões com e sem imagem no DEB](../reports/instalacao-final.md#controle-com-o-deb-instalado) |
+| Troca de papéis, recusas e fim de sessão | Três computadores simulados em processos separados, 100 sessões | [LAN simulada](../reports/lan-sim.md) |
+| Transporte | Perda, corte e reordenação em tempo virtual, soquetes em loopback e redes virtuais | [Transporte](../crates/transport/tests), [loopback](../crates/net/tests/loopback.rs) e [internet simulada](../reports/wan-sim.md) |
+| Sinalizador e cliente | Serviço local, réplica da borda, concessões e credenciais de relay | [Servidor](../apps/signal/tests), [cliente](../crates/online/tests) |
+| Modo online no aplicativo | [Duas janelas instaladas do DEB por HTTPS, em rota direta e por coturn](../reports/instalacao-final.md#controle-com-o-deb-e-o-sinalizador), dois motores em loopback, entrada e vídeo sintéticos, rotas direta e por relay, cancelamento, renovação e expiração | [Motor](../crates/engine/tests/motor/internet.rs), [telas](../crates/ui/tests/telas/internet.rs), [guia online](suporte-online.md) |
+| Preparação e retirada de uma rota | Binário local, inventários fictícios e roteador simulado | [Piloto](../reports/piloto-online.md) e [roteiro de implantação](../ops/deploy-signal.md) |
+| Privacidade e revogação durante o uso | Revisão de código e regressões com imagem e internet ligadas | [Revisão](../reports/revisao-seguranca.md) |
+
+Faltam dois computadores em redes físicas, o primeiro controle macOS e Linux nos
+dois sentidos, a implantação de uma rota externa, o ensaio da retirada nessa
+infraestrutura, um relay contratado e duas operadoras independentes. Uma sessão
+em loopback não demonstra latência nem alcance na internet pública.
+
+## Imagem, desempenho e entrega
+
+| Parte | Onde foi exercitada | Evidência |
+|---|---|---|
+| Solicitação, escolha, consentimento, recusa e fim | Captura e codificadores simulados, motores e protocolo da sessão | [Imagem no motor](../crates/engine/tests/motor/imagem.rs) e [regras de vídeo](video.md) |
+| Captura e codificação nativas | Tela virtual do macOS, seletor no Windows Server, seletor do GNOME virtual e fonte sintética com PipeWire e GStreamer no Ubuntu | [macOS](../reports/video-mac.md), [Windows](../reports/video-win.md), [Linux](../reports/video-linux.md) |
+| Abrir vídeo produzido por outro sistema | Clipes H.264 de 12 quadros numerados de cada origem | [Arquivos da prova](../fixtures/video), [decodificadores](../reports/m2-video-lan.md) |
+| Desenho da janela, rotação, escalas e ponteiro | Imagens sintéticas, renderização por software ou em GPU virtual | [Visor](../crates/ui/src/viewer.rs), [coordenadas](../tests/coordinates) |
+| Redução e retomada da qualidade, prioridade da entrada | Filas com vazão controlada e relógio virtual | [Congestionamento](../reports/congestionamento.md) |
+| Latência, consumo e duração | Simulações e VM, da geração de uma cena à decodificação e à leitura do visor virtual | [Entrada](../reports/benchmark-input.md), [vídeo](../reports/benchmark-video.md), [método](medicao.md) |
+| Compilação e empacotamento | Instalação, diagnóstico, abertura e remoção do MSI no Windows Server 2025, do PKG no macOS 26 e do DEB no Ubuntu 26.04 | [Compilação](build.md), [instalação](../reports/instalacao-final.md), [avisos](../packaging/README.md) |
+
+Faltam a janela em monitores reais, a escolha assistida da fonte nos três sistemas,
+os testes de aceleradores e energia e a medida calibrada da captura até a
+apresentação em outra máquina. Os resultados virtuais estão separados dos
+físicos na [matriz consolidada](../reports/matriz-final.csv). A
+[decisão de entrega](../reports/decisao-final.md) reúne os impedimentos para
+publicar uma versão. A ordem dos próximos ensaios está no [roadmap](../ROADMAP.md).
