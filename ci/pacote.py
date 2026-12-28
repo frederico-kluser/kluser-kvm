@@ -242,7 +242,7 @@ def exercise_linux():
     env = dict(os.environ, KKVM_PACOTE_LINUX="1", CARGO_TERM_COLOR="never")
     for key in ("KKVM_PERFIL_VIDEO", "KKVM_VIDEO_SEGUNDOS", "KKVM_SUPERFICIE"):
         env.pop(key, None)
-    run("cargo", "build", "--locked", "-p", "kkvm-lab-window", env=env)
+    run("cargo", "build", "--locked", "-p", "kkvm-lab-window", "-p", "kkvm-signal", env=env)
     run("cargo", "test", "--locked", "-p", "kkvm-lan-sim", "--test", "sessoes", "--no-run", env=env)
     built = output("cargo", "test", "--locked", "-p", "kkvm-imagem-linux", "--test", "portal",
                    "--no-run", "--message-format=json-render-diagnostics")
@@ -258,7 +258,7 @@ def exercise_linux():
         check("test result: ok. 1 passed;" in result, f"O ensaio de {name} não rodou")
         print(f"DEB instalado, {name} conferido", flush=True)
     run("sudo", "-n", "--preserve-env=RUNNER_ENVIRONMENT,KKVM_VM_DESCARTAVEL",
-        "ci/instalado.sh", portal, timeout=150)
+        "ci/instalado.sh", portal, timeout=290)
 
 
 def installation_test(package):

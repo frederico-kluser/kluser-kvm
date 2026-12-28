@@ -1,5 +1,6 @@
 """Diálogo entre duas instalações em dois servidores X e redes virtuais distintas."""
 
+from contextlib import ExitStack, contextmanager
 import json
 import os
 import queue
@@ -110,6 +111,52 @@ class Window:
         if not action.nActions or action.getName(0) != "click" or not action.doAction(0):
             raise RuntimeError(f"O botão {label} não aceitou a ação")
         time.sleep(0.12)
+        return True
+
+    def registration_key(self):
+        from Xlib import X
+
+        self.press("Copiar chave pública")
+        clipboard, utf, result = map(self.x.intern_atom, ("CLIPBOARD", "UTF8_STRING", "CHAVE"))
+        reader = self.x.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+        try:
+            reader.convert_selection(clipboard, utf, result, X.CurrentTime)
+            self.x.flush()
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                if not self.x.pending_events():
+                    time.sleep(0.02)
+                    continue
+                event = self.x.next_event()
+                if event.type == X.SelectionNotify and event.selection == clipboard:
+                    data = reader.get_full_property(result, utf)
+                    if data and re.fullmatch(rb"[0-9a-f]{64}", data.value):
+                        return data.value.decode("ascii")
+                    break
+            raise RuntimeError("A cópia não retornou a chave pública")
+        finally:
+            reader.destroy()
+
+    def fill(self, value):
+        """Há só um campo em cada etapa. Digitação restrita ao Xvfb do painel."""
+        from Xlib import X, XK
+        from Xlib.ext import xtest
+
+        self.focus(True)
+        fields = [entry for entry in self.entries() if entry.getRoleName() in ("text", "password text", "entry")]
+        if len(fields) != 1 or not fields[0].queryComponent().grabFocus():
+            raise RuntimeError("Falha ao focar o campo de entrada")
+        time.sleep(0.15)
+        shift = self.x.keysym_to_keycode(XK.XK_Shift_L)
+        for char in value:
+            code, level = next((code, level) for code, level in self.x.keysym_to_keycodes(ord(char)) if level < 2)
+            if level:
+                xtest.fake_input(self.x, X.KeyPress, shift)
+            xtest.fake_input(self.x, X.KeyPress, code)
+            xtest.fake_input(self.x, X.KeyRelease, code)
+            if level:
+                xtest.fake_input(self.x, X.KeyRelease, shift)
+        self.x.sync()
         return True
 
     def locate(self, app):
@@ -289,6 +336,10 @@ class Window:
         if request[0] == "see":
             self.find(request[1])
             return True
+        if request[0] == "registration":
+            return self.registration_key()
+        if request[0] == "fill":
+            return self.fill(request[1])
         if request[0] == "press":
             return self.press(request[1])
         if request[0] == "private":
@@ -338,7 +389,7 @@ def worker():
         for line in sys.stdin:
             command = json.loads(line)
             answer = window.handle(command)
-            # O pipe privado devolve o número ao coordenador para comparação apenas em memória.
+            # Os números e as chaves públicas passam somente pelo pipe privado da bancada.
             print("@ui " + json.dumps(answer), flush=True)
             if command == ["close"]:
                 return
@@ -347,7 +398,7 @@ def worker():
 
 
 class Side:
-    def __init__(self, zone, index):
+    def __init__(self, zone, index, authority=None):
         import pwd
 
         user = os.environ["SUDO_USER"]
@@ -357,7 +408,22 @@ class Side:
         (lab / "privado").touch()
         os.chown(lab, identity.pw_uid, identity.pw_gid)
         # O privilégio para entrar na rede não se estende aos programas da bancada.
-        enter = ["ip", "netns", "exec", f"{zone}-{index}", "runuser", "-u", user, "--"]
+        enter = ["ip", "netns", "exec", f"{zone}-{index}"]
+        if authority:
+            # A internet ignora interfaces virtuais. Só neste espaço de montagem,
+            # apresente o cabo de ensaio como Ethernet. Endereços, rotas e tráfego
+            # continuam vindos do kernel, sem tocar no sysfs do hospedeiro.
+            enter += [
+                "unshare", "--mount", "--propagation", "private", "--",
+                "sh", "-ec", """
+                mount -t tmpfs -o nodev,nosuid,noexec,size=64k tmpfs /sys/class/net
+                mkdir -p /sys/class/net/kkvm0/device
+                echo 1 > /sys/class/net/kkvm0/type
+                mount -o remount,ro,nodev,nosuid,noexec /sys/class/net
+                exec "$@"
+                """, "placa",
+            ]
+        enter += ["runuser", "-u", user, "--"]
         env = [
             "env",
             "-i",
@@ -370,6 +436,8 @@ class Side:
             "LP_NUM_THREADS=2",
             "GTK_A11Y=atspi",
         ]
+        if authority:
+            env.append(f"SSL_CERT_FILE={authority}")
         if index == 2:
             env.append(f"KKVM_TESTE_PORTAL={os.environ['KKVM_TESTE_PORTAL']}")
         screen = ["xvfb-run", "-a", "-n", str(210 + index), "-s", "-screen 0 1440x900x24 -nolisten tcp"]
@@ -392,7 +460,8 @@ class Side:
                 if command == ("close",) and self.process.wait(timeout=12):
                     raise RuntimeError("O processo que acompanhou a janela falhou")
                 return answer
-        raise RuntimeError(f"Falhou o passo de ensaio {command}")
+        step = command[0] if command[0] == "fill" else command
+        raise RuntimeError(f"Falhou o passo de ensaio {step}")
 
     def finish(self):
         self.process.stdin.close()
@@ -402,8 +471,9 @@ class Side:
             self.home.cleanup()
 
 
-def exercise(a, b, video):
-    a.ask("see", "Pronto para receber")
+def exercise(a, b, video, online=False):
+    if not online:
+        a.ask("see", "Pronto para receber")
     if video:
         a.ask("press", "Pedir também a imagem da tela")
     a.ask("press", "Controlar: ")
@@ -431,6 +501,9 @@ def exercise(a, b, video):
     a.ask("press", "Começar a controlar")
     a.ask("see", "Controlando ")
     b.ask("see", "está usando este computador")
+    if online:
+        for side in (a, b):
+            side.ask("see", "Internet · direta")
     if a.ask("screen") != video:
         raise RuntimeError("O visor diverge da permissão")
     a.ask("input", "enviar")
@@ -446,35 +519,91 @@ def exercise(a, b, video):
         side.ask("focus", False)
         side.ask("input", "local")
     mode = "com vídeo" if video else "sem vídeo"
-    print(f"Sessão {mode}, entrada, saída e soltura conferidas", flush=True)
+    route = "online direta" if online else "local"
+    print(f"Sessão {route} {mode}, entrada, saída e soltura conferidas", flush=True)
     for side in (a, b):
         side.ask("press", "Fechar")
+        if online:
+            side.ask("press", "Internet")
+            side.ask("see", "Entrar no servidor")
+
+
+@contextmanager
+def edge(zone):
+    import pwd
+
+    user = os.environ["SUDO_USER"]
+    identity = pwd.getpwnam(user)
+    with tempfile.TemporaryDirectory() as directory:
+        lab = Path(directory)
+        (lab / "privado").touch()
+        os.chown(lab, identity.pw_uid, identity.pw_gid)
+        program = [
+            "ip", "netns", "exec", f"{zone}-2", "runuser", "-u", user, "--",
+            "env", "-i", "PATH=/usr/bin:/bin", "LANG=C.UTF-8", f"HOME={lab}", "KKVM_VM_DESCARTAVEL=1",
+            sys.executable, "-IB", SCRIPT.with_name("borda-linux.py"),
+        ]
+        with subprocess.Popen(program, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
+            if server.stdout.readline().strip() != "pronta":
+                raise RuntimeError("A borda de ensaio não abriu")
+            yield server, lab / "ca.pem"
+            server.stdin.close()
+            if server.wait(timeout=12):
+                raise RuntimeError("A borda de ensaio não terminou normalmente")
+
+
+def login(a, b, server):
+    for side in (a, b):
+        side.ask("press", "Internet")
+        side.ask("see", "Entrar no servidor")
+    print(json.dumps([a.ask("registration"), b.ask("registration")]), file=server.stdin, flush=True)
+    origin, first, second = json.loads(server.stdout.readline())
+    for side, code in [(a, first), (b, second)]:
+        side.ask("fill", origin)
+        side.ask("press", "Entrar no servidor")
+        side.ask("see", "Código de uso único do autenticador")
+        side.ask("fill", code)
+        side.ask("press", "Enviar código")
+        side.ask("see", "Nenhum par visível")
+    print("Duas chaves cadastradas e dois códigos aceitos na borda HTTPS privada", flush=True)
+    b.ask("press", "Ficar visível por 2 minutos")
+    b.ask("see", "Visível para seus pares")
+    a.ask("press", "Atualizar pares")
+    a.ask("see", "Controlar: ")
 
 
 def run(zone):
     """Cada Xvfb tem seu próprio cofre, barramento, rede e diretório de dados."""
     if not re.fullmatch(r"kkvm-\d+", zone) or os.geteuid() != 0:
         raise SystemExit(2)
-    a = Side(zone, 1)
-    try:
-        b = Side(zone, 2)
-        try:
-            for side in (a, b):
-                side.ask("press", "Rede usada pelos dois computadores")
-                side.ask("press", "kkvm0 (")
-            b.ask("press", "Receber")
-            b.ask("press", "Ficar visível por 2 minutos")
-            b.ask("see", "Visível como")
-            a.ask("press", "Procurar na rede")
-            a.ask("press", "Parear: ")
-            if a.ask("number") != b.ask("number"):
-                raise RuntimeError("O número não coincide")
-            for side in (a, b):
-                side.ask("press", "É igual")
-            for side in (a, b):
-                side.ask("see", "está pareado com este computador")
-                side.ask("press", "Fechar")
-            print("Duas janelas instaladas, descoberta e pareamento conferidos", flush=True)
+    with ExitStack() as cleanup:
+        server, authority = None, None
+        if os.getenv("KKVM_TESTE_ONLINE") == "1":
+            server, authority = cleanup.enter_context(edge(zone))
+        a = Side(zone, 1, authority)
+        cleanup.callback(a.finish)
+        b = Side(zone, 2, authority)
+        cleanup.callback(b.finish)
+        for side in (a, b):
+            side.ask("press", "Rede usada pelos dois computadores")
+            side.ask("press", "kkvm0 (")
+        b.ask("press", "Receber")
+        b.ask("press", "Ficar visível por 2 minutos")
+        b.ask("see", "Visível como")
+        a.ask("press", "Procurar na rede")
+        a.ask("press", "Parear: ")
+        if a.ask("number") != b.ask("number"):
+            raise RuntimeError("O número não coincide")
+        for side in (a, b):
+            side.ask("press", "É igual")
+        for side in (a, b):
+            side.ask("see", "está pareado com este computador")
+            side.ask("press", "Fechar")
+        print("Duas janelas instaladas, descoberta e pareamento conferidos", flush=True)
+        if server:
+            login(a, b, server)
+            exercise(a, b, video=True, online=True)
+        else:
             exercise(a, b, video=True)
             if a.ask("shows", "Parar de procurar"):
                 a.ask("press", "Parar de procurar")
@@ -484,12 +613,8 @@ def run(zone):
             b.ask("press", "Controlar")
             b.ask("press", "Procurar na rede")
             exercise(b, a, video=False)
-            b.ask("close")
-            a.ask("close")
-        finally:
-            b.finish()
-    finally:
-        a.finish()
+        b.ask("close")
+        a.ask("close")
 
 
 if __name__ == "__main__":
