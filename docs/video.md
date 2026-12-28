@@ -66,8 +66,10 @@ de uma tentativa que falhou. Se a estimativa oscila em torno do mínimo para a s
 continua medindo, com a reserva da entrada incluída na conta. As retomadas só valem dentro
 do compartilhamento que continua autorizado.
 
-A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Uma fila que cresce depressa
-ou descarta muitos pacotes interrompe o vídeo até esvaziar. Um quadro-chave recomeça a sequência.
+A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Em uma rede local
+rápida, alguns milissegundos de fila já podem dobrar a espera pelo teclado. O vídeo cede mais
+cedo nesse caso. Se a fila cresce depressa ou descarta muitos pacotes, o vídeo para até ela
+esvaziar. Um quadro-chave recomeça a sequência.
 O teto do relay também limita o reinício da estimativa e a procura por mais banda.
 Veja a [decisão técnica](adr/rtc.md#prioridade-da-entrada) e os [resultados](../reports/congestionamento.md).
 

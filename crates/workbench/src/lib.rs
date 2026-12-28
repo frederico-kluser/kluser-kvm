@@ -134,7 +134,7 @@ impl Launcher for Threads {
         *lock(&self.current) = Some(process.clone());
         Ok(Spawned {
             orders: Box::new(order_out),
-            events: Box::new(event_in),
+            events: event_in,
             kill: Box::new(move || process.kill()),
         })
     }
