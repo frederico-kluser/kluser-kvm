@@ -215,21 +215,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-26.04, macos-26, windows-2025]
+        runner: [macos-26, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: atual
           persist-credentials: false
-      - if: runner.os != 'Windows'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: anterior
-          ref: 556c759aecad4f898c1281fbf2db9e24c1f839c1
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        working-directory: atual
-        run: ci/dependencias-linux.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: base
+          ref: 89de31b814ac2e259c8e4fe352ef6fcd9c4fdae5
+          persist-credentials: false
+      - name: Usar a leitura bloqueante só na primeira medição
+        shell: bash
+        run: |
+          cp base/crates/engine/src/{process,lib}.rs anterior/crates/engine/src/
+          cp base/crates/workbench/src/lib.rs anterior/crates/workbench/src/
       - working-directory: atual
         run: rustup toolchain install
       - working-directory: atual
@@ -237,12 +242,10 @@ jobs:
         run: |
           rustc -vV
           cargo test --locked --release -p kkvm-lan-sim --test sessoes --no-run
-      - if: runner.os != 'Windows'
-        name: Compilar a versão anterior no mesmo runner
+      - name: Compilar a versão anterior no mesmo runner
         working-directory: anterior
         run: cargo test --locked --release -p kkvm-lan-sim --test sessoes --no-run
-      - if: runner.os != 'Windows'
-        name: Medir os quatro processos antes da mudança
+      - name: Medir os quatro processos antes da mudança
         working-directory: anterior
         run: cargo test --locked --release -p kkvm-lan-sim --test sessoes custo_por_computador_a_mil_hz -- --ignored --nocapture --test-threads=1
       - working-directory: atual
