@@ -26,5 +26,8 @@ kkvm-platform.workspace = true
 kkvm-session.workspace = true
 kkvm-ui = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+kkvm-platform-macos = { workspace = true, features = ["bench"] }
+
 [lints]
 workspace = true

@@ -26,6 +26,9 @@ mod system;
 mod watch;
 mod wheel;
 
+#[cfg(all(target_os = "macos", feature = "bench"))]
+pub use system::bench;
+
 use kkvm_platform::Platform;
 
 /// Roda `body` com a plataforma aberta e devolve o que ele devolver.

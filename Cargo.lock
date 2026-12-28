@@ -3087,6 +3087,7 @@ dependencies = [
  "kkvm-lab",
  "kkvm-platform",
  "kkvm-platform-linux",
+ "kkvm-platform-macos",
  "kkvm-workbench",
  "rustix 1.1.7",
  "serde",
@@ -3386,6 +3387,7 @@ dependencies = [
  "kkvm-net",
  "kkvm-pairing",
  "kkvm-platform",
+ "kkvm-platform-macos",
  "kkvm-session",
  "kkvm-ui",
 ]

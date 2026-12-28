@@ -113,6 +113,8 @@ impl Launcher for Threads {
         // preciso fechar o canal e invalidar o acesso ao computador simulado.
         let watched = process.clone();
         std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            let _activity = kkvm_platform_macos::bench::input_activity();
             kkvm_agent::serve(platform, order_in, event_out, move || watched.kill())
         });
         let output = Arc::clone(&process.output);
