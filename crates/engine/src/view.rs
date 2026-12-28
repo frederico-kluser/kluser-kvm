@@ -52,8 +52,10 @@ pub struct Snapshot {
 }
 
 /// Identidade desta instalação.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Me {
+    /// Só a chave pública, para cadastro manual a pedido da pessoa.
+    pub public_key: PeerId,
     /// Nome mostrado aos outros.
     pub nickname: String,
     /// Forma curta da chave.
@@ -62,6 +64,14 @@ pub struct Me {
     pub ephemeral: bool,
     /// Tecla de saída e de parada.
     pub exit_key: KeyUsage,
+}
+
+impl std::fmt::Debug for Me {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Me")
+            .field("ephemeral", &self.ephemeral)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Recepção aberta, com prazo.
