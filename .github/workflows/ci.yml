@@ -212,9 +212,23 @@ jobs:
           wait $!
           cat "$KKVM_RELATORIO" "$KKVM_RELATORIO.longa" >> "$GITHUB_STEP_SUMMARY"
 
+  custo:
+    name: CPU da sessão simulada (macOS arm64)
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Medir os dois painéis e os dois agentes
+        run: >-
+          cargo test --locked --release -p kkvm-lan-sim --test sessoes
+          custo_por_computador_a_mil_hz -- --ignored --nocapture --test-threads=1
+
   build:
     name: build
-    needs: [verificar, testes, fechamento, rede-local, internet]
+    needs: [verificar, testes, fechamento, rede-local, internet, custo]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
