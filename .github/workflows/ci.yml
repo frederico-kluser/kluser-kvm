@@ -47,7 +47,7 @@ jobs:
           - { sistema: Windows x64, runner: windows-2025 }
           - { sistema: macOS arm64, runner: macos-26 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -135,6 +135,10 @@ jobs:
           name: telas
           path: ${{ runner.temp }}/telas
           retention-days: 14
+      - name: Montar, instalar, diagnosticar e remover o pacote nativo
+        timeout-minutes: 35
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B ci/pacote.py --testar
 
   # Outro runner para que uma falha em modo de teste não afete o serviço de captura desta prova.
   fechamento:

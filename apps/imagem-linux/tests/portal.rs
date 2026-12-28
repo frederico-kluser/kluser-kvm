@@ -187,7 +187,11 @@ async fn seletor_e_captura() {
         .await
         .unwrap();
     let studio = Linux::new(Setup {
-        program: env!("CARGO_BIN_EXE_kluser-kvm-imagem").into(),
+        program: if std::env::var("KKVM_PACOTE_LINUX").as_deref() == Ok("1") {
+            "/opt/kluser-kvm/kluser-kvm-imagem".into()
+        } else {
+            env!("CARGO_BIN_EXE_kluser-kvm-imagem").into()
+        },
         vars: Vec::new(),
         log: Stdio::inherit,
     });

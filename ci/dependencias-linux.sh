@@ -8,7 +8,8 @@ if [ "${GITHUB_JOB:-}" = testes ]; then
   # Um KDE Plasma, que roda sem tela, com os portais de verdade.
   desktop+=(
     kwin-common kwin-wayland xwayland xdg-desktop-portal-kde qt6-wayland
-    pipewire-bin wireplumber gstreamer1.0-tools gnome-keyring iproute2
+    pipewire-bin wireplumber gstreamer1.0-tools gnome-keyring iproute2 dpkg-dev
+    python3-xlib desktop-file-utils xauth
     qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts
     qml6-module-qt5compat-graphicaleffects
   )
