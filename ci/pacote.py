@@ -275,8 +275,9 @@ def installation_test(package):
             run("desktop-file-validate", installed[2])
             verify_installed(link.resolve(), dest)
             run(link, "--version", timeout=15)
-            run("/usr/bin/python3", "-B", ROOT / "ci/janela-linux.py", timeout=55)
             exercise_linux()
+            run("sudo", "-n", "--preserve-env=RUNNER_ENVIRONMENT,KKVM_VM_DESCARTAVEL",
+                "ci/instalado.sh", timeout=150)
         finally:
             run("sudo", "-n", "dpkg", "--purge", "kluser-kvm")
     else:

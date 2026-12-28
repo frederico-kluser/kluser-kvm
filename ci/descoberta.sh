@@ -6,25 +6,7 @@ if [[ ${RUNNER_ENVIRONMENT:-} != github-hosted && ${KKVM_VM_DESCARTAVEL:-} != 1 
   exit 2
 fi
 test -x target/debug/examples/medir
-lab="kkvm-$$"
-ip netns add "$lab-1"
-trap 'ip netns del "$lab-1"' EXIT
-ip netns add "$lab-2"
-trap 'ip netns del "$lab-1"; ip netns del "$lab-2"' EXIT
-ip link add kkvm0 netns "$lab-1" type veth peer name kkvm0 netns "$lab-2"
-for n in 1 2; do
-  ip -n "$lab-$n" link set lo up
-  ip -n "$lab-$n" addr add "192.0.2.$n/24" dev kkvm0
-  ip -n "$lab-$n" link set kkvm0 up
-done
-# A notificação da portadora da segunda ponta pode chegar depois do comando de ativação.
-for n in 1 2; do
-  for i in {1..100}; do
-    if ip -n "$lab-$n" link show kkvm0 | grep -q 'state UP'; then break; fi
-    sleep 0.05
-  done
-  ip -n "$lab-$n" link show kkvm0 | grep -q 'state UP'
-done
+source ci/duas-redes.sh
 python3 - "$lab" <<'PY'
 import math
 import subprocess

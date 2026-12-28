@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Executar pelo montador do DEB na VM de teste, sem acesso à sessão do hospedeiro.
+set -euo pipefail
+[[ -n ${SUDO_USER:-} && ${SUDO_USER:-root} != root ]] || exit 2
+test -x /usr/bin/kluser-kvm
+test -x target/debug/kkvm-lab-window
+source ci/duas-redes.sh
+timeout --kill-after=10s 120 /usr/bin/python3 -IB ci/janela-linux.py "$lab"
