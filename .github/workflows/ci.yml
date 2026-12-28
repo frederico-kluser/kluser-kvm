@@ -222,8 +222,6 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - name: Medir os dois painéis e os dois agentes
-        env:
-          KKVM_PROVA_PULSOS: "1"
         run: >-
           cargo test --locked --release -p kkvm-lan-sim --test sessoes
           custo_por_computador_a_mil_hz -- --ignored --nocapture --test-threads=1

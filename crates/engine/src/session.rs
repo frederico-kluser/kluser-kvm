@@ -647,7 +647,6 @@ impl Core {
             }
             Incoming::Wire(LinkEvent::Packet(lane, bytes)) => {
                 if let Some(session) = &mut self.session {
-                    cadence(session.role, lane, 0);
                     session.order(Order::Packet(lane, Bytes(bytes)));
                 }
             }
@@ -745,7 +744,6 @@ impl Core {
         match event {
             // O caminho quente: nada além de repassar.
             Event::Packet(lane, bytes) => {
-                cadence(session.role, lane, 1);
                 if let Some(wire) = &mut session.wire {
                     // Uma recusa vem seguida do fim da conexão, que é tratado lá.
                     let _ = wire.send(lane, &bytes.0);
@@ -1253,31 +1251,4 @@ fn reason_of(cause: Cause, role: Role) -> StopReason {
             StopReason::ReceiverStop
         }
     }
-}
-
-// Conta lacunas de pelo menos 200 ms nos dois sentidos em cada painel simulado.
-fn cadence(role: Role, lane: kkvm_wire::Lane, direction: usize) {
-    use kkvm_wire::Lane;
-    let offset = match lane {
-        Lane::Motion => return,
-        Lane::Input => 2,
-        Lane::Health => 0,
-    };
-    thread_local! {
-        static PROBE: std::cell::RefCell<Option<[Instant;4]>> = std::cell::RefCell::new(
-            std::env::var_os("KKVM_PROVA_PULSOS").map(|_| [Instant::now();4])
-        );
-    }
-    PROBE.with_borrow_mut(|value| {
-        if let Some(previous) = value {
-            let now = Instant::now();
-            let gap = now.duration_since(std::mem::replace(&mut previous[offset + direction], now));
-            if gap >= Duration::from_millis(200) {
-                eprintln!(
-                    "Lacuna no motor {role:?} {lane:?}, sentido {direction}, períodos inteiros de 100 ms {}",
-                    gap.as_millis()/100
-                );
-            }
-        }
-    });
 }

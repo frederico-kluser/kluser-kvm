@@ -19,7 +19,6 @@ pub(crate) struct Talk {
     /// O par já falou. Antes disso, só se cobra a chegada dele.
     met: bool,
     pulses: u32,
-    sampling: [Intervals; 5],
 }
 
 impl Talk {
@@ -30,7 +29,6 @@ impl Talk {
             health: Health::new(HealthConfig::default(), seed, Time::ZERO),
             met: false,
             pulses: 0,
-            sampling: Default::default(),
         }
     }
 
@@ -80,7 +78,6 @@ impl Talk {
 
     pub fn hear_pulse(&mut self, now: Time, pulse: &Pulse) {
         self.meet(now);
-        self.sampling[2].record(now);
         if let Some(progress) = self.health.on_pulse(now, pulse) {
             self.flow.confirm_motion(progress.motion);
             if let Some(rtt) = self.health.rtt() {
@@ -91,7 +88,6 @@ impl Talk {
 
     pub fn hear_sync(&mut self, now: Time, counter: u32) {
         self.meet(now);
-        self.sampling[3].record(now);
         self.health.on_sync(now, counter);
     }
 
@@ -118,28 +114,15 @@ impl Talk {
         applied: PeerProgress,
         out: &Outbox,
     ) -> Result<(), StopReason> {
-        self.sampling[0].record(now);
         let late = if self.met {
             self.health.stalled(now).is_some()
         } else {
             now >= ARRIVAL
         };
         if late {
-            if std::env::var_os("KKVM_PROVA_PULSOS").is_some() {
-                let silence = self
-                    .sampling
-                    .each_ref()
-                    .map(|h| now.saturating_sub(h.last).as_millis() / 100);
-                eprintln!(
-                    "Prazos no agente {:?}, contagens por faixa até 120, 150, 200, 300, 400, 500 e acima. Ordem laço, emissão, pulso recebido, prova recebida, progresso. Períodos inteiros de 100 ms sem notícia {silence:?}, totais {:?}",
-                    self.health.stalled(now),
-                    self.sampling.each_ref().map(|h| h.counts)
-                );
-            }
             return Err(StopReason::Timeout);
         }
         if let Some(pulse) = self.health.pulse(now, applied) {
-            self.sampling[1].record(now);
             self.pulses = self.pulses.wrapping_add(1);
             let packet = Packet {
                 generation: self.generation,
@@ -153,7 +136,6 @@ impl Talk {
                 u32::try_from(rtt).unwrap_or(u32::MAX),
             ));
         }
-        self.sampling[4].record(self.health.progress_at());
         if self.health.sync_due(now) {
             send(self.flow.sync(), out);
         }
@@ -176,23 +158,5 @@ fn send(packet: Packet, out: &Outbox) {
         // Quem monta o corpo já respeita os limites. Se algo escapar, o buraco na sequência encerra a sessão
         // no par, que é o lado seguro do erro.
         Err(_) => debug_assert!(false, "corpo fora do contrato"),
-    }
-}
-
-// Sonda temporária do ensaio de repouso. Só contagens, sem dados do evento.
-#[derive(Default)]
-struct Intervals {
-    counts: [u32; 7],
-    last: Time,
-}
-impl Intervals {
-    fn record(&mut self, now: Time) {
-        if now == self.last {
-            return;
-        }
-        let gap = now.saturating_sub(self.last).as_millis();
-        let slot = [120, 150, 200, 300, 400, 500].partition_point(|&t| t < gap);
-        self.counts[slot] += 1;
-        self.last = now;
     }
 }
