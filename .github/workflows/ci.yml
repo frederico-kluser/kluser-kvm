@@ -208,53 +208,9 @@ jobs:
           wait $!
           cat "$KKVM_RELATORIO" "$KKVM_RELATORIO.longa" >> "$GITHUB_STEP_SUMMARY"
 
-  custo:
-    name: CPU da sessão simulada (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, windows-2025]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          path: atual
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          path: anterior
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          path: base
-          ref: 89de31b814ac2e259c8e4fe352ef6fcd9c4fdae5
-          persist-credentials: false
-      - name: Usar a leitura bloqueante só na primeira medição
-        shell: bash
-        run: |
-          cp base/crates/engine/src/{process,lib}.rs anterior/crates/engine/src/
-          cp base/crates/workbench/src/lib.rs anterior/crates/workbench/src/
-      - working-directory: atual
-        run: rustup toolchain install
-      - working-directory: atual
-        name: Compilar o teste atual
-        run: |
-          rustc -vV
-          cargo test --locked --release -p kkvm-lan-sim --test sessoes --no-run
-      - name: Compilar a versão anterior no mesmo runner
-        working-directory: anterior
-        run: cargo test --locked --release -p kkvm-lan-sim --test sessoes --no-run
-      - name: Medir os quatro processos antes da mudança
-        working-directory: anterior
-        run: cargo test --locked --release -p kkvm-lan-sim --test sessoes custo_por_computador_a_mil_hz -- --ignored --nocapture --test-threads=1
-      - working-directory: atual
-        name: Medir os quatro processos depois da mudança
-        run: cargo test --locked --release -p kkvm-lan-sim --test sessoes custo_por_computador_a_mil_hz -- --ignored --nocapture --test-threads=1
-
   build:
     name: build
-    needs: [verificar, testes, fechamento, rede-local, internet, custo]
+    needs: [verificar, testes, fechamento, rede-local, internet]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
