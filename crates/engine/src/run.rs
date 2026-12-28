@@ -231,6 +231,7 @@ impl Core {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             me: Me {
+                public_key: self.me.id(),
                 nickname: self.settings.nickname.clone(),
                 short_id: short_id(&self.me.id()),
                 ephemeral: self.me.is_ephemeral(),
