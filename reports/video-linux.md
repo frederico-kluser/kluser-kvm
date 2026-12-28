@@ -15,6 +15,26 @@ Nenhum monitor, teclado ou mouse da máquina hospedeira foi usado.
 - O diagnóstico sem sessão gráfica encontrou os codecs. O diagnóstico da instalação também foi
   exercitado com Xvfb e com o auxiliar ausente. A falta do auxiliar preservou o controle sem vídeo.
 
+## Seletor do GNOME
+
+No [GNOME 50.1 virtual](wayland.md#comprovado-no-gnome-sem-tela), o aplicativo usou o
+portal ScreenCast v5 e o PipeWire do próprio desktop de ensaio. O teste cancelou o
+primeiro pedido, aceitou o segundo e cancelou o terceiro. Os três abriram o seletor,
+incluindo o pedido seguinte ao aceite. A contagem na interface do portal registrou
+uma única abertura do PipeWire.
+
+O [teste de vídeo](../apps/imagem-linux/tests/gnome.rs) confere que nenhuma imagem
+chega antes da ordem do motor. Depois, confere a chave inicial e a entrega de 12
+quadros H.264 ao decodificador com o monitor virtual de 1280 × 720. Acesso à tela,
+leitura de entrada e permissões do GNOME ficam restritos à sessão virtual.
+
+Na preparação da bancada, às vezes o primeiro quadro não chegava em oito
+segundos. Os dois nós estavam suspensos, sem conexão e sem o WirePlumber no
+servidor de mídia. O [lançador](../ci/pipewire.sh) passou a aguardar o servidor
+antes de iniciar o gerenciador e a confirmar a presença dele antes dos testes.
+Em 20 sessões consecutivas o visor decodificou os 240 quadros esperados. O
+prazo do aplicativo para o primeiro quadro continuou igual.
+
 ## Como repetir
 
 Em uma VM descartável com as dependências do projeto e a conta sem privilégios, execute

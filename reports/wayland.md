@@ -10,9 +10,10 @@ XWayland.
 | Ambiente | Versão | O que vale |
 | --- | --- | --- |
 | KDE Plasma sem tela, no runner `ubuntu-26.04` do GitHub | KWin e xdg-desktop-portal-kde 6.6.7, xdg-desktop-portal 1.21.1, libei 1.5.0 | Compositor e portais de verdade, em máquina virtual, sem placa de vídeo e sem dispositivo físico. |
+| GNOME Shell 50.1 sem tela, em VM Ubuntu 26.04 arm64 | Mutter 50.1, xdg-desktop-portal-gnome 50.0, xdg-desktop-portal 1.21.1, libei 1.5.0 | Monitor virtual de 1280 × 720. Os dois pedidos de entrada passam pelo portal do GNOME. A acessibilidade opera os diálogos somente no barramento privado. |
 | Portal e compositor simulados, no mesmo runner | Feitos para os testes, com `zbus` e `reis` | Como o adaptador reage a recusas, atrasos e quedas. Não prova nada sobre um compositor de verdade. |
 
-**Nenhum computador de uso diário foi testado, e o GNOME não foi testado em lugar nenhum.**
+**Todos os testes usaram máquinas virtuais, sem dispositivos físicos.**
 
 No KDE sem tela, o teclado e o mouse “da pessoa” são outra sessão do portal. A permissão de controle
 remoto é dada antes, pela tabela que o KDE documenta para máquinas sem ninguém na frente. O pedido de
@@ -25,6 +26,40 @@ Para repetir em Ubuntu 26.04:
 GITHUB_JOB=testes ci/dependencias-linux.sh
 cargo test -p kkvm-platform-linux --test kwin --test wayland
 ```
+
+## Comprovado no GNOME sem tela
+
+O [teste dos portais](../crates/platform-linux/tests/gnome.rs) observa os pedidos de
+InputCapture v1 e RemoteDesktop v2. O diagnóstico reconheceu os dois, sem afirmar que
+já houvesse permissão. A bancada cancelou cada solicitação pendente. O backend do
+portal recebeu dois fechamentos e o teste não recebeu entrada.
+
+A seguir, a bancada aceitou dois novos pedidos nos seletores do próprio GNOME. Uma
+sessão de RemoteDesktop fez o papel do teclado e do mouse da VM. A janela de
+`apps/lab-window` recebeu o foco. O movimento pela altura central da tela até a
+borda direita ativou a captura. Um movimento apenas horizontal desde o canto não
+a ativou na preparação do ensaio. A tecla B chegou ao capturador e ficou fora da
+janela. F8 encerrou a captura. A tecla A chegou à janela local e foi solta no
+descarte do injetor. A mesma sessão de laboratório verificou o
+[seletor de imagem](video-linux.md#seletor-do-gnome). Foram 20 sessões completas
+em 20 tentativas, cada uma em um compositor recém-iniciado.
+
+Para repetir, use uma conta comum em uma VM Ubuntu 26.04 descartável, com o serviço
+de sistema do D-Bus e o logind em funcionamento. A instalação abaixo acrescenta os
+componentes do GNOME à preparação da compilação no Linux.
+
+```sh
+GITHUB_JOB=testes ci/dependencias-linux.sh
+sudo apt-get install --no-install-recommends gnome-shell xdg-desktop-portal-gnome \
+  gnome-settings-daemon gsettings-desktop-schemas at-spi2-core python3-pyatspi \
+  dbus-x11 libgl1-mesa-dri libegl1 fonts-dejavu-core
+KKVM_VM_DESCARTAVEL=1 ci/gnome.sh
+```
+
+O [lançador](../ci/gnome.sh) cria um diretório de usuário temporário, outro barramento,
+um compositor sem X11 e um serviço de mídia privado. A [automação dos seletores](../ci/gnome.py)
+usa os nomes em inglês do GNOME 50. Os testes ficam fora da execução comum do Cargo.
+O ensaio não verifica o atalho global de uma instalação aberta pelo menu nem um teclado USB.
 
 ## Comprovado no KDE Plasma sem tela
 
@@ -148,7 +183,7 @@ do X11, nada fica para outro processo soltar.
 
 ## Não verificado
 
-- GNOME, em qualquer versão.
+- GNOME em hardware, outras versões do compositor e o atalho global da instalação pelo menu.
 - Teclado, mouse e touchpad físicos, e telas com escala fracionada.
 - O atalho global em um desktop de verdade.
 - Bloqueio de tela, troca de usuário e suspensão com o logind de verdade.

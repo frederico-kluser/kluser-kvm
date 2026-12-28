@@ -432,6 +432,20 @@ async fn relay_que_se_cala_e_notado() {
     dies(Station::udp().await, Station::freeze, 4 * SECOND).await;
 }
 
+/// Se a primeira tecla já sai no instante do corte, a parada continua
+/// obrigatória mesmo quando ainda falta uma consulta para saber a causa.
+#[tokio::test]
+async fn uma_tecla_no_instante_do_corte_nao_espera_o_diagnostico() {
+    let station = Station::udp().await;
+    let servers = through(access([station.url()]));
+    let side = (&servers, Reach::RelayOnly);
+    let (mut a, mut b) = connect(side, side).await;
+    exchange(&mut a, &mut b).await;
+    station.freeze();
+    a.send(Lane::Input, b"tecla").expect("envio");
+    assert_eq!(timeout(2 * SECOND, end(&mut a)).await, Ok(Down::Stalled));
+}
+
 /// Com teclas à espera de confirmação, a conexão acaba antes disso. A culpa ainda é do relay.
 #[tokio::test]
 async fn relay_que_se_cala_enquanto_alguem_digita() {
@@ -440,8 +454,18 @@ async fn relay_que_se_cala_enquanto_alguem_digita() {
     let side = (&servers, Reach::RelayOnly);
     let (mut a, mut b) = connect(side, side).await;
     exchange(&mut a, &mut b).await;
+    // Confirme a rajada inicial antes de simular a falha. O diagnóstico
+    // exige 200 ms sem resposta a uma consulta. Sem observar a consulta,
+    // uma pausa do executor pode consumir essa margem antes dos 500 ms
+    // da primeira tecla. O prazo abaixo inclui a espera por essa prova.
+    assert_eq!(run(&mut a, &mut b, SECOND / 2).await, None);
     station.freeze();
     let start = Instant::now();
+    tokio::select! {
+        () = station.unanswered() => {}
+        why = end(&mut a) => panic!("fim antes da consulta: {why:?}"),
+        () = sleep(SECOND) => panic!("faltou a consulta ao relay"),
+    }
     let mut clock = tokio::time::interval(Duration::from_millis(20));
     let why = loop {
         tokio::select! {

@@ -28,12 +28,7 @@ case ${KKVM_PERFIL_VIDEO:-} in
 esac
 timeout "$((90 + 10#$seconds))" dbus-run-session -- bash -eu <<'LAB'
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-pipewire >/dev/null 2>&1 &
-wireplumber >/dev/null 2>&1 &
-for i in {1..100}; do
-  if [[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]]; then break; fi
-  sleep .05
-done
+source ci/pipewire.sh
 if [[ -n ${KKVM_PERFIL_VIDEO:-} ]]; then
   KKVM_FONTE=numerada cargo test --locked --release -p kkvm-imagem-linux --test portal -- --ignored --nocapture --exact seletor_e_captura
   exit

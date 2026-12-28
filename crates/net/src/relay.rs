@@ -489,8 +489,7 @@ impl Tunnel {
 
     /// Se não responde neste instante. Pode ser só um atraso da rede.
     pub fn is_silent(&self, now: Instant) -> bool {
-        let waited = |since| now.saturating_duration_since(since) >= SUSPECT;
-        self.broken || self.pulse.since.is_some_and(waited)
+        self.broken || self.pulse.silent(now)
     }
 
     /// Próximo instante em que [`Tunnel::tick`] precisa ser chamada.
@@ -689,6 +688,11 @@ impl Pulse {
         (self.asked, self.since, self.refused) = (0, None, false);
     }
 
+    fn silent(&self, now: Instant) -> bool {
+        self.since
+            .is_some_and(|since| now.saturating_duration_since(since) >= SUSPECT)
+    }
+
     /// Mais uma consulta, ou o fim da paciência.
     fn ask(&mut self, now: Instant) -> Result<(), Gone> {
         if self.asked == ASKS {
@@ -740,6 +744,23 @@ mod tests {
         }
         // A recusa de outro pedido não é a da reserva.
         assert_eq!(refuse(REFRESH, 486, true), None);
+    }
+
+    #[test]
+    fn o_silencio_conta_desde_a_consulta_e_uma_resposta_o_desfaz() {
+        let start = Instant::now();
+        let mut pulse = Pulse::new(start);
+        pulse.in_use = true;
+        pulse.hear(start);
+        // O executor só voltou a correr 100 ms depois do prazo da consulta.
+        let sent = pulse.due + Duration::from_millis(100);
+        assert!(!pulse.silent(sent));
+        pulse.ask(sent).unwrap();
+        assert!(!pulse.silent(start + Duration::from_millis(500)));
+        assert!(!pulse.silent(sent + Duration::from_millis(199)));
+        assert!(pulse.silent(sent + Duration::from_millis(200)));
+        pulse.hear(sent + Duration::from_millis(201));
+        assert!(!pulse.silent(sent + Duration::from_millis(202)));
     }
 
     #[test]
