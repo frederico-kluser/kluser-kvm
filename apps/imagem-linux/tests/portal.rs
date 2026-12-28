@@ -28,6 +28,8 @@ const CANCEL: u32 = 0;
 const WINDOW: u32 = 1;
 const REPLACED: u32 = 2;
 const MONITOR: u32 = 3;
+const WAIT: u32 = 4;
+const REQUESTED: u32 = 5;
 
 struct Portal {
     answer: Arc<AtomicU32>,
@@ -128,6 +130,12 @@ impl Portal {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> Result<OwnedObjectPath, PortalError> {
+        if self.answer.load(Ordering::SeqCst) == WAIT {
+            self.answer.store(REQUESTED, Ordering::SeqCst);
+            while self.answer.load(Ordering::SeqCst) == REQUESTED {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
         let answer = self.answer.load(Ordering::SeqCst);
         if answer == CANCEL {
             return reply(bus, &header, &options, 1, Results::new()).await;
@@ -154,6 +162,65 @@ impl Portal {
     }
 }
 
+fn test_source(source: &str) -> Stream {
+    let (node, serial) = source.split_once(' ').unwrap();
+    Stream {
+        node: node.parse().unwrap(),
+        serial: serial.parse().unwrap(),
+        size: (640, 360),
+    }
+}
+
+/// Portal privado da janela que vai mostrar o padrão de teste. Um pedido de
+/// imagem não escolhe a fonte. A bancada precisa autorizar o seletor à parte.
+#[tokio::test]
+#[ignore = "exige as janelas e a fonte virtual de ci/instalado.sh"]
+async fn seletor_da_instalacao() {
+    use std::{env, fs, path::PathBuf};
+
+    assert_eq!(env::var("KKVM_VM_DESCARTAVEL").as_deref(), Ok("1"));
+    let lab = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap());
+    assert_eq!(lab, PathBuf::from(env::var_os("HOME").unwrap()));
+    assert!(lab.join("privado").is_file());
+    let answer = Arc::new(AtomicU32::new(WAIT));
+    let opened = Arc::new(AtomicU32::new(0));
+    let stream = test_source(&env::var("KKVM_FONTE").unwrap());
+    let portal = Portal {
+        answer: answer.clone(),
+        opened: opened.clone(),
+        stream: Arc::new(Mutex::new(Some(stream))),
+    };
+    let _bus = Builder::session()
+        .name("org.freedesktop.portal.Desktop")
+        .serve_at(PATH, portal)
+        .build()
+        .await
+        .unwrap();
+    fs::write(lab.join("seletor-pronto"), []).unwrap();
+    let start = std::time::Instant::now();
+    let mut chosen = false;
+    while !lab.join("concluir").exists() {
+        assert!(start.elapsed() < Duration::from_secs(95));
+        if !chosen {
+            assert_eq!(opened.load(Ordering::SeqCst), 0);
+            if answer.load(Ordering::SeqCst) == REQUESTED {
+                let pending = lab.join("pedido");
+                if !pending.exists() {
+                    fs::write(pending, []).unwrap();
+                }
+                if lab.join("autorizar").exists() {
+                    chosen = true;
+                    answer.store(MONITOR, Ordering::SeqCst);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(chosen);
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    fs::write(lab.join("seletor-conferido"), []).unwrap();
+}
+
 async fn next(sharing: &Sharing) -> Shared {
     tokio::time::timeout(Duration::from_secs(10), sharing.next(true))
         .await
@@ -165,14 +232,7 @@ async fn next(sharing: &Sharing) -> Shared {
 async fn seletor_e_captura() {
     let source = std::env::var("KKVM_FONTE").expect("use ci/imagem-linux.sh");
     let profile = source == "numerada";
-    let stream = Arc::new(Mutex::new((!profile).then(|| {
-        let (node, serial) = source.split_once(' ').unwrap();
-        Stream {
-            node: node.parse().unwrap(),
-            serial: serial.parse().unwrap(),
-            size: (640, 360),
-        }
-    })));
+    let stream = Arc::new(Mutex::new((!profile).then(|| test_source(&source))));
     let answer = Arc::new(AtomicU32::new(CANCEL));
     let opened = Arc::new(AtomicU32::new(0));
     let portal = Portal {

@@ -4,5 +4,7 @@ set -euo pipefail
 [[ -n ${SUDO_USER:-} && ${SUDO_USER:-root} != root ]] || exit 2
 test -x /usr/bin/kluser-kvm
 test -x target/debug/kkvm-lab-window
+test -x "$1"
+export KKVM_TESTE_PORTAL="$1"
 source ci/duas-redes.sh
 timeout --kill-after=10s 120 /usr/bin/python3 -IB ci/janela-linux.py "$lab"

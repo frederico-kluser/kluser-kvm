@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -55,14 +56,24 @@ def build(target):
     env = os.environ.copy()
     home = Path.home()
     cargo = Path(env.get("CARGO_HOME", home / ".cargo")).resolve()
-    flags = [f"--remap-path-prefix={prefix}={label}" for prefix, label in
-             [(home, "/home"), (cargo, "/cargo"), (ROOT, "/src"), (dest, "/build")]]
+    folders = [(home, "/home"), (cargo, "/cargo"), (ROOT, "/src"), (dest, "/build")]
+    maps = [f"{prefix}={label}" for folder, label in folders
+            for prefix in sorted({str(folder), folder.as_posix()})]
+    flags = [f"--remap-path-prefix={mapping}" for mapping in maps]
     if MAC:
         # A instalação mínima de Rust pode vir sem a biblioteca de rust-objcopy.
         # O strip nativo é aplicado às cópias, antes de assinar o bundle.
         env["CARGO_PROFILE_RELEASE_STRIP"] = "none"
     if WINDOWS:
         flags.append("-Clink-arg=/PDBALTPATH:%_PDB%")
+        # __FILE__ nas bibliotecas em C também precisa perder os diretórios da máquina.
+        check(shutil.which("clang-cl"), "Instale o LLVM com clang-cl no PATH")
+        suffix = target.replace("-", "_")
+        env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+        for compiler in ("CC", "CXX"):
+            env[f"{compiler}_{suffix}"] = "clang-cl"
+        for key in ("CFLAGS", "CXXFLAGS"):
+            env[f"{key}_{suffix}"] = shlex.join([f"/clang:-ffile-prefix-map={m}" for m in maps])
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     run("cargo", "build", "--locked", "--release", *args, env=env)
     sizes = [file.stat().st_size for file in (dest / name for name in PROGRAMS)]
@@ -77,10 +88,11 @@ def copy_programs(binaries, files):
         if MAC:
             run("xcrun", "strip", "-S", "-x", file)
         data = file.read_bytes()
-        for folder in (ROOT, Path.home(), binaries):
-            for prefix in {str(folder), folder.as_posix()}:
-                check(prefix.encode() not in data and prefix.encode("utf-16le") not in data,
-                      f"Caminho local em {name}")
+        cargo = Path(os.getenv("CARGO_HOME", Path.home() / ".cargo")).resolve()
+        for label, folder in [("build", binaries), ("projeto", ROOT), ("cargo", cargo), ("home", Path.home())]:
+            for charset in ("utf-8", "utf-16le"):
+                count = sum(data.count(prefix.encode(charset)) for prefix in {str(folder), folder.as_posix()})
+                check(not count, f"Caminho local em {name}, ocorrências em {label} ({charset}) {count}")
     print("Executáveis no pacote, bytes", [(files / name).stat().st_size for name in PROGRAMS], flush=True)
 
 
@@ -231,8 +243,11 @@ def exercise_linux():
     for key in ("KKVM_PERFIL_VIDEO", "KKVM_VIDEO_SEGUNDOS", "KKVM_SUPERFICIE"):
         env.pop(key, None)
     run("cargo", "build", "--locked", "-p", "kkvm-lab-window", env=env)
-    for crate, test in [("kkvm-lan-sim", "sessoes"), ("kkvm-imagem-linux", "portal")]:
-        run("cargo", "test", "--locked", "-p", crate, "--test", test, "--no-run", env=env)
+    run("cargo", "test", "--locked", "-p", "kkvm-lan-sim", "--test", "sessoes", "--no-run", env=env)
+    built = output("cargo", "test", "--locked", "-p", "kkvm-imagem-linux", "--test", "portal",
+                   "--no-run", "--message-format=json-render-diagnostics")
+    portal, = [item["executable"] for item in map(json.loads, built.splitlines())
+               if item.get("executable") and item["target"]["name"] == "portal"]
     checks = [
         (["cargo", "test", "--locked", "-p", "kkvm-lan-sim", "--test", "sessoes",
           "--", "--ignored", "--exact", "mesas::duas_mesas_x11"], "controle nos dois sentidos"),
@@ -242,6 +257,8 @@ def exercise_linux():
         result = subprocess.check_output(command, env=env, timeout=180, text=True)
         check("test result: ok. 1 passed;" in result, f"O ensaio de {name} não rodou")
         print(f"DEB instalado, {name} conferido", flush=True)
+    run("sudo", "-n", "--preserve-env=RUNNER_ENVIRONMENT,KKVM_VM_DESCARTAVEL",
+        "ci/instalado.sh", portal, timeout=150)
 
 
 def installation_test(package):
@@ -276,8 +293,6 @@ def installation_test(package):
             verify_installed(link.resolve(), dest)
             run(link, "--version", timeout=15)
             exercise_linux()
-            run("sudo", "-n", "--preserve-env=RUNNER_ENVIRONMENT,KKVM_VM_DESCARTAVEL",
-                "ci/instalado.sh", timeout=150)
         finally:
             run("sudo", "-n", "dpkg", "--purge", "kluser-kvm")
     else:
@@ -296,6 +311,8 @@ def installation_test(package):
 
 
 def main():
+    if WINDOWS:
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--testar", action="store_true", help="instalar, conferir e remover")
     args = parser.parse_args()

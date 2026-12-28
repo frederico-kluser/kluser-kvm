@@ -29,6 +29,12 @@ class Window:
         import pyatspi
         from Xlib import display
 
+        self.portal = None
+        if os.environ.get("KKVM_TESTE_PORTAL"):
+            self.portal = subprocess.Popen(
+                ["bash", "ci/seletor-linux.sh"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
+            )
+            self.wait_marker("seletor-pronto")
         subprocess.run(
             ["gnome-keyring-daemon", "--unlock", "--components=secrets"],
             input=os.urandom(24).hex().encode(),
@@ -62,6 +68,15 @@ class Window:
             stderr=subprocess.DEVNULL,
         )
         self.probe = None
+
+    def wait_marker(self, marker):
+        for _ in range(300):
+            if (Path.home() / marker).is_file():
+                return
+            if self.portal.poll() is not None:
+                break
+            time.sleep(0.04)
+        raise RuntimeError("O seletor privado não respondeu")
 
     def entries(self):
         """O barramento é privado e cada consulta se limita ao processo lançado aqui."""
@@ -240,24 +255,52 @@ class Window:
             )
         )
         self.x.flush()
+        if self.portal:
+            (Path.home() / "concluir").touch()
+            if self.portal.wait(timeout=8):
+                raise RuntimeError("Falha no seletor privado")
+            self.wait_marker("seletor-conferido")
         if self.program.wait(timeout=10):
             raise RuntimeError("Falha ao fechar a janela")
         return True
 
     def finish(self):
-        for program in (self.probe, self.program):
+        for program in (self.probe, self.program, self.portal):
             if program and program.poll() is None:
                 program.kill()
                 program.wait(timeout=5)
         self.x.close()
 
     def handle(self, request):
-        self.check()
+        from gi.repository import GLib
+
+        # O AT-SPI pode invalidar um elemento no meio da troca de tela.
+        # Só refaça consultas, nunca o clique nem a entrada.
+        for attempt in range(12):
+            self.check()
+            try:
+                return self.action(request)
+            except (GLib.GError, IndexError):
+                if request[0] not in ("see", "shows", "screen", "number") or attempt == 11:
+                    raise
+                time.sleep(0.05)
+
+    def action(self, request):
         if request[0] == "see":
             self.find(request[1])
             return True
         if request[0] == "press":
             return self.press(request[1])
+        if request[0] == "private":
+            if (Path.home() / "pedido").exists():
+                raise RuntimeError("O seletor apareceu antes do aceite")
+            return True
+        if request[0] == "choose":
+            self.wait_marker("pedido")
+            (Path.home() / "autorizar").touch()
+            return True
+        if request[0] == "screen":
+            return any((item.name or "").startswith("Tela de ") for item in self.entries())
         if request[0] == "number":
             self.find("Compare estes números")
             code = [obj.name for obj in self.entries() if re.fullmatch(r"[0-9]{5}", obj.name or "")]
@@ -278,7 +321,7 @@ class Window:
 
     def check(self):
         if self.program.poll() is not None:
-            raise RuntimeError("O aplicativo não abriu no servidor X virtual")
+            raise RuntimeError(f"O painel encerrou antes da hora, código {self.program.returncode}")
 
 
 def worker():
@@ -327,6 +370,8 @@ class Side:
             "LP_NUM_THREADS=2",
             "GTK_A11Y=atspi",
         ]
+        if index == 2:
+            env.append(f"KKVM_TESTE_PORTAL={os.environ['KKVM_TESTE_PORTAL']}")
         screen = ["xvfb-run", "-a", "-n", str(210 + index), "-s", "-screen 0 1440x900x24 -nolisten tcp"]
         program = ["dbus-run-session", "--", sys.executable, "-IB", SCRIPT, "janela"]
         self.process = subprocess.Popen(
@@ -357,11 +402,25 @@ class Side:
             self.home.cleanup()
 
 
-def exercise(a, b):
+def exercise(a, b, video):
     a.ask("see", "Pronto para receber")
+    if video:
+        a.ask("press", "Pedir também a imagem da tela")
     a.ask("press", "Controlar: ")
+    b.ask("see", "quer usar este computador")
+    if video:
+        b.ask("press", "Imagem da tela")
+        b.ask("private")
     b.ask("press", "Permitir")
-    a.ask("see", "Teclado e mouse permitidos.")
+    if video:
+        a.ask("see", "Teclado, mouse e imagem da tela permitidos.")
+        if a.ask("screen"):
+            raise RuntimeError("Imagem antes da escolha da fonte")
+        b.ask("choose")
+        a.ask("see", "A imagem está chegando.")
+        b.ask("see", "A imagem desta tela aparece em")
+    else:
+        a.ask("see", "Teclado e mouse permitidos.")
     for side in (a, b):
         side.ask("probe")
     a.ask("press", "Testar a tecla")
@@ -372,17 +431,22 @@ def exercise(a, b):
     a.ask("press", "Começar a controlar")
     a.ask("see", "Controlando ")
     b.ask("see", "está usando este computador")
+    if a.ask("screen") != video:
+        raise RuntimeError("O visor diverge da permissão")
     a.ask("input", "enviar")
     b.ask("input", "conferir")
     a.ask("input", "sair")
     b.ask("input", "soltou")
     a.ask("see", "Você encerrou o controle.")
     b.ask("see", "encerrou o controle.")
+    if a.ask("screen"):
+        raise RuntimeError("O visor permaneceu aberto após o término")
     a.ask("input", "soltar")
     for side in (a, b):
         side.ask("focus", False)
         side.ask("input", "local")
-    print("Convite, permissão, ensaio da saída, controle, saída e soltura conferidos", flush=True)
+    mode = "com vídeo" if video else "sem vídeo"
+    print(f"Sessão {mode}, entrada, saída e soltura conferidas", flush=True)
     for side in (a, b):
         side.ask("press", "Fechar")
 
@@ -411,7 +475,7 @@ def run(zone):
                 side.ask("see", "está pareado com este computador")
                 side.ask("press", "Fechar")
             print("Duas janelas instaladas, descoberta e pareamento conferidos", flush=True)
-            exercise(a, b)
+            exercise(a, b, video=True)
             if a.ask("shows", "Parar de procurar"):
                 a.ask("press", "Parar de procurar")
             a.ask("press", "Receber")
@@ -419,7 +483,7 @@ def run(zone):
             a.ask("see", "Visível como")
             b.ask("press", "Controlar")
             b.ask("press", "Procurar na rede")
-            exercise(b, a)
+            exercise(b, a, video=False)
             b.ask("close")
             a.ask("close")
         finally:
