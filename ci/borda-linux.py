@@ -1,5 +1,6 @@
 """Borda HTTPS de laboratório, só no cabo virtual privado do ensaio de instalação."""
 
+from contextlib import contextmanager
 import http.client
 import http.server
 import json
@@ -17,6 +18,7 @@ import time
 HOST = "192.0.2.2"
 LOCAL = ("127.0.0.1", 19445)
 SIGNAL = str(Path("target/debug/kluser-kvm-signal").resolve())
+RELAY = str(Path("target/debug/examples/relay-deb").resolve())
 QUIET = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -92,6 +94,44 @@ class Requests(http.server.BaseHTTPRequestHandler):
     do_GET = do_PUT = do_POST = forward
 
 
+@contextmanager
+def signal_server(command, origin):
+    if os.getenv("KKVM_TESTE_ONLINE") != "relay":
+        process = subprocess.Popen([*command, "servir", "--origem", origin, "--stun", "nenhum"],
+                                   stdin=subprocess.DEVNULL, **QUIET)
+        try:
+            yield process
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+        return
+
+    # O mesmo serviço recebe de um provedor de teste duas contas do coturn
+    # desta execução. Fora deste diretório não há arquivos nem credenciais.
+    subprocess.run([*command, "relay", "ligar"], check=True, timeout=10, **QUIET)
+    config = Path("turn.conf").resolve()
+    config.write_text("".join(f"user={secrets.token_hex(8)}:{secrets.token_hex(22)}\n" for _ in range(2)))
+    turn = subprocess.Popen([
+        "turnserver", "-c", config, "--listening-ip", HOST, "--relay-ip", HOST,
+        "--lt-cred-mech", "--realm", "ensaio", "--user-quota", "1", "--no-cli",
+        "--no-dtls", "--no-tls", "--no-tcp", "--no-tcp-relay", "--relay-threads", "1",
+        "--log-file", "stdout", "--userdb", str(Path("turn.db").resolve()),
+        "--pidfile", str(Path("turn.pid").resolve()),
+    ], stdin=subprocess.DEVNULL, **QUIET)
+    try:
+        with subprocess.Popen([RELAY, origin], stdin=subprocess.PIPE, **QUIET) as process:
+            try:
+                yield process
+            finally:
+                process.stdin.close()
+                if process.wait(timeout=8) or turn.poll() is not None:
+                    raise RuntimeError("Falhou o coturn ou a emissão das duas credenciais")
+    finally:
+        turn.terminate()
+        turn.wait(timeout=5)
+        config.unlink()
+
+
 def main():
     home = Path.home()
     if os.geteuid() == 0 or os.getenv("KKVM_VM_DESCARTAVEL") != "1" or not (home / "privado").is_file():
@@ -115,9 +155,7 @@ def main():
     subprocess.run([*command, "permitir", "Mesa", "Sala"], check=True, timeout=10, **QUIET)
     with Edge((HOST, 0), Requests) as server:
         origin = f"https://{HOST}:{server.server_port}"
-        process = subprocess.Popen([*command, "servir", "--origem", origin, "--stun", "nenhum"],
-                                   stdin=subprocess.DEVNULL, **QUIET)
-        try:
+        with signal_server(command, origin) as process:
             # Espere a escuta do sinalizador antes de entregar os códigos.
             until = time.monotonic() + 8
             while True:
@@ -141,9 +179,6 @@ def main():
             server.shutdown()
             if server.failed.is_set() or process.poll() is not None or server.codes or len(server.allowed) != 2:
                 raise RuntimeError("O sinalizador ou a entrada de uma das pontas falhou")
-        finally:
-            process.terminate()
-            process.wait(timeout=5)
 
 
 if __name__ == "__main__":

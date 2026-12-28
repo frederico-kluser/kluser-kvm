@@ -471,11 +471,14 @@ class Side:
             self.home.cleanup()
 
 
-def exercise(a, b, video, online=False):
+def exercise(a, b, video, online=False, relay=False):
     if not online:
         a.ask("see", "Pronto para receber")
     if video:
         a.ask("press", "Pedir também a imagem da tela")
+    if relay:
+        a.ask("press", "Usar só relay")
+        a.ask("see", "O relay oculta seu endereço")
     a.ask("press", "Controlar: ")
     b.ask("see", "quer usar este computador")
     if video:
@@ -503,7 +506,7 @@ def exercise(a, b, video, online=False):
     b.ask("see", "está usando este computador")
     if online:
         for side in (a, b):
-            side.ask("see", "Internet · direta")
+            side.ask("see", "Internet · relay UDP" if relay else "Internet · direta")
     if a.ask("screen") != video:
         raise RuntimeError("O visor diverge da permissão")
     a.ask("input", "enviar")
@@ -519,7 +522,7 @@ def exercise(a, b, video, online=False):
         side.ask("focus", False)
         side.ask("input", "local")
     mode = "com vídeo" if video else "sem vídeo"
-    route = "online direta" if online else "local"
+    route = "online por relay UDP" if relay else "online direta" if online else "local"
     print(f"Sessão {route} {mode}, entrada, saída e soltura conferidas", flush=True)
     for side in (a, b):
         side.ask("press", "Fechar")
@@ -529,7 +532,7 @@ def exercise(a, b, video, online=False):
 
 
 @contextmanager
-def edge(zone):
+def edge(zone, mode):
     import pwd
 
     user = os.environ["SUDO_USER"]
@@ -541,7 +544,7 @@ def edge(zone):
         program = [
             "ip", "netns", "exec", f"{zone}-2", "runuser", "-u", user, "--",
             "env", "-i", "PATH=/usr/bin:/bin", "LANG=C.UTF-8", f"HOME={lab}", "KKVM_VM_DESCARTAVEL=1",
-            sys.executable, "-IB", SCRIPT.with_name("borda-linux.py"),
+            f"KKVM_TESTE_ONLINE={mode}", sys.executable, "-IB", SCRIPT.with_name("borda-linux.py"),
         ]
         with subprocess.Popen(program, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
             if server.stdout.readline().strip() != "pronta":
@@ -572,14 +575,38 @@ def login(a, b, server):
     a.ask("see", "Controlar: ")
 
 
+def only_turn(zone):
+    # Depois do pareamento local, só a porta do coturn pode trocar UDP com A.
+    # Nenhuma regra sobrevive ao espaço de rede. A borda HTTPS usa TCP.
+    rules = """
+        table inet ensaio {
+          chain saida {
+            type filter hook output priority 0;
+            ip daddr 192.0.2.2 udp dport 3478 accept
+            meta l4proto udp drop
+          }
+          chain entrada {
+            type filter hook input priority 0;
+            ip saddr 192.0.2.2 udp sport 3478 accept
+            meta l4proto udp drop
+          }
+        }
+    """
+    subprocess.run(["ip", "netns", "exec", f"{zone}-1", "nft", "-f", "-"],
+                   input=rules, text=True, check=True, timeout=5)
+
+
 def run(zone):
     """Cada Xvfb tem seu próprio cofre, barramento, rede e diretório de dados."""
     if not re.fullmatch(r"kkvm-\d+", zone) or os.geteuid() != 0:
         raise SystemExit(2)
     with ExitStack() as cleanup:
         server, authority = None, None
-        if os.getenv("KKVM_TESTE_ONLINE") == "1":
-            server, authority = cleanup.enter_context(edge(zone))
+        mode = os.getenv("KKVM_TESTE_ONLINE", "0")
+        if mode not in ("0", "1", "relay"):
+            raise SystemExit(2)
+        if mode != "0":
+            server, authority = cleanup.enter_context(edge(zone, mode))
         a = Side(zone, 1, authority)
         cleanup.callback(a.finish)
         b = Side(zone, 2, authority)
@@ -601,8 +628,10 @@ def run(zone):
             side.ask("press", "Fechar")
         print("Duas janelas instaladas, descoberta e pareamento conferidos", flush=True)
         if server:
+            if mode == "relay":
+                only_turn(zone)
             login(a, b, server)
-            exercise(a, b, video=True, online=True)
+            exercise(a, b, video=True, online=True, relay=mode == "relay")
         else:
             exercise(a, b, video=True)
             if a.ask("shows", "Parar de procurar"):

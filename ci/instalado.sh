@@ -8,6 +8,7 @@ test -x "$1"
 export KKVM_TESTE_PORTAL="$1"
 source ci/duas-redes.sh
 test -x target/debug/kluser-kvm-signal
-for online in 0 1; do
+test -x target/debug/examples/relay-deb
+for online in 0 1 relay; do
   KKVM_TESTE_ONLINE=$online timeout --kill-after=10s 120 /usr/bin/python3 -IB ci/janela-linux.py "$lab"
 done
