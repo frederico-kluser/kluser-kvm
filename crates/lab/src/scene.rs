@@ -4,6 +4,7 @@
 //! não passa. As barras acusam troca de canais, de matriz e de faixa de valores. No meio há um número, que diz
 //! qual quadro está à vista, e o complemento dele, que acusa dois quadros misturados.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kkvm_media::{Colors, Layout, Matrix, Picture};
@@ -138,6 +139,30 @@ pub struct Clip(
     /// Cada quadro, na ordem, e se ele se decodifica sozinho.
     pub Vec<(bool, Vec<u8>)>,
 );
+
+/// Lê as amostras H.264 para os testes de interoperabilidade em cada sistema.
+/// A remoção ou o truncamento de uma amostra precisa falhar nos três.
+pub fn samples() -> impl Iterator<Item = (PathBuf, Clip)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video");
+    let mut paths: Vec<_> = std::fs::read_dir(folder)
+        .expect("amostras de vídeo")
+        .map(|entry| entry.expect("arquivo").path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "h264"))
+        .collect();
+    paths.sort();
+    for name in ["linux.h264", "macos.h264", "windows.h264"] {
+        assert!(
+            paths.iter().any(|path| path.ends_with(name)),
+            "falta {name}"
+        );
+    }
+    paths.into_iter().map(|path| {
+        let bytes = std::fs::read(&path).expect("arquivo de vídeo");
+        let clip = Clip::from_bytes(&bytes).expect("arquivo inteiro");
+        assert_eq!(clip.0.len(), 12, "{}", path.display());
+        (path, clip)
+    })
+}
 
 impl Clip {
     /// Para gravar.

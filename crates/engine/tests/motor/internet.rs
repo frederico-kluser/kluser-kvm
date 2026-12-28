@@ -1,6 +1,8 @@
 //! Duas mesas simuladas, servidor HTTP, chaves e conexão WebRTC do produto. Só loopback.
 #[path = "../../../online/tests/comum/mod.rs"]
 mod edge;
+#[path = "recuperacao.rs"]
+mod recuperacao;
 #[path = "../../../net/tests/estacao/mod.rs"]
 mod turn;
 
@@ -10,6 +12,7 @@ use std::time::{Duration, Instant};
 use kkvm_engine::{
     AccessStage, Command, Failure, ImageStage, Reach, RouteKind, ServerProfile, Stage,
 };
+use kkvm_platform::{Held, Phase};
 use kkvm_session::Cause;
 use kkvm_signal::counters::Count;
 use kkvm_signal::files::Folder;
@@ -19,7 +22,7 @@ use kkvm_signal::{Listener, serve};
 use kkvm_signaling_protocol::RefusalReason;
 use tokio::task::JoinHandle;
 
-use crate::bancada::{A, BOTH, EXIT, INPUT, Side, begin, paired, press, release, until};
+use crate::bancada::{A, BOTH, EXIT, INPUT, SHIFT, Side, begin, paired, press, release, until};
 
 struct Lab {
     a: Side,
@@ -27,7 +30,7 @@ struct Lab {
     profile: ServerProfile,
     service: Arc<Service>,
     server: JoinHandle<()>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Drop for Lab {
@@ -69,7 +72,7 @@ impl Lab {
             profile,
             service,
             server,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -154,6 +157,58 @@ async fn imagem_entrada_e_saida_local() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separar_par_com_imagem_ativa_solta_o_modificador_e_nao_retoma() {
+    let lab = Lab::new().await;
+    let (a, b) = (&lab.a, &lab.b);
+    lab.connect(true);
+    until("seletor", || b.projector.is_asking());
+    b.show(0);
+    a.wait_image(ImageStage::Live);
+    begin(a, b);
+    a.desk.hold(Held::Key(SHIFT), Phase::Down);
+    b.wait_seen(&[press(SHIFT)]);
+
+    let folder = Folder::open(lab.dir.path()).unwrap();
+    assert!(
+        folder
+            .edit(|registry| Ok(registry.separate(a.id, b.id)))
+            .unwrap()
+    );
+    let start = Instant::now();
+    lab.service.tick();
+    let ends = [a.wait_end(), b.wait_end()];
+    // Basta a primeira renovação negada. Esperar vencer a autorização antiga levaria 45 s.
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(ends.iter().all(|e| e.started));
+    assert!(
+        ends.iter().any(|e| e.cause == Cause::LeaseExpired),
+        "{ends:?}"
+    );
+    assert_eq!(lab.service.counters.get(Count::Renewed), 2);
+    let cleanup = Instant::now();
+    b.wait_seen(&[release(SHIFT)]);
+    a.desk.hold(Held::Key(SHIFT), Phase::Up);
+    folder.edit(|registry| registry.allow(a.id, b.id)).unwrap();
+    lab.service.tick();
+    for side in [a, b] {
+        side.ask(Command::Decide(Some(BOTH)));
+        side.ask(Command::Dismiss);
+        side.wait("fim da autorização", |v| {
+            v.outcome.is_none() && v.session.is_none() && v.online.is_none()
+        });
+        until("fechamento dos auxiliares", || {
+            !side.desk.is_watched() && side.projector.in_use() == [0; 3]
+        });
+        assert!(cleanup.elapsed() < Duration::from_millis(750));
+        assert!(side.desk.pressed().is_empty());
+        assert!(!side.projector.is_asking());
+        side.desk.seen();
+        side.desk.tap(A);
+        side.wait_seen(&[press(A), release(A)]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recusa_assinada_sem_concessao() {
     let lab = Lab::new().await;
     lab.invite(Reach::Any, true);
@@ -208,6 +263,19 @@ async fn cancelar_a_entrada_invalida_o_resultado_pendente() {
 fn codigo_omitido_mesmo_no_diagnostico_do_comando() {
     let command = Command::SubmitCode(String::from("123456").into());
     assert!(!format!("{command:?}").contains("123456"));
+    let command = Command::ConnectOnline {
+        peer: [42; 32],
+        reach: Reach::Any,
+        video: true,
+    };
+    assert_eq!(format!("{command:?}"), "Command(..)");
+    let view = kkvm_engine::OnlineView {
+        stage: AccessStage::Ready,
+        visible_until: Some(Instant::now()),
+        peers: vec![[42; 32]],
+        updating: false,
+    };
+    assert_eq!(format!("{view:?}"), "OnlineView { peers: 1 }");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

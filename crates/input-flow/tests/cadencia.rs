@@ -81,3 +81,28 @@ fn uma_rota_mais_longa_e_aceita_com_o_tempo() {
     hand.rate(60, |_| 45 * MS);
     assert_eq!(hand.rate(1, |_| 45 * MS), 250);
 }
+
+/// Cada par de rodadas tem uma com a rota livre e outra com todos os pulsos
+/// atrasados. O movimento deve se recuperar mesmo com a variação contínua.
+#[test]
+fn a_variacao_repetida_em_uma_rota_curta_nao_parece_uma_fila_permanente() {
+    let mut hand = Hand::new();
+    let varied = |pulse| [4, 20, 14, 12, 13, 14][(pulse % 6) as usize] * MS;
+    hand.rate(12, varied);
+    assert!(hand.rate(6, varied) >= 990);
+
+    // Uma fila grande não espera a variação sair da memória.
+    hand.rate(1, |_| 60 * MS);
+    assert_eq!(hand.rate(2, |_| 60 * MS), 125);
+}
+
+#[test]
+fn uma_fila_curta_mas_constante_continua_a_frear() {
+    let mut hand = Hand::new();
+    hand.rate(1, |_| 4 * MS);
+    hand.rate(1, |_| 12 * MS);
+    assert_eq!(hand.rate(2, |_| 12 * MS), 125);
+    hand.rate(12, |pulse| if pulse % 3 == 1 { 20 * MS } else { 4 * MS });
+    hand.rate(18, |_| 12 * MS);
+    assert_eq!(hand.rate(1, |_| 12 * MS), 125);
+}

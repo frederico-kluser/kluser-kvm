@@ -50,6 +50,11 @@ impl Screens {
 }
 
 impl Form {
+    /// A saída também pode vir do motor, sem passar pelo botão do formulário.
+    pub(crate) fn clear_code(&mut self) {
+        self.code = Zeroizing::default();
+    }
+
     fn enter(&mut self, ui: &mut Ui, asks: &mut Asks, settled: bool) {
         parts::heading(
             ui,

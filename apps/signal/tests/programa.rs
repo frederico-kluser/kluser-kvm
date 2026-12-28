@@ -77,8 +77,12 @@ impl Server {
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut first = String::new();
         output.read_line(&mut first).unwrap();
-        let port = first.split("127.0.0.1:").nth(1).expect(&first);
-        let port = port.split(',').next().unwrap().parse().unwrap();
+        let port = first
+            .trim()
+            .strip_prefix("porta=")
+            .expect("porta")
+            .parse()
+            .unwrap();
         Self {
             child,
             output,
@@ -200,6 +204,18 @@ fn administrar_pela_linha_de_comando() {
         for file in std::fs::read_dir(&folder).unwrap() {
             assert_eq!(mode(&file.unwrap().path()), 0o600);
         }
+    }
+}
+
+#[test]
+fn erros_de_argumento_nao_repetem_opcoes_nem_valores() {
+    let temp = tempfile::tempdir().unwrap();
+    for args in [
+        &["listar", "--sentinela"][..],
+        &["listar", "--sentinela=sim"],
+        &["servir", "--origem", ORIGIN, "--origem=sentinela"],
+    ] {
+        assert!(!fails(temp.path(), args).contains("sentinela"));
     }
 }
 

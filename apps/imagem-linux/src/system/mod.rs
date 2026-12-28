@@ -22,6 +22,8 @@ use kkvm_media_linux::protocol::{Order, Task, receive};
 
 /// Faz o que a janela pediu, até a conversa acabar.
 pub fn run() {
+    // Um pânico não deve expor seus argumentos ou deixar outras threads com a tela capturada.
+    std::panic::set_hook(Box::new(|_| end_now()));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(task) = Task::parse(&args) else {
         return;
@@ -30,12 +32,6 @@ pub fn run() {
     let Ok(link) = std::io::stdin().as_fd().try_clone_to_owned() else {
         return;
     };
-    // Uma thread que morre sozinha deixaria as outras esperando por ela com a tela capturada.
-    let tell = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |panic| {
-        tell(panic);
-        end_now()
-    }));
     let link = UnixStream::from(link);
     match task {
         Task::Probe => probe::run(link),

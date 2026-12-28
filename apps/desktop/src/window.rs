@@ -43,8 +43,8 @@ fn tell(problem: &str) -> ExitCode {
 fn finish(result: eframe::Result) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("Não foi possível abrir a janela: {problem}");
+        Err(_) => {
+            eprintln!("Não foi possível abrir a janela. Verifique a sessão gráfica.");
             ExitCode::FAILURE
         }
     }

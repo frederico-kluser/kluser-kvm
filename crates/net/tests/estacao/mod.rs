@@ -99,6 +99,7 @@ struct Shared {
     total: AtomicUsize,
     full: AtomicBool,
     frozen: AtomicBool,
+    unanswered: tokio::sync::Notify,
 }
 
 pub struct Station {
@@ -185,6 +186,11 @@ impl Station {
     /// Para de responder, sem fechar nada. É o que se vê quando o computador do servidor cai.
     pub fn freeze(&self) {
         self.shared.frozen.store(true, SeqCst);
+    }
+
+    /// A primeira consulta de presença que a estação deixou sem resposta.
+    pub async fn unanswered(&self) {
+        self.shared.unanswered.notified().await;
     }
 
     /// Fecha tudo. É o que se vê quando só o programa do servidor cai.
@@ -362,7 +368,20 @@ impl Desk {
                 () = sleep_until(wake.into()) => continue,
             };
             if self.shared.frozen.load(SeqCst) {
-                std::future::pending::<()>().await;
+                use turn_server_proto::types::stun::message::{BINDING, Message, MessageClass};
+                // A conexão TCP pendente precisa ficar aberta. Descartar
+                // o canal de escrita aqui transformaria silêncio em recusa.
+                if matches!(self.exit, Exit::Stream(_)) {
+                    std::future::pending::<()>().await;
+                }
+                if let Input::Client(_, _, bytes) = input
+                    && let Ok(probe) = Message::from_bytes(&bytes)
+                    && probe.has_class(MessageClass::Request)
+                    && probe.has_method(BINDING)
+                {
+                    self.shared.unanswered.notify_one();
+                }
+                continue;
             }
             let message = match input {
                 Input::Joined(from, out) => {

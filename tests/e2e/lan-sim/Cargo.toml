@@ -17,5 +17,12 @@ kkvm-workbench = { workspace = true, features = ["window"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+kkvm-platform-linux.workspace = true
+x11rb = { version = "0.14", features = ["randr", "xinput", "xtest"] }
+
 [lints]
 workspace = true

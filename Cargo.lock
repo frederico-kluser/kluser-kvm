@@ -2955,6 +2955,7 @@ dependencies = [
  "kkvm-workbench",
  "rcgen",
  "reqwest",
+ "rustix 1.1.7",
  "rustls",
  "serde",
  "serde_json",
@@ -2997,11 +2998,17 @@ dependencies = [
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",
+ "kkvm-engine",
+ "kkvm-ipc",
  "kkvm-lab",
  "kkvm-media",
  "kkvm-media-linux",
+ "kkvm-session",
+ "kkvm-wire",
+ "kkvm-workbench",
  "memmap2",
  "rustix 1.1.7",
+ "serde_json",
  "tokio",
  "wayland-client",
  "wayland-protocols",
@@ -3079,9 +3086,12 @@ dependencies = [
  "kkvm-engine",
  "kkvm-lab",
  "kkvm-platform",
+ "kkvm-platform-linux",
  "kkvm-workbench",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
@@ -3169,6 +3179,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]

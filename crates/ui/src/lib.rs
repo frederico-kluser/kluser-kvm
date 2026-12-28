@@ -95,6 +95,13 @@ pub struct Screens {
 impl Screens {
     /// Desenha a tela do momento e devolve o que a pessoa pediu.
     pub fn show(&mut self, ui: &mut Ui, view: &Snapshot) -> Vec<Command> {
+        if view
+            .online
+            .as_ref()
+            .is_none_or(|online| online.stage != kkvm_engine::AccessStage::Code)
+        {
+            self.internet.clear_code();
+        }
         self.follow(ui.ctx(), view);
         let mut asks = Asks::new();
         match (&view.session, &view.pairing) {

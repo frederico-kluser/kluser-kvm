@@ -42,8 +42,9 @@ impl Vitals {
     }
 }
 
-/// Tempo extra para a thread principal reagir antes de derrubar o processo.
-const GRACE: Duration = Duration::from_millis(250);
+/// Depois de 500 ms sem progresso, ainda é preciso detectar a parada, derrubar o auxiliar
+/// e iniciar outro para soltar a entrada antes dos 750 ms. Reservar 150 ms para estes passos.
+const GRACE: Duration = Duration::from_millis(100);
 
 /// Vigia enquanto a sessão existir. Painel parado devolve o uso local. Thread principal parada, depois de
 /// `limit` e uma folga, chama `abort`: o sistema desfaz a captura quando o processo termina.

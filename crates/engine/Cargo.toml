@@ -43,5 +43,8 @@ tempfile = "3"
 kkvm-lab.workspace = true
 kkvm-workbench.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["time"] }
+
 [lints]
 workspace = true

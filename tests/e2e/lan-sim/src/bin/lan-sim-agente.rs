@@ -36,8 +36,7 @@ fn main() {
     let (listening, heard) = channel::<()>();
     std::thread::spawn(move || {
         while let Ok(Some(ask)) = hear(&mut asks) {
-            hands.act(ask);
-            answer(&FromHands::Done);
+            answer(&hands.act(ask));
         }
         drop(listening);
     });
@@ -69,7 +68,7 @@ impl Person {
         edges
     }
 
-    fn act(&self, ask: ToHands) {
+    fn act(&self, ask: ToHands) -> FromHands {
         match ask {
             ToHands::Tap(usage) => self.desk.tap(key(usage)),
             ToHands::Button(button, down) => {
@@ -84,6 +83,35 @@ impl Person {
                     }
                 }
             }
+            #[cfg(unix)]
+            ToHands::Measure => return FromHands::Usage(kkvm_lan_sim::Sample::now()),
+            #[cfg(unix)]
+            ToHands::Move(seconds) => {
+                let start = Instant::now();
+                let period = Duration::from_millis(1);
+                let mut late = 0;
+                for i in 0..seconds * 1_000 {
+                    let due = start + period * i;
+                    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                    late += u32::from(due.elapsed() >= period);
+                    self.desk.motion(256, 0);
+                }
+                std::thread::sleep(
+                    Duration::from_secs(seconds.into()).saturating_sub(start.elapsed()),
+                );
+                return FromHands::Late(late);
+            }
+            #[cfg(unix)]
+            ToHands::Check(count) => {
+                let deadline = Instant::now() + PATIENCE;
+                while self.desk.cursor() != (i64::from(count) * 256, 0) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "deslocamento acumulado divergente"
+                    );
+                    std::thread::sleep(PACE);
+                }
+            }
             ToHands::Await(count) => {
                 let deadline = Instant::now() + PATIENCE;
                 while self.look().len() < count && Instant::now() < deadline {
@@ -91,5 +119,6 @@ impl Person {
                 }
             }
         }
+        FromHands::Done
     }
 }

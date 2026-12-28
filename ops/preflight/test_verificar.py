@@ -110,6 +110,7 @@ class Publish(Vocabulary):
             "inventario-ilegivel",
             "mudanca-inesperada",
             "rota-ausente",
+            "rota-inativa",
             "rota-de-outro-dono",
         }
         self.assertEqual(used | elsewhere, set(verificar.REASONS))
@@ -140,6 +141,16 @@ class Publish(Vocabulary):
         inventory = load("inventario")
         inventory["live"].append({**inventory["live"][0], "host": "PAINEL.example.com"})
         self.assert_judged(judge("publicar", inventory), ["inventario-contraditorio"])
+
+    def test_roteador_precisa_de_um_processo_e_uma_entrada_por_nome(self):
+        inventory = load("inventario")
+        routes = inventory["router"]["routes"]
+        for change, reason in (
+            ({"pid": 0}, "roteador-parado"),
+            ({"routes": [*routes, routes[0].upper() + "."]}, "inventario-contraditorio"),
+        ):
+            with self.subTest(reason):
+                self.assert_judged(judge("publicar", patched(inventory, {"router": change})), [reason])
 
     def test_falha_inesperada_recusa(self):
         original = verificar.check_free
@@ -192,6 +203,27 @@ class Revert(Vocabulary):
 
 
 class Compare(Vocabulary):
+    def test_exige_uma_rota_ativa_mas_ainda_permite_desfazer_a_inativa(self):
+        before, host = load("inventario"), "kvm.example.com"
+        for change in (
+            {"live": {host: {"stale": True}}},
+            {"live": {host: {"live": False}}, "router": {"routes": before["router"]["routes"]}},
+        ):
+            after = patched(published(), change)
+            self.assert_judged(judge("publicada", after, before), ["rota-inativa"])
+            self.assert_judged(judge("reverter", after), [])
+            self.assert_judged(judge("revertida", before, after), [])
+
+    def test_as_opcoes_da_rota_registrada_tambem_contam(self):
+        for change, reason in (
+            ({"gate": True}, "senha-no-endereco"),
+            ({"persist": True}, "persistencia-inesperada"),
+            ({"login_exempt": True}, "login-dispensado"),
+        ):
+            after = patched(published(), {"registry": {"routes": {"kvm": change}}})
+            self.assert_judged(judge("publicada", after, load("inventario")), [reason])
+            self.assert_judged(judge("reverter", after), [reason])
+
     def test_uma_unica_mudanca(self):
         before, after = load("inventario"), published()
         self.assert_judged(judge("publicada", after, before), [])

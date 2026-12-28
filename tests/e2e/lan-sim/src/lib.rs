@@ -16,6 +16,32 @@ use serde::{Deserialize, Serialize};
 /// Variável de ambiente com o endereço em que a bancada espera os processos de entrada.
 pub const BENCH: &str = "KKVM_BANCADA";
 
+/// Leituras de CPU de um processo da bancada, em um instante monotônico.
+#[cfg(unix)]
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Sample {
+    /// Tempo do sistema desde uma origem fixa.
+    pub elapsed: std::time::Duration,
+    /// Tempo de CPU de todas as threads deste processo.
+    pub process: std::time::Duration,
+    /// Tempo de CPU da thread que atende os pedidos da bancada.
+    pub caller: std::time::Duration,
+}
+
+#[cfg(unix)]
+impl Sample {
+    /// Na janela, quem consulta desenha a tela. No agente, é o gerador de carga.
+    pub fn now() -> Self {
+        use rustix::time::{ClockId, clock_gettime};
+        let read = |id| clock_gettime(id).try_into().expect("relógio da bancada");
+        Self {
+            elapsed: read(ClockId::Monotonic),
+            process: read(ClockId::ProcessCPUTime),
+            caller: read(ClockId::ThreadCPUTime),
+        }
+    }
+}
+
 /// Pedido a uma janela.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ToWindow {
@@ -33,6 +59,9 @@ pub enum ToWindow {
     Network(bool),
     /// Espera o seletor do sistema abrir e escolhe um monitor.
     Choose,
+    /// Passa a desenhar dez vezes por segundo sem comandos e mede o custo da janela.
+    #[cfg(unix)]
+    Measure,
 }
 
 /// Resposta de uma janela.
@@ -44,6 +73,9 @@ pub enum FromWindow {
     Texts(Vec<String>),
     /// Não aconteceu a tempo. O que estava escrito.
     Late(Vec<String>),
+    /// Consumo acumulado da janela com o motor.
+    #[cfg(unix)]
+    Usage(Sample),
 }
 
 /// Pedido às mãos de quem usa o computador simulado.
@@ -57,6 +89,15 @@ pub enum ToHands {
     Play { seed: u64, edges: usize },
     /// Espera os aplicativos receberem ao todo esta quantidade de descidas e subidas.
     Await(usize),
+    /// Envia um movimento por milissegundo durante a quantidade de segundos pedida.
+    #[cfg(unix)]
+    Move(u32),
+    /// Confere o deslocamento acumulado com o total de movimentos gerados.
+    #[cfg(unix)]
+    Check(u32),
+    /// Lê o consumo do agente e do gerador da carga.
+    #[cfg(unix)]
+    Measure,
 }
 
 /// O que os olhos veem.
@@ -64,6 +105,12 @@ pub enum ToHands {
 pub enum FromHands {
     /// Feito.
     Done,
+    /// Custos acumulados do processo e da thread da bancada.
+    #[cfg(unix)]
+    Usage(Sample),
+    /// Quantas emissões começaram ao menos um período depois da hora.
+    #[cfg(unix)]
+    Late(u32),
     /// O processo de entrada terminou.
     Over {
         /// Descidas e subidas que os aplicativos receberam, na ordem.

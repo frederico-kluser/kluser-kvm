@@ -46,7 +46,7 @@ pub use view::{
 };
 
 /// O que a pessoa pede.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     /// Trocar o nome mostrado aos outros.
     Rename(String),
@@ -138,6 +138,13 @@ pub enum Command {
     Dismiss,
     /// Encerrar tudo e terminar.
     Quit,
+}
+
+// Os argumentos podem incluir endereço, chave, apelido, tecla ou código de entrada.
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Command(..)")
+    }
 }
 
 /// O que o motor precisa para começar.

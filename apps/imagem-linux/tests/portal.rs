@@ -1,11 +1,16 @@
 //! O processo instalado, em barramento e PipeWire privados. Só ci/imagem-linux.sh roda isto.
 #![cfg(target_os = "linux")]
 
+#[path = "portal/continua.rs"]
+mod continua;
+#[path = "portal/perfil.rs"]
+mod perfil;
+
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ashpd::PortalError;
@@ -27,8 +32,14 @@ const MONITOR: u32 = 3;
 struct Portal {
     answer: Arc<AtomicU32>,
     opened: Arc<AtomicU32>,
+    stream: Arc<Mutex<Option<Stream>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Stream {
     node: u32,
     serial: u64,
+    size: (i32, i32),
 }
 
 fn handle(header: &Header<'_>, options: &Options, kind: &str) -> OwnedObjectPath {
@@ -122,14 +133,15 @@ impl Portal {
             return reply(bus, &header, &options, 1, Results::new()).await;
         }
         let kind = if answer == WINDOW { 2u32 } else { 1 };
-        let serial = self.serial + u64::from(answer == REPLACED);
+        let stream = self.stream.lock().unwrap().expect("fonte do monitor");
+        let serial = stream.serial + u64::from(answer == REPLACED);
         let properties = Results::from([
             ("source_type", kind.into()),
             ("pipewire-serial", serial.into()),
-            ("size", (640i32, 360i32).into()),
+            ("size", stream.size.into()),
             ("position", (0i32, 0i32).into()),
         ]);
-        let result = Results::from([("streams", Variant::from(vec![(self.node, properties)]))]);
+        let result = Results::from([("streams", Variant::from(vec![(stream.node, properties)]))]);
         reply(bus, &header, &options, 0, result).await
     }
 
@@ -152,14 +164,21 @@ async fn next(sharing: &Sharing) -> Shared {
 #[ignore = "precisa do barramento e da fonte sintética de ci/imagem-linux.sh"]
 async fn seletor_e_captura() {
     let source = std::env::var("KKVM_FONTE").expect("use ci/imagem-linux.sh");
-    let (node, serial) = source.split_once(' ').unwrap();
+    let profile = source == "numerada";
+    let stream = Arc::new(Mutex::new((!profile).then(|| {
+        let (node, serial) = source.split_once(' ').unwrap();
+        Stream {
+            node: node.parse().unwrap(),
+            serial: serial.parse().unwrap(),
+            size: (640, 360),
+        }
+    })));
     let answer = Arc::new(AtomicU32::new(CANCEL));
     let opened = Arc::new(AtomicU32::new(0));
     let portal = Portal {
         answer: answer.clone(),
         opened: opened.clone(),
-        node: node.parse().unwrap(),
-        serial: serial.parse().unwrap(),
+        stream: stream.clone(),
     };
     let _bus = Builder::session()
         .name("org.freedesktop.portal.Desktop")
@@ -172,6 +191,14 @@ async fn seletor_e_captura() {
         vars: Vec::new(),
         log: Stdio::inherit,
     });
+    if profile {
+        answer.store(MONITOR, Ordering::SeqCst);
+        let trials = tokio::task::spawn_blocking(move || perfil::run(Arc::new(studio), &stream))
+            .await
+            .unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), trials);
+        return;
+    }
     for (choice, result, count) in [
         (CANCEL, End::Cancelled, 0),
         (WINDOW, End::Denied, 0),
@@ -208,4 +235,11 @@ async fn seletor_e_captura() {
         }
     }
     assert_eq!(opened.load(Ordering::SeqCst), 3);
+    if let Ok(seconds) = std::env::var("KKVM_VIDEO_SEGUNDOS") {
+        let duration = Duration::from_secs(seconds.parse().unwrap());
+        tokio::task::spawn_blocking(move || continua::run(Arc::new(studio), duration))
+            .await
+            .unwrap();
+        assert_eq!(opened.load(Ordering::SeqCst), 4);
+    }
 }

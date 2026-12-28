@@ -15,19 +15,21 @@ segurança existem só em memória e só enquanto servem.
 
 ## Registros
 
-Desligados por padrão e só locais. Podem conter:
+Os registros operacionais só admitem **contagens e percentis**. Entre os exemplos estão
+quantidades de quadros, perdas e transições, e percentis de duração por etapa. O aplicativo
+não instala um coletor de rastreamento das bibliotecas de rede.
 
-- início e fim de cada sessão, com o motivo do fim;
-- contagens: transições, movimentos, quadros, perdas, atrasos descartados;
-- percentis de tempo por etapa;
-- capacidades detectadas do sistema, sem número de série nem nome do computador.
+Nunca entram nos registros teclas, códigos, textos, coordenadas, imagens, endereços, chaves,
+resumos de chaves, apelidos, descrições de conexão ou caminhos de arquivos.
 
-Nunca contêm tecla, código de tecla, texto, coordenada, imagem, endereço, chave, resumo de chave, apelido
-nem descrição de conexão.
+O aviso de encerramento pertence à tela da sessão. O comando `diagnostico` mostra a versão,
+o sistema, a arquitetura, as quantidades de interfaces por tipo, as capacidades e as permissões.
+Essa saída local só existe a pedido. Quem pede uma porta efêmera com `servir --porta 0`
+recebe o número na resposta `porta=<número>`. Os comandos administrativos só mostram os
+dados necessários à operação solicitada.
 
-O diagnóstico exportado segue a mesma lista e é mostrado inteiro à pessoa antes de sair do programa. Nada
-é enviado sozinho: não existe telemetria, relatório automático de falha nem verificação de atualização em
-segundo plano.
+Não há telemetria, envio automático de falhas nem verificação de atualização em segundo plano.
+Antes de compartilhar um diagnóstico, a pessoa pode ler todo o texto.
 
 ## Proibido em qualquer caso
 

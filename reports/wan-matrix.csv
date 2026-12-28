@@ -1,0 +1,135 @@
+id,ambiente,cenario,esperado,obtido,estado,evidencia
+wan-01,VM coturn,dois NAT que preservam a porta,direta,direta,aprovado,wan-sim.md
+wan-02,VM coturn,a mesma rede local,"direta, sem sair dela","direta, pelos endereços da rede local",aprovado,wan-sim.md
+wan-03,VM coturn,um NAT simétrico e outro não,relay UDP,relay UDP,aprovado,wan-sim.md
+wan-04,VM coturn,dois NAT simétricos,relay UDP,relay UDP,aprovado,wan-sim.md
+wan-05,VM coturn,"dois NAT simétricos, e IPv6",direta,"direta, por IPv6",aprovado,wan-sim.md
+wan-06,VM coturn,UDP barrado nas duas casas,relay TCP,relay TCP,aprovado,wan-sim.md
+wan-07,VM coturn,só a porta 443 aberta,relay TLS,relay TLS,aprovado,wan-sim.md
+wan-08,VM coturn,um lado barrado e o outro não,"TLS de um lado, UDP do outro","TLS de um lado, UDP do outro",aprovado,wan-sim.md
+wan-09,VM coturn,"dois NAT simétricos, sem relay",falha informada no prazo,"“A conexão direta não funcionou, e o servidor não oferece um relay. Tente outra rede.”",aprovado,wan-sim.md
+wan-10,VM coturn,"UDP e TCP barrados, sem relay",falha informada no prazo,"“Esta rede barra a conexão direta, e o servidor não oferece um relay. Tente outra rede.”",aprovado,wan-sim.md
+wan-11,VM coturn,"UDP e TCP barrados, com relay",falha informada no prazo,“O relay não respondeu. Um firewall pode estar barrando a saída: tente outra rede.”,aprovado,wan-sim.md
+wan-12,VM coturn,"só relay, na mesma rede local","relay, e nenhum pacote entre os dois","relay UDP, zero pacotes entre os dois",aprovado,wan-sim.md
+wan-13,VM coturn,"só relay, entre duas casas","relay, e nenhum pacote entre os dois","relay UDP, zero pacotes entre os dois",aprovado,wan-sim.md
+wan-14,VM coturn,"só relay, por TCP",relay,Relay(Tcp),aprovado,wan-sim.md
+wan-15,VM coturn,"só relay, por TLS",relay,Relay(Tls),aprovado,wan-sim.md
+wan-16,VM coturn,só um dos lados pede só relay,relay nos dois,relay nos dois,aprovado,wan-sim.md
+wan-17,VM coturn,credencial errada,"direta, e o motivo guardado","direta, motivo: credencial",aprovado,wan-sim.md
+wan-18,VM coturn,"credencial errada, só relay",recusa com o motivo,“O relay recusou a credencial. Peça a sessão de novo.”,aprovado,wan-sim.md
+wan-19,VM coturn,cota de uma reserva,"direta, e o motivo guardado","direta, motivo no segundo lado: cota",aprovado,wan-sim.md
+wan-20,VM coturn,"cota de uma reserva, com NAT simétrico",relay com uma reserva só,"relay UDP, pela reserva do outro lado",aprovado,wan-sim.md
+wan-21,VM coturn,certificado de outro nome,"direta, e o motivo guardado","direta, motivo: certificado",aprovado,wan-sim.md
+wan-22,VM coturn,"certificado de outro nome, só relay",recusa com o motivo,“O certificado do relay não é de confiança. Esta rede pode estar interceptando a conexão: use outra.”,aprovado,wan-sim.md
+wan-23,VM coturn,"servidor TURN morre, por UDP",termina e informa o motivo,os dois lados terminaram em 504 ms,aprovado,wan-sim.md
+wan-24,VM coturn,"servidor TURN morre, por TCP",termina e informa o motivo,os dois lados terminaram em 501 ms,aprovado,wan-sim.md
+wan-25,VM coturn,servidor TURN some da rede,termina e informa o motivo,os dois lados terminaram em 504 ms,aprovado,wan-sim.md
+wan-26,VM coturn,"a placa cai e volta, em caminho direto","termina em até 1 s, e nada volta","terminou em 223 ms; no outro lado, Stalled",aprovado,wan-sim.md
+wan-27,VM coturn,"a placa cai e volta, por relay","termina em até 1 s, e nada volta","terminou em 38 ms; no outro lado, Stalled",aprovado,wan-sim.md
+wan-28,VM coturn,o endereço muda,"termina em até 1 s, e nada volta","terminou em 294 ms; no outro lado, Stalled",aprovado,wan-sim.md
+wan-29,VM coturn,"5 sessões seguidas, direta, na mesma rede local","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
+wan-30,VM coturn,"5 sessões seguidas, direta, entre dois NAT","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
+wan-31,VM coturn,"5 sessões seguidas, relay por UDP","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
+wan-32,VM coturn,"5 sessões seguidas, relay por TCP","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
+wan-33,VM coturn,"5 sessões seguidas, relay por TLS","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
+wan-34,VM coturn,onze minutos por relay,nada vence no meio,"relay UDP, 262438 mensagens da via das teclas, todas de volta e em ordem",aprovado,wan-sim.md
+mac-mac-dir-ent,duas operadoras,"macOS para macOS, imagem nao",internet direta,,pendente,
+mac-mac-dir-img,duas operadoras,"macOS para macOS, imagem sim",internet direta,,pendente,
+mac-mac-rel-ent,duas operadoras,"macOS para macOS, imagem nao",internet por relay,,pendente,
+mac-mac-rel-img,duas operadoras,"macOS para macOS, imagem sim",internet por relay,,pendente,
+mac-win-dir-ent,duas operadoras,"macOS para Windows 11, imagem nao",internet direta,,pendente,
+mac-win-dir-img,duas operadoras,"macOS para Windows 11, imagem sim",internet direta,,pendente,
+mac-win-rel-ent,duas operadoras,"macOS para Windows 11, imagem nao",internet por relay,,pendente,
+mac-win-rel-img,duas operadoras,"macOS para Windows 11, imagem sim",internet por relay,,pendente,
+mac-wpl-dir-ent,duas operadoras,"macOS para Linux Wayland Plasma, imagem nao",internet direta,,pendente,
+mac-wpl-dir-img,duas operadoras,"macOS para Linux Wayland Plasma, imagem sim",internet direta,,pendente,
+mac-wpl-rel-ent,duas operadoras,"macOS para Linux Wayland Plasma, imagem nao",internet por relay,,pendente,
+mac-wpl-rel-img,duas operadoras,"macOS para Linux Wayland Plasma, imagem sim",internet por relay,,pendente,
+mac-wgn-dir-ent,duas operadoras,"macOS para Linux Wayland GNOME, imagem nao",internet direta,,pendente,
+mac-wgn-dir-img,duas operadoras,"macOS para Linux Wayland GNOME, imagem sim",internet direta,,pendente,
+mac-wgn-rel-ent,duas operadoras,"macOS para Linux Wayland GNOME, imagem nao",internet por relay,,pendente,
+mac-wgn-rel-img,duas operadoras,"macOS para Linux Wayland GNOME, imagem sim",internet por relay,,pendente,
+mac-x11-dir-ent,duas operadoras,"macOS para Linux X11, imagem nao",internet direta,,pendente,
+mac-x11-dir-img,duas operadoras,"macOS para Linux X11, imagem sim",internet direta,,pendente,
+mac-x11-rel-ent,duas operadoras,"macOS para Linux X11, imagem nao",internet por relay,,pendente,
+mac-x11-rel-img,duas operadoras,"macOS para Linux X11, imagem sim",internet por relay,,pendente,
+win-mac-dir-ent,duas operadoras,"Windows 11 para macOS, imagem nao",internet direta,,pendente,
+win-mac-dir-img,duas operadoras,"Windows 11 para macOS, imagem sim",internet direta,,pendente,
+win-mac-rel-ent,duas operadoras,"Windows 11 para macOS, imagem nao",internet por relay,,pendente,
+win-mac-rel-img,duas operadoras,"Windows 11 para macOS, imagem sim",internet por relay,,pendente,
+win-win-dir-ent,duas operadoras,"Windows 11 para Windows 11, imagem nao",internet direta,,pendente,
+win-win-dir-img,duas operadoras,"Windows 11 para Windows 11, imagem sim",internet direta,,pendente,
+win-win-rel-ent,duas operadoras,"Windows 11 para Windows 11, imagem nao",internet por relay,,pendente,
+win-win-rel-img,duas operadoras,"Windows 11 para Windows 11, imagem sim",internet por relay,,pendente,
+win-wpl-dir-ent,duas operadoras,"Windows 11 para Linux Wayland Plasma, imagem nao",internet direta,,pendente,
+win-wpl-dir-img,duas operadoras,"Windows 11 para Linux Wayland Plasma, imagem sim",internet direta,,pendente,
+win-wpl-rel-ent,duas operadoras,"Windows 11 para Linux Wayland Plasma, imagem nao",internet por relay,,pendente,
+win-wpl-rel-img,duas operadoras,"Windows 11 para Linux Wayland Plasma, imagem sim",internet por relay,,pendente,
+win-wgn-dir-ent,duas operadoras,"Windows 11 para Linux Wayland GNOME, imagem nao",internet direta,,pendente,
+win-wgn-dir-img,duas operadoras,"Windows 11 para Linux Wayland GNOME, imagem sim",internet direta,,pendente,
+win-wgn-rel-ent,duas operadoras,"Windows 11 para Linux Wayland GNOME, imagem nao",internet por relay,,pendente,
+win-wgn-rel-img,duas operadoras,"Windows 11 para Linux Wayland GNOME, imagem sim",internet por relay,,pendente,
+win-x11-dir-ent,duas operadoras,"Windows 11 para Linux X11, imagem nao",internet direta,,pendente,
+win-x11-dir-img,duas operadoras,"Windows 11 para Linux X11, imagem sim",internet direta,,pendente,
+win-x11-rel-ent,duas operadoras,"Windows 11 para Linux X11, imagem nao",internet por relay,,pendente,
+win-x11-rel-img,duas operadoras,"Windows 11 para Linux X11, imagem sim",internet por relay,,pendente,
+wpl-mac-dir-ent,duas operadoras,"Linux Wayland Plasma para macOS, imagem nao",internet direta,,pendente,
+wpl-mac-dir-img,duas operadoras,"Linux Wayland Plasma para macOS, imagem sim",internet direta,,pendente,
+wpl-mac-rel-ent,duas operadoras,"Linux Wayland Plasma para macOS, imagem nao",internet por relay,,pendente,
+wpl-mac-rel-img,duas operadoras,"Linux Wayland Plasma para macOS, imagem sim",internet por relay,,pendente,
+wpl-win-dir-ent,duas operadoras,"Linux Wayland Plasma para Windows 11, imagem nao",internet direta,,pendente,
+wpl-win-dir-img,duas operadoras,"Linux Wayland Plasma para Windows 11, imagem sim",internet direta,,pendente,
+wpl-win-rel-ent,duas operadoras,"Linux Wayland Plasma para Windows 11, imagem nao",internet por relay,,pendente,
+wpl-win-rel-img,duas operadoras,"Linux Wayland Plasma para Windows 11, imagem sim",internet por relay,,pendente,
+wpl-wpl-dir-ent,duas operadoras,"Linux Wayland Plasma para Linux Wayland Plasma, imagem nao",internet direta,,pendente,
+wpl-wpl-dir-img,duas operadoras,"Linux Wayland Plasma para Linux Wayland Plasma, imagem sim",internet direta,,pendente,
+wpl-wpl-rel-ent,duas operadoras,"Linux Wayland Plasma para Linux Wayland Plasma, imagem nao",internet por relay,,pendente,
+wpl-wpl-rel-img,duas operadoras,"Linux Wayland Plasma para Linux Wayland Plasma, imagem sim",internet por relay,,pendente,
+wpl-wgn-dir-ent,duas operadoras,"Linux Wayland Plasma para Linux Wayland GNOME, imagem nao",internet direta,,pendente,
+wpl-wgn-dir-img,duas operadoras,"Linux Wayland Plasma para Linux Wayland GNOME, imagem sim",internet direta,,pendente,
+wpl-wgn-rel-ent,duas operadoras,"Linux Wayland Plasma para Linux Wayland GNOME, imagem nao",internet por relay,,pendente,
+wpl-wgn-rel-img,duas operadoras,"Linux Wayland Plasma para Linux Wayland GNOME, imagem sim",internet por relay,,pendente,
+wpl-x11-dir-ent,duas operadoras,"Linux Wayland Plasma para Linux X11, imagem nao",internet direta,,pendente,
+wpl-x11-dir-img,duas operadoras,"Linux Wayland Plasma para Linux X11, imagem sim",internet direta,,pendente,
+wpl-x11-rel-ent,duas operadoras,"Linux Wayland Plasma para Linux X11, imagem nao",internet por relay,,pendente,
+wpl-x11-rel-img,duas operadoras,"Linux Wayland Plasma para Linux X11, imagem sim",internet por relay,,pendente,
+wgn-mac-dir-ent,duas operadoras,"Linux Wayland GNOME para macOS, imagem nao",internet direta,,pendente,
+wgn-mac-dir-img,duas operadoras,"Linux Wayland GNOME para macOS, imagem sim",internet direta,,pendente,
+wgn-mac-rel-ent,duas operadoras,"Linux Wayland GNOME para macOS, imagem nao",internet por relay,,pendente,
+wgn-mac-rel-img,duas operadoras,"Linux Wayland GNOME para macOS, imagem sim",internet por relay,,pendente,
+wgn-win-dir-ent,duas operadoras,"Linux Wayland GNOME para Windows 11, imagem nao",internet direta,,pendente,
+wgn-win-dir-img,duas operadoras,"Linux Wayland GNOME para Windows 11, imagem sim",internet direta,,pendente,
+wgn-win-rel-ent,duas operadoras,"Linux Wayland GNOME para Windows 11, imagem nao",internet por relay,,pendente,
+wgn-win-rel-img,duas operadoras,"Linux Wayland GNOME para Windows 11, imagem sim",internet por relay,,pendente,
+wgn-wpl-dir-ent,duas operadoras,"Linux Wayland GNOME para Linux Wayland Plasma, imagem nao",internet direta,,pendente,
+wgn-wpl-dir-img,duas operadoras,"Linux Wayland GNOME para Linux Wayland Plasma, imagem sim",internet direta,,pendente,
+wgn-wpl-rel-ent,duas operadoras,"Linux Wayland GNOME para Linux Wayland Plasma, imagem nao",internet por relay,,pendente,
+wgn-wpl-rel-img,duas operadoras,"Linux Wayland GNOME para Linux Wayland Plasma, imagem sim",internet por relay,,pendente,
+wgn-wgn-dir-ent,duas operadoras,"Linux Wayland GNOME para Linux Wayland GNOME, imagem nao",internet direta,,pendente,
+wgn-wgn-dir-img,duas operadoras,"Linux Wayland GNOME para Linux Wayland GNOME, imagem sim",internet direta,,pendente,
+wgn-wgn-rel-ent,duas operadoras,"Linux Wayland GNOME para Linux Wayland GNOME, imagem nao",internet por relay,,pendente,
+wgn-wgn-rel-img,duas operadoras,"Linux Wayland GNOME para Linux Wayland GNOME, imagem sim",internet por relay,,pendente,
+wgn-x11-dir-ent,duas operadoras,"Linux Wayland GNOME para Linux X11, imagem nao",internet direta,,pendente,
+wgn-x11-dir-img,duas operadoras,"Linux Wayland GNOME para Linux X11, imagem sim",internet direta,,pendente,
+wgn-x11-rel-ent,duas operadoras,"Linux Wayland GNOME para Linux X11, imagem nao",internet por relay,,pendente,
+wgn-x11-rel-img,duas operadoras,"Linux Wayland GNOME para Linux X11, imagem sim",internet por relay,,pendente,
+x11-mac-dir-ent,duas operadoras,"Linux X11 para macOS, imagem nao",internet direta,,pendente,
+x11-mac-dir-img,duas operadoras,"Linux X11 para macOS, imagem sim",internet direta,,pendente,
+x11-mac-rel-ent,duas operadoras,"Linux X11 para macOS, imagem nao",internet por relay,,pendente,
+x11-mac-rel-img,duas operadoras,"Linux X11 para macOS, imagem sim",internet por relay,,pendente,
+x11-win-dir-ent,duas operadoras,"Linux X11 para Windows 11, imagem nao",internet direta,,pendente,
+x11-win-dir-img,duas operadoras,"Linux X11 para Windows 11, imagem sim",internet direta,,pendente,
+x11-win-rel-ent,duas operadoras,"Linux X11 para Windows 11, imagem nao",internet por relay,,pendente,
+x11-win-rel-img,duas operadoras,"Linux X11 para Windows 11, imagem sim",internet por relay,,pendente,
+x11-wpl-dir-ent,duas operadoras,"Linux X11 para Linux Wayland Plasma, imagem nao",internet direta,,pendente,
+x11-wpl-dir-img,duas operadoras,"Linux X11 para Linux Wayland Plasma, imagem sim",internet direta,,pendente,
+x11-wpl-rel-ent,duas operadoras,"Linux X11 para Linux Wayland Plasma, imagem nao",internet por relay,,pendente,
+x11-wpl-rel-img,duas operadoras,"Linux X11 para Linux Wayland Plasma, imagem sim",internet por relay,,pendente,
+x11-wgn-dir-ent,duas operadoras,"Linux X11 para Linux Wayland GNOME, imagem nao",internet direta,,pendente,
+x11-wgn-dir-img,duas operadoras,"Linux X11 para Linux Wayland GNOME, imagem sim",internet direta,,pendente,
+x11-wgn-rel-ent,duas operadoras,"Linux X11 para Linux Wayland GNOME, imagem nao",internet por relay,,pendente,
+x11-wgn-rel-img,duas operadoras,"Linux X11 para Linux Wayland GNOME, imagem sim",internet por relay,,pendente,
+x11-x11-dir-ent,duas operadoras,"Linux X11 para Linux X11, imagem nao",internet direta,,pendente,
+x11-x11-dir-img,duas operadoras,"Linux X11 para Linux X11, imagem sim",internet direta,,pendente,
+x11-x11-rel-ent,duas operadoras,"Linux X11 para Linux X11, imagem nao",internet por relay,,pendente,
+x11-x11-rel-img,duas operadoras,"Linux X11 para Linux X11, imagem sim",internet por relay,,pendente,

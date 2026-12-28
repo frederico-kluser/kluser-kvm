@@ -43,7 +43,7 @@ pub enum AccessStage {
 }
 
 /// Informações públicas da conexão. A lista contém só chaves já conhecidas.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OnlineView {
     /// Etapa atual.
     pub stage: AccessStage,
@@ -53,6 +53,14 @@ pub struct OnlineView {
     pub peers: Vec<PeerId>,
     /// Uma atualização já está a caminho.
     pub updating: bool,
+}
+
+impl fmt::Debug for OnlineView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OnlineView")
+            .field("peers", &self.peers.len())
+            .finish()
+    }
 }
 
 #[derive(Default)]

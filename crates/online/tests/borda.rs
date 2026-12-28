@@ -410,13 +410,18 @@ async fn nada_secreto_aparece_na_depuracao() {
     let edge = server.enter(&code).await.unwrap();
     let a = edge.authenticate(w.a.clone()).await.unwrap();
     let text = format!("{server:?} {edge:?} {a:?}");
-    assert!(!text.contains("passe") && !text.contains(&code), "{text}");
+    assert!(!text.contains("passe") && !text.contains(&code));
+    assert!(!text.contains("127.0.0.1"));
     a.announce(&[w.b.id()], false).await.unwrap();
     let b = w.join(&w.b).await;
     b.announce(&[w.a.id()], true).await.unwrap();
     let peers = a.peers().await.unwrap();
     assert_eq!(ids(&peers), [w.b.id()]);
-    let id = w.b.id();
-    let whole: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert!(!format!("{peers:?}").contains(&whole));
+    assert_eq!(format!("{peers:?}"), "[KnownPeer(..)]");
+    let incoming = kkvm_online::Incoming {
+        from: peers[0],
+        session: S,
+        envelope: vec![17; 10],
+    };
+    assert_eq!(format!("{incoming:?}"), "Incoming { bytes: 10 }");
 }
