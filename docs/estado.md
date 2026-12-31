@@ -17,6 +17,7 @@ cenário de laboratório, consulte a [compatibilidade](compatibilidade.md) e o
 | Entrada do macOS | Runner macOS 26.7.3, dispositivos simulados | [Captura e aplicação](../reports/macos-entrada.md) |
 | Entrada do Windows | Windows Server 2025, teclado e mouse simulados | [Captura e aplicação](../reports/windows-entrada.md) |
 | Entrada do Linux | Xvfb, KDE Plasma e GNOME 50.1 sem tela e dublês de portais | [X11](../reports/x11.md) e [Wayland](../reports/wayland.md) |
+| Continuidade da sessão após três minutos de repouso | macOS 27.2 arm64, quatro processos em loopback, 1.000 movimentos sintéticos seguidos da saída por F8 | [Ensaio de repouso](../tests/e2e/lan-sim/tests/sessoes/custo.rs) |
 | Interrupção da interface, agente, tráfego e saída por tecla | 100 sessões por caso em VM, com entrada sintética | [Recuperação](../reports/recuperacao.md) |
 
 Continuam sem comprovação os periféricos físicos, o controle no GNOME em hardware,
@@ -31,6 +32,8 @@ sua nova permissão, a suspensão e a troca física de monitores. Os
 | Identidade, número de segurança, pareamento e envelopes assinados | Testes de protocolo, duas interfaces em memória e duas janelas instaladas no Xvfb | [Identidade](../crates/identity/tests), [pareamento](../crates/pairing/tests), [sinalização](../crates/signaling-protocol/tests), [telas](../crates/ui/tests) |
 | Gravar, reabrir, substituir e apagar uma identidade de ensaio | Cofres nativos em runners descartáveis de [Linux](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376819894), [macOS](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820273) e [Windows](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820278) | [Programa de ensaio](../crates/identity/examples/cofre.rs) e [execução isolada](../ci/cofre.sh) |
 | Descoberta e negociação sem sinalizador | Duas séries de 30 tentativas em redes isoladas | [Descoberta](../reports/descoberta.md) |
+| Descoberta e controle nos dois sentidos entre Linux e macOS | Duas máquinas pelo Wi-Fi e ponte com Linux virtual sem rota externa. 30 de 30 buscas em até 3 s em cada rede. 100.014 transições no Wi-Fi com entrada e imagem sintéticas | [Prova local](../reports/lan-dupla.md) |
+| Seleção de endereço em anúncio com mais de um endereço | Loopback com uma primeira opção incompatível e uma segunda confirmada por TLS | [Regressão do motor](../crates/engine/src/lan.rs) |
 | Primeiro controle nos dois sentidos | 12 sessões com duas mesas X11, agentes separados e janelas de destino no Xvfb | [Controle sem internet](../reports/m1-lan.md) e [sessões com e sem imagem no DEB](../reports/instalacao-final.md#controle-com-o-deb-instalado) |
 | Troca de papéis, recusas e fim de sessão | Três computadores simulados em processos separados, 100 sessões | [LAN simulada](../reports/lan-sim.md) |
 | Transporte | Perda, corte e reordenação em tempo virtual, soquetes em loopback e redes virtuais | [Transporte](../crates/transport/tests), [loopback](../crates/net/tests/loopback.rs) e [internet simulada](../reports/wan-sim.md) |
@@ -39,8 +42,8 @@ sua nova permissão, a suspensão e a troca física de monitores. Os
 | Preparação e retirada de uma rota | Binário local, inventários fictícios e roteador simulado | [Piloto](../reports/piloto-online.md) e [roteiro de implantação](../ops/deploy-signal.md) |
 | Privacidade e revogação durante o uso | Revisão de código e regressões com imagem e internet ligadas | [Revisão](../reports/revisao-seguranca.md) |
 
-Faltam dois computadores em redes físicas, o primeiro controle macOS e Linux nos
-dois sentidos, a implantação de uma rota externa, o ensaio da retirada nessa
+Faltam o controle macOS e Linux com periféricos físicos em rede sem internet,
+a implantação de uma rota externa, o ensaio da retirada nessa
 infraestrutura, um relay contratado e duas operadoras independentes. Uma sessão
 em loopback não demonstra latência nem alcance na internet pública.
 

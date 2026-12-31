@@ -80,6 +80,49 @@ Confira as contagens por cenário no [relatório de recuperação](../reports/re
 Falha na soltura, retomada espontânea ou saída que depende da interface bloqueiam a
 demonstração. Encerre os processos de teste e descarte a VM ao terminar.
 
+## Duas máquinas na mesma rede com entrada sintética
+
+Use dois sistemas Unix compatíveis, como Linux e macOS, cada um com
+sua compilação da mesma revisão. A bancada abre as telas do aplicativo em memória e usa os
+agentes de ensaio. O teclado, o mouse, a imagem e os aplicativos de destino
+são simulados. Nenhuma janela ganha foco no sistema. As identidades são
+temporárias. Cada rodada de recepção anuncia um apelido de teste por mDNS
+na interface indicada. Execute somente em uma rede onde isso é autorizado.
+
+Compile os dois programas da bancada em cada máquina. Na que conduz o ensaio,
+prepare também o teste. Use uma conta comum, com o SSH previamente validado
+por chave e encaminhamento remoto restrito ao loopback (`GatewayPorts no`).
+O SSH conduz os cliques e a conferência do agente simulado. O produto abre
+seus próprios soquetes na LAN, sem sinalizador. As regras de
+[firewall](firewall.md) se aplicam. Neste ensaio a própria porta TCP de
+negociação é sorteada a cada convite.
+
+```sh
+# Em ambas as máquinas
+cargo build --locked -p kkvm-lan-sim --bins
+
+# Na máquina que conduz o ensaio
+cargo test --locked -p kkvm-lan-sim --test sessoes --no-run
+export KKVM_REDE=wlan0 KKVM_REDE_REMOTA=en1
+export KKVM_SSH=kvm.example.com
+export KKVM_BIN_REMOTO=/opt/kluser-kvm/target/debug
+cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::controle_nos_dois_sentidos --nocapture
+cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::trinta_descobertas --nocapture
+cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::cem_mil_transicoes --nocapture
+```
+
+Substitua os exemplos pelos nomes das interfaces, pelo alias SSH e pelo
+caminho absoluto da pasta remota que contém os dois executáveis. Use nomes
+e caminhos sem espaços. Confira que cada comando executou **um teste**.
+O primeiro usa a busca por endereço. O segundo alterna 30 descobertas mDNS
+e exige pelo menos 29 em até 3 s. O terceiro exige multicast e leva vários
+minutos. Cada sessão confere as transições em ordem e a soltura no destino.
+Uma falha na descoberta com a conexão por endereço funcionando indica que
+vale conferir o multicast no ponto de acesso.
+
+Consulte os [resultados e limites da prova](../reports/lan-dupla.md).
+Para usar teclado e mouse físicos, siga o roteiro acompanhado abaixo.
+
 ## Uso acompanhado em uma bancada autorizada
 
 1. Confira a [compatibilidade](compatibilidade.md), o diagnóstico e as

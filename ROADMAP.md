@@ -1,33 +1,41 @@
 # Roadmap
 
-**Desenvolvimento pausado em 28 de dezembro de 2026.** A `main` reúne os seis
-ramos de funcionalidade retomados. Já é possível [demonstrar em uma VM](docs/operacao.md)
-o controle local nos dois sentidos, o retorno de imagem e as sessões online
-por conexão direta ou relay.
+**A prova inicial na rede local foi concluída em 31 de dezembro de 2026.**
+Linux e macOS trocaram os papéis no mesmo Wi-Fi, com e sem imagem sintética.
+As 30 buscas encontraram o par certo em até três segundos. A conexão por
+endereço funcionou nos dois sentidos, com oito sessões aceitas e duas recusas.
+Na [série de 20 sessões](reports/lan-dupla.md), as 100.014 transições
+de entrada sintética chegaram na ordem esperada.
 
-As matrizes de [rede local](reports/lan-matrix.csv) e [internet](reports/wan-matrix.csv)
-registram **42 de 43 cenários virtuais aprovados**. A VM não sustentou
-1080p60. As 150 combinações em computadores físicos aguardam validação.
-A [decisão de entrega](reports/decisao-final.md) mantém a primeira versão
-em laboratório, sem publicação nem implantação.
+Para repetir, use o [roteiro com entrada sintética](docs/operacao.md#duas-máquinas-na-mesma-rede-com-entrada-sintética).
+Para o primeiro controle com periféricos físicos, siga o [guia local](docs/suporte-lan.md)
+em máquinas dedicadas, com as telas à vista. Comece sem imagem.
 
-## O que falta para entregar
+## O que depende de outra etapa
 
-1. Validar [vídeo em 1080p60 (B5)](reports/benchmark-video.md) e
-   [consumo de CPU a 1.000 Hz (B6)](reports/benchmark-input.md) em máquinas
-   dedicadas. A carga concorrente impediu uma conclusão sobre o custo no macOS.
-2. Executar os percursos da matriz em computadores dedicados. Começar por
-   macOS e Linux nos dois sentidos, sem internet e com a saída local testada.
-3. Validar duas operadoras e o relay contratado. A implantação depende de
-   autorização para alterar a infraestrutura e ensaiar a reversão.
-4. Conferir os pacotes da candidata nos três sistemas e repetir a demonstração
-   com as pessoas nas duas pontas. Publicar após a aprovação da versão.
+A [lista de dependências técnicas](DEPENDENCIA-TECNICA.md) reúne os
+critérios para fechar os itens abaixo. O primeiro ensaio é o de controle com dispositivos físicos.
+
+| Próxima validação | Referência |
+|---|---|
+| Usar teclado e mouse físicos entre Linux e macOS sem internet e repetir nos demais sistemas | [N01 a N09](DEPENDENCIA-TECNICA.md#controle-no-mesmo-wi-fi) |
+| Medir a apresentação em monitores reais, 1080p60 e custo de CPU a 1.000 Hz | [V06, Q01 e Q04](DEPENDENCIA-TECNICA.md#vídeo-e-desempenho) |
+| Testar duas operadoras, relay contratado e reversão da implantação autorizada | [W06 e W07](DEPENDENCIA-TECNICA.md#internet-e-distribuição) |
+| Conferir a candidata e demonstrar com pessoas nas duas pontas antes da aprovação | [R02 e R03](DEPENDENCIA-TECNICA.md#internet-e-distribuição) |
+
+A [decisão de entrega](reports/decisao-final.md) mantém a versão em laboratório.
+Publicação e implantação continuam pendentes.
 
 ## Como ler o progresso
 
 Cada marca abaixo vale para o ambiente indicado. O [estado do projeto](docs/estado.md)
 liga as afirmações aos testes e relatórios. A [matriz final](reports/matriz-final.csv)
 separa as 50 combinações locais das 100 pela internet.
+
+As matrizes de [rede local](reports/lan-matrix.csv) e [internet](reports/wan-matrix.csv)
+separam **4 de 4 cenários no Wi-Fi com entrada sintética** e **46 de 47
+cenários virtuais aprovados**. A VM não sustentou 1080p60. As 150 combinações
+com periféricos físicos continuam pendentes.
 
 Na raiz do projeto, `python3 -B ci/evidencias.py` mostra quantos cenários
 passaram, falharam ou continuam em aberto. A mesma tabela aparece no resumo
@@ -83,11 +91,15 @@ alterações intencionais para reproduzir defeitos exigem ambientes descartávei
   ao sair, inclusive quando a imagem estiver desligada.
 - [x] **S01**. Gravar, ler, trocar e apagar a identidade nos
   [cofres dos três sistemas](docs/estado.md#identidade-e-rotas), em runners descartáveis.
-- [ ] **N08 em hardware**. Primeiro controle macOS e Linux com a internet desligada,
-  nos dois sentidos, nas janelas de ensaio e com as duas telas à vista.
-- [ ] **N01 a N07, N09 e L01 em hardware**. Repetir nos três sistemas com
-  teclado, mouse e trackpad físicos. Incluir GNOME, retirada do teclado, monitor,
-  escala, suspensão, bloqueio e descoberta na rede física. Atualizar a matriz.
+- [x] **L01 no Wi-Fi**. Encontrar o par e confirmar sua identidade em
+  [30 de 30 buscas](reports/lan-dupla.md#descoberta-mdns), com pelo menos 95%
+  em até três segundos.
+- [x] **N08 e N09 com entrada sintética na LAN**. [Controlar nos dois sentidos](reports/lan-dupla.md)
+  entre Linux e macOS pelo Wi-Fi e repetir com Linux em VM sem rota externa.
+  Verificar o convite, a recusa, F8 durante arraste, a parada pelo destino
+  e a perda simulada da interface.
+- [ ] **N01 a N09 com periféricos físicos**. Seguir a [ordem de validação](DEPENDENCIA-TECNICA.md#controle-no-mesmo-wi-fi),
+  começando por N08 sem internet.
 
 ## Retorno de tela
 
@@ -102,6 +114,8 @@ alterações intencionais para reproduzir defeitos exigem ambientes descartávei
 - [x] **V06 em laboratório**. Levar uma cena numerada da fonte no PipeWire
   até o visor do aplicativo em uma superfície virtual. Medir a entrada
   simultaneamente e separar o tempo de decodificação da leitura dos pixels.
+- [x] **Imagem sintética pelo Wi-Fi**. Verificar o pedido separado, o aceite,
+  a chegada da imagem e a saída por F8 [nos dois sentidos](reports/lan-dupla.md).
 - [ ] **V06 e Q04 em hardware**. Medir da [captura até a apresentação](reports/m2-video-lan.md)
   em outro computador, sem internet. Comparar com a entrada sem imagem, validar
   1080p60 e preencher a matriz com resultados por monitor e sistema.
@@ -140,6 +154,8 @@ alterações intencionais para reproduzir defeitos exigem ambientes descartávei
 - [x] **F02 e F05**. Documentar a [receita de compilação](docs/build.md) e
   [medir o tempo e o tamanho](reports/instalacao-final.md) dos programas e
   instaladores nos três sistemas.
+- [x] **B8 no Wi-Fi**. Conferir [mais de cem mil transições](reports/lan-dupla.md#integridade-com-troca-de-papéis-no-wi-fi)
+  de entrada sintética com troca de papéis e sem teclas ou botões presos.
 - [ ] **Q01 em hardware**. Verificar os [perfis B1 a B8](docs/medicao.md)
   com dispositivos físicos, relógios calibrados e equipamentos desocupados.
 - [ ] **R02 e R03**. Validar os artefatos da candidata e a demonstração final

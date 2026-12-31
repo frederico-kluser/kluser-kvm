@@ -12,10 +12,11 @@ sinalizador próprio. O retorno de tela é opcional e começa sempre desligado.
 > you host. Screen sharing is optional and off by default. The interface and docs are in Brazilian
 > Portuguese.*
 
-**Compilação de teste, sem versão pública.** O programa foi exercitado com entrada simulada, telas virtuais
-e redes de laboratório. Ainda falta validar o uso entre dois computadores físicos. Consulte o
-[roadmap](ROADMAP.md), o [estado de cada recurso](docs/estado.md) e a
-[decisão de entrega](reports/decisao-final.md).
+**Compilação de teste, sem versão pública.** Linux e macOS já trocaram os papéis
+[no mesmo Wi-Fi](reports/lan-dupla.md), com teclado, mouse e imagem simulados.
+A validação com periféricos físicos continua [pendente](DEPENDENCIA-TECNICA.md).
+Consulte o [roadmap](ROADMAP.md), o [estado de cada recurso](docs/estado.md)
+e a [decisão de entrega](reports/decisao-final.md).
 
 ## Como funciona
 

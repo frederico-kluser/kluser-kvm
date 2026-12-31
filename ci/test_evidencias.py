@@ -27,6 +27,14 @@ class Evidence(unittest.TestCase):
             ("lan-matrix.csv", "deb-video-a-b", None, "Falta o ensaio virtual"),
             ("lan-matrix.csv", "deb-a-b", dict(ambiente="dois computadores"), "não identificado"),
             ("lan-matrix.csv", "xvfb-b-a", dict(imagem="false"), "Percurso de laboratório incompleto"),
+            ("lan-matrix.csv", "vm-linux-mac-ent", None, "Falta o ensaio local"),
+            ("lan-matrix.csv", "vm-mac-linux-img", dict(ambiente=ev.WIFI), "Ambiente divergente"),
+            ("lan-matrix.csv", "vm-linux-mac-img", dict(origem="macOS"), "Computadores ou imagem"),
+            ("lan-matrix.csv", "wifi-mac-linux-ent", None, "Falta o ensaio local"),
+            ("lan-matrix.csv", "wifi-mac-linux-img", dict(ambiente="VM Linux e macOS"), "Ambiente divergente"),
+            ("lan-matrix.csv", "wifi-linux-mac-ent", dict(destino="Linux"), "Computadores ou imagem"),
+            ("lan-matrix.csv", "wifi-linux-mac-img", dict(imagem="nao"), "Computadores ou imagem"),
+            ("lan-matrix.csv", "wifi-mac-linux-ent", dict(estado="aprovado", evidencia=""), "Falta evidência"),
             ("wan-matrix.csv", "deb-https", None, "Falta o ensaio virtual"),
             ("wan-matrix.csv", "wan-05", dict(estado="aprovado", evidencia="wan-sim.md", obtido=" "), "Resultado ausente"),
             ("wan-matrix.csv", "wan-08", dict(cenario=""), "Cenário incompleto"),
@@ -59,9 +67,14 @@ class Evidence(unittest.TestCase):
                 ev.consolidate()
 
     def test_resumo_separa_os_ambientes(self):
-        physical, virtual = ev.consolidate()
+        physical, virtual, wifi = ev.consolidate()
         self.assertEqual(len(physical), 150)
-        self.assertFalse(set(physical).intersection(r["id"] for r in virtual))
+        expected = {"linux-mac-ent", "linux-mac-img", "mac-linux-ent", "mac-linux-img"}
+        self.assertCountEqual((r["id"] for r in wifi), ("wifi-" + key for key in expected))
+        self.assertTrue(all(r["ambiente"] == "Wi-Fi com entrada sintética" for r in wifi))
+        self.assertTrue(all(r["ambiente"].startswith("VM ") for r in virtual))
+        self.assertTrue({"vm-" + key for key in expected} <= {r["id"] for r in virtual})
+        self.assertFalse(set(physical).intersection(r["id"] for r in virtual + wifi))
         rows = [{"estado": status} for status in ("reprovado", "pendente", "reprovado", "aprovado")]
         self.assertEqual(ev.summary("VM", rows), "| VM | 4 | 1 | 2 | 0 | 1 |")
 

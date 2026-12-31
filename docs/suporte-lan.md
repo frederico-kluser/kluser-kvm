@@ -40,6 +40,11 @@ conta online ou credenciais TURN.
 
 ## Evidência disponível
 
+A [prova no Wi-Fi entre Linux e macOS](../reports/lan-dupla.md) verificou os dois
+sentidos por endereço, a descoberta, o encerramento e a imagem sintética.
+É possível [repeti-la sem tocar nos dispositivos](operacao.md#duas-máquinas-na-mesma-rede-com-entrada-sintética).
+Falta o uso acompanhado com periféricos físicos e sem acesso à internet.
+
 Os [testes com duas mesas virtuais](../reports/m1-lan.md) exercitam o pareamento, o
 controle e a saída nos dois sentidos. A [matriz](../reports/lan-matrix.csv) distingue
-essas execuções das combinações que ainda precisam de dois computadores físicos.
+essas execuções das combinações que ainda precisam de periféricos físicos.

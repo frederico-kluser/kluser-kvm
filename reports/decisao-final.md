@@ -9,7 +9,7 @@ instaladores de distribuição exige outra etapa.
 
 | Pergunta | Resultado observado | Condição para avançar |
 |---|---|---|
-| O controle exige as decisões das duas pessoas e termina com a saída? | [Duas mesas X11](m1-lan.md), [cem sessões](lan-sim.md) e [400 interrupções](recuperacao.md) com entrada sintética | Repetir com teclado e mouse dedicados, inclusive com teclas mantidas, retirada do dispositivo e bloqueio da sessão |
+| O controle exige as decisões das duas pessoas e termina com a saída? | [Linux e macOS no Wi-Fi](lan-dupla.md), [duas mesas X11](m1-lan.md), [cem sessões](lan-sim.md) e [400 interrupções](recuperacao.md) com entrada sintética | Repetir com teclado e mouse dedicados, inclusive com teclas mantidas, retirada do dispositivo e bloqueio da sessão |
 | A imagem pode ser pedida, recusada e encerrada? | [Fluxo entre motores e amostras nativas](m2-video-lan.md) e [ensaio contínuo de duas horas](benchmark-video.md) | Escolha explícita, movimento e latência até a apresentação em dois monitores reais. Conferir troca e perda da fonte |
 | Está comprovado o desempenho pretendido? | [Entrada](benchmark-input.md), [vídeo](benchmark-video.md) e [congestionamento](congestionamento.md) delimitam os pontos medidos e as exceções | Verificar B1 a B8 com a [calibração prevista](../docs/medicao.md) e registrar toda condição fora dos limites |
 | A sessão online termina ao perder a autorização? | [Ensaios do motor](../crates/engine/tests/motor/internet.rs), [redes virtuais](wan-sim.md) e [revisão de segurança](revisao-seguranca.md) | Validar a implantação autorizada e sua retirada, o relay contratado e redes independentes |
@@ -17,7 +17,7 @@ instaladores de distribuição exige outra etapa.
 
 A [matriz](matriz-final.csv) mantém 50 combinações locais e 100 pela internet
 pendentes de hardware. Falta de evidência é diferente de falha observada. Os
-ensaios virtuais têm registros separados e não ocupam células físicas.
+ensaios virtuais e os testes no Wi-Fi com entrada sintética têm registros separados.
 A série de vídeo na VM, por exemplo, completou duas horas em 360p30. Na
 série de movimento com fonte a 1080p60, a frequência recebida caiu para
 cerca de 30 quadros por segundo em parte da medição. A [matriz de rede

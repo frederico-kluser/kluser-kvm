@@ -1,5 +1,9 @@
 # Descoberta de pares
 
+A [medição no Wi-Fi entre Linux e macOS](lan-dupla.md#descoberta-mdns)
+abrange a identificação do par pelas telas do aplicativo. As séries abaixo
+medem a resolução do anúncio em redes virtuais.
+
 Em 27 de dezembro de 2026 a VM Ubuntu 26.04 arm64 executou 30 rodadas, alternando
 as duas pontas. As 30 encontraram o par correto em até 3 segundos. A meta de 95%
 foi atingida nessa rede virtual.

@@ -18,6 +18,7 @@ SYSTEMS = {"mac": "macOS", "win": "Windows 11", "wgn": "Linux Wayland GNOME",
            "wpl": "Linux Wayland Plasma", "x11": "Linux X11"}
 ROUTES = {"lan": "rede local", "dir": "internet direta", "rel": "internet por relay"}
 VIDEO = {"ent": "nao", "img": "sim"}
+WIFI = "Wi-Fi com entrada sintética"
 FIELDS = ["id", "origem", "destino", "rota", "imagem", "estado", "evidencia", "matriz"]
 
 COLUMNS = {
@@ -58,6 +59,23 @@ def check_evidence(folder, row):
         require(path.is_relative_to(REPORTS) and "local" not in path.relative_to(REPORTS).parts
                 and path.is_file() and path.suffix == ".md" and path.stat().st_size,
                 f"Relatório ausente em {key}")
+
+
+def check_linux_mac(lan):
+    """Confere os dois sentidos, com e sem imagem, em cada rede de ensaio."""
+    systems = {"linux": "Linux", "mac": "macOS"}
+    environments = {"vm": "VM Linux e macOS", "wifi": WIFI}
+    wifi = {}
+    for network, (a, b), image in product(environments, (("linux", "mac"), ("mac", "linux")), VIDEO):
+        key = f"{network}-{a}-{b}-{image}"
+        require(key in lan, f"Falta o ensaio local {key}")
+        trial = lan[key]
+        require(trial["ambiente"] == environments[network], f"Ambiente divergente em {key}")
+        require((trial["origem"], trial["destino"], trial["imagem"]) == (systems[a], systems[b], VIDEO[image]),
+                f"Computadores ou imagem divergentes em {key}")
+        if network == "wifi":
+            wifi[key] = trial
+    return wifi
 
 
 def consolidate():
@@ -102,14 +120,18 @@ def consolidate():
                      "matriz": "lan-matrix.csv" if local else "wan-matrix.csv"}
     require(set(base) == set(rows), "A matriz-base deve conter as 150 combinações físicas")
     require(not (set(lan) & set(wan)), "Identificadores comuns às matrizes de rede")
+    wifi = check_linux_mac(lan)
+    virtual = []
     local_trials = {"xvfb-a-b", "xvfb-b-a", "deb-a-b", "deb-b-a", "deb-video-a-b", "video-q04", "video-b5"}
     online_trials = {f"wan-{n:02d}" for n in range(1, 35)} | {"deb-https", "deb-relay"}
     for report, trials in ((lan, local_trials), (wan, online_trials)):
         for key in sorted(trials):
             require(key in report, f"Falta o ensaio virtual {key}")
-        for key in set(report) - set(rows):
-            trial = report[key]
-            require(trial["ambiente"].startswith("VM "), f"Ambiente não identificado em {key}")
+        for key, trial in report.items():
+            if key in rows or key in wifi:
+                continue
+            require(trial["ambiente"].startswith("VM ") and not key.startswith("wifi-"),
+                    f"Ambiente não identificado em {key}")
             if report is lan:
                 require(trial["origem"] and trial["destino"] and trial["imagem"] in VIDEO.values(),
                         f"Percurso de laboratório incompleto em {key}")
@@ -117,11 +139,11 @@ def consolidate():
                 require(trial["cenario"] and trial["esperado"], f"Cenário incompleto em {key}")
                 if trial["estado"] != "pendente":
                     require(trial["obtido"].strip(), f"Resultado ausente em {key}")
-    virtual = [row for source in (lan, wan) for key, row in source.items() if key not in rows]
+            virtual.append(trial)
     for name in ("linux", "macos", "windows"):
         clip = ROOT / "fixtures" / "video" / (name + ".h264")
         require(clip.is_file() and clip.stat().st_size > 0, f"Falta a amostra de {name}")
-    return rows, virtual
+    return rows, virtual, list(wifi.values())
 
 
 def summary(label, rows):
@@ -196,7 +218,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gerar", action="store_true", help="atualizar apenas a matriz consolidada")
     args = parser.parse_args()
-    rows, virtual = consolidate()
+    rows, virtual, wifi = consolidate()
     if args.gerar:
         with FINAL.open("w", encoding="utf-8", newline="") as output:
             writer = csv.DictWriter(output, fieldnames=FIELDS, lineterminator="\n")
@@ -209,6 +231,7 @@ def main():
     print("| Ambiente | Total | Aprovados | Reprovados | Inconclusivos | Pendentes |")
     print("|---|---:|---:|---:|---:|---:|")
     print(summary("Máquinas virtuais", virtual))
+    print(summary(WIFI, wifi))
     print(summary("Computadores físicos", rows.values()))
 
 

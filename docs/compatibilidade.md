@@ -45,6 +45,9 @@ resultados diferentes. Veja a [instalação](instalar.md), o
 A [matriz final](../reports/matriz-final.csv) contém **150 combinações**.
 São cinco origens e cinco destinos, nas rotas local, direta pela internet e por
 relay, com e sem imagem. A origem controla. Trocar os papéis muda a linha.
+As provas de [Linux e macOS no Wi-Fi](../reports/lan-dupla.md) usam agentes
+de entrada e imagem sintéticos e têm um grupo próprio no resumo do CI.
+Elas não exercitam os adaptadores de uma sessão gráfica específica.
 Por exemplo, `mac-x11-lan-ent` significa macOS controlando X11 na rede local
 sem imagem. As execuções virtuais aparecem separadamente nos relatórios de
 [LAN](../reports/lan-matrix.csv) e [WAN](../reports/wan-matrix.csv). Entre os

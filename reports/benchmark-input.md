@@ -172,7 +172,9 @@ agente. Os limites da captura e da transmissão continuam iguais.
   e de admissão local têm pontos de medição próprios.
 - **B8**. A [série de cem sessões](lan-sim.md) comparou 108.094 transições
   com a sequência esperada, incluindo arraste, perda de rede e troca de papéis.
-  Não houve perda, repetição, inversão ou tecla presa na série registrada.
+  A [série em dois computadores no Wi-Fi](lan-dupla.md#integridade-com-troca-de-papéis-no-wi-fi)
+  comparou mais 100.014 transições com entrada sintética. Nenhuma das séries
+  teve perda, repetição, inversão ou tecla presa.
 
 ## Como repetir
 
