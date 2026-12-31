@@ -27,7 +27,7 @@ mod watch;
 mod wheel;
 
 #[cfg(target_os = "macos")]
-pub use system::{InputActivity, input_activity};
+pub use system::{InputActivity, be_interactive, input_activity};
 
 use kkvm_platform::Platform;
 

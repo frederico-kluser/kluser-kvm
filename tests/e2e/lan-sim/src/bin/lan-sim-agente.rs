@@ -51,7 +51,11 @@ fn main() {
     let platform = person.desk.platform();
     {
         #[cfg(target_os = "macos")]
-        let _activity = kkvm_platform_macos::input_activity();
+        let _activity = {
+            // A mesma prioridade da thread que atende o agente instalado.
+            kkvm_platform_macos::be_interactive();
+            kkvm_platform_macos::input_activity()
+        };
         kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
     }
     tell(&FromHands::Over {

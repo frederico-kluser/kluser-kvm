@@ -1,6 +1,6 @@
 //! B6. Duas janelas e dois agentes, cada qual no seu processo. Só as mesas são simuladas.
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kkvm_lan_sim::{FromHands, FromWindow, Sample, ToHands, ToWindow, hear, say};
 
@@ -101,7 +101,7 @@ impl Pair {
     }
 }
 
-fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32) {
+fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32, rest: fn(Duration)) {
     let mut idle = Pair::default();
     let mut active = Pair::default();
     let mut late = 0;
@@ -134,7 +134,7 @@ fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32) {
         };
         sleep(Duration::from_secs(warmup.into()));
         let start = read();
-        sleep(Duration::from_secs(idle_seconds.into()));
+        rest(Duration::from_secs(idle_seconds.into()));
         idle.add(&start, &read());
         drive(&here, warmup);
         let start = read();
@@ -163,7 +163,25 @@ fn run(trials: u32, warmup: u32, idle_seconds: u32, moving_seconds: u32) {
 
 #[test]
 fn confere_os_contadores_dos_quatro_processos() {
-    run(1, 0, 1, 1);
+    run(1, 0, 1, 1, sleep);
+}
+
+/// Amostra o agendamento da máquina de ensaio em um quinto processo, sem
+/// mandar entrada, consultar as janelas ou acordar os agentes pelos pipes.
+/// A medição de CPU usa a espera contínua, sem essa amostragem.
+fn observe_host(duration: Duration) {
+    let end = Instant::now() + duration;
+    let mut samples = 0;
+    let mut delayed = 0;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let before = Instant::now();
+        sleep(left.min(Duration::from_millis(10)));
+        samples += 1;
+        if before.elapsed() >= Duration::from_millis(100) {
+            delayed += 1;
+        }
+    }
+    println!("Bancada, {samples} esperas de até 10 ms, {delayed} levaram pelo menos 100 ms");
 }
 
 /// Os agentes precisam conversar mesmo sem haver entrada. No macOS, o
@@ -171,11 +189,11 @@ fn confere_os_contadores_dos_quatro_processos() {
 #[test]
 #[ignore = "três minutos de repouso com os quatro processos simulados"]
 fn controle_apos_tres_minutos_sem_entrada() {
-    run(1, 0, 180, 1);
+    run(1, 0, 180, 1, observe_host);
 }
 
 #[test]
 #[ignore = "25 minutos, executar sozinho com --release"]
 fn custo_por_computador_a_mil_hz() {
-    run(5, 30, 120, 120);
+    run(5, 30, 120, 120, sleep);
 }

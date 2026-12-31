@@ -44,7 +44,7 @@ pub(crate) fn asleep() -> u64 {
 }
 
 /// Dá a esta thread a prioridade de quem atende a pessoa: demora aqui é tecla atrasada.
-pub(crate) fn be_interactive() {
+pub fn be_interactive() {
     const USER_INTERACTIVE: c_int = 0x21;
     pthread_set_qos_class_self_np(USER_INTERACTIVE, 0);
 }

@@ -15,6 +15,7 @@ mod tap;
 mod watch;
 
 pub use awake::Awake as InputActivity;
+pub use ffi::be_interactive;
 
 /// Solicita baixa latência para este processo sem abrir dispositivos,
 /// pedir permissões ou impedir que o computador durma.
