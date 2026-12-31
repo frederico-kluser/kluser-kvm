@@ -314,7 +314,9 @@ impl Drop for Pointer {
 }
 
 thread_local! {
-    static NUMBER: Cell<u32> = const { Cell::new(0) };
+    // O primeiro SHOW pode chegar antes de WM_PAINT. Ainda não há uma
+    // cena anterior cujos quadrados iguais possam ser reaproveitados.
+    static NUMBER: Cell<Option<u32>> = const { Cell::new(None) };
     /// Onde se pinta depois de [`WHOLE`]. Só as medidas o usam, e ele fica até o programa acabar.
     static MEMORY: Cell<Option<HDC>> = const { Cell::new(None) };
 }
@@ -332,7 +334,7 @@ fn paint_in_memory(window: HWND) {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED.0 as isize;
         SetWindowLongPtrW(window, GWL_EXSTYLE, style);
         MEMORY.set(Some(memory));
-        paint(window, memory, None, NUMBER.get());
+        paint(window, memory, None, NUMBER.get().unwrap_or_default());
         present(window, memory);
     }
 }
@@ -412,16 +414,16 @@ unsafe extern "system" fn procedure(
     match message {
         SHOW => {
             let number = first.0 as u32;
-            let before = NUMBER.replace(number);
+            let before = NUMBER.replace(Some(number));
             if let Some(memory) = MEMORY.get() {
-                paint(window, memory, Some(before), number);
+                paint(window, memory, before, number);
                 present(window, memory);
                 return LRESULT(0);
             }
             // SAFETY: a janela é desta thread, e o destino é devolvido logo depois.
             unsafe {
                 let to = GetDC(Some(window));
-                paint(window, to, Some(before), number);
+                paint(window, to, before, number);
                 ReleaseDC(Some(window), to);
                 let _ = GdiFlush();
             }
@@ -438,7 +440,7 @@ unsafe extern "system" fn procedure(
             // SAFETY: a janela é desta thread, e a pintura começa e acaba aqui.
             unsafe {
                 let to = BeginPaint(window, &mut about);
-                paint(window, to, None, NUMBER.get());
+                paint(window, to, None, NUMBER.get().unwrap_or_default());
                 let _ = EndPaint(window, &about);
             }
         }
