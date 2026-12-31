@@ -188,6 +188,19 @@ async fn separar_par_com_imagem_ativa_solta_o_modificador_e_nao_retoma() {
     let cleanup = Instant::now();
     b.wait_seen(&[release(SHIFT)]);
     a.desk.hold(Held::Key(SHIFT), Phase::Up);
+    // O prazo vale para a soltura e o fechamento nas duas pontas. Confira
+    // tudo antes de voltar a gravar o cadastro no disco e reautorizar o par.
+    for side in [a, b] {
+        until("fechamento dos auxiliares", || {
+            !side.desk.is_watched() && side.projector.in_use() == [0; 3]
+        });
+        assert!(side.desk.pressed().is_empty());
+        assert!(!side.projector.is_asking());
+        assert!(side.view().online.is_none());
+    }
+    assert!(cleanup.elapsed() < Duration::from_millis(750));
+
+    // Restabelecer a autorização não pode reativar a sessão encerrada.
     folder.edit(|registry| registry.allow(a.id, b.id)).unwrap();
     lab.service.tick();
     for side in [a, b] {
@@ -196,10 +209,8 @@ async fn separar_par_com_imagem_ativa_solta_o_modificador_e_nao_retoma() {
         side.wait("fim da autorização", |v| {
             v.outcome.is_none() && v.session.is_none() && v.online.is_none()
         });
-        until("fechamento dos auxiliares", || {
-            !side.desk.is_watched() && side.projector.in_use() == [0; 3]
-        });
-        assert!(cleanup.elapsed() < Duration::from_millis(750));
+        assert!(!side.desk.is_watched());
+        assert_eq!(side.projector.in_use(), [0; 3]);
         assert!(side.desk.pressed().is_empty());
         assert!(!side.projector.is_asking());
         side.desk.seen();
