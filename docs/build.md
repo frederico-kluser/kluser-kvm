@@ -2,8 +2,11 @@
 
 Comece em uma cópia limpa do repositório, na raiz. O arquivo
 [`rust-toolchain.toml`](../rust-toolchain.toml) fixa Rust 1.98.1, Clippy e rustfmt.
-Mantenha o `Cargo.lock` e o diretório `vendor` da mesma revisão. A
-[correção do zbus 5](../vendor/zbus/CORRECAO.md) também entra na compilação do cofre.
+Use o `Cargo.lock` da mesma revisão. O Linux usa as versões publicadas de
+zbus 5 e 6 com as correções de [D-Bus](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)
+e [zvariant](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
+O [teste de cabeçalho](../crates/platform-linux/tests/cabecalho.rs) cobre
+a compatibilidade da série 5 usada pela acessibilidade e pelo cofre.
 
 ## Ambiente
 

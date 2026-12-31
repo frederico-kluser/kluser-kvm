@@ -27,7 +27,7 @@ rustix = { version = "1.1", features = ["fs", "process", "stdio"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
-zbus = { version = "6", default-features = false, features = ["tokio"] }
+zbus = { version = "6.10", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 kkvm-lab.workspace = true
