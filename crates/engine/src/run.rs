@@ -46,7 +46,7 @@ pub(crate) enum Inside {
     Decided(u32, SocketAddr, Result<Vec<u8>, LanError>),
     Answered(Epoch, Result<Accepted, Failure>),
     Agreed(Epoch, Box<Result<(Agreement, Wire), Failure>>),
-    Identified(Asked, Result<PeerId, LanError>),
+    Identified(Asked, lan::Identification),
     Networks(Vec<Interface>),
     /// Formatos de imagem que este computador comprime e os que ele abre.
     Formats(Vec<Format>, Vec<Format>),
@@ -551,11 +551,11 @@ impl Core {
         }
     }
 
-    fn found_at(&mut self, address: SocketAddr, who: Result<PeerId, LanError>) {
+    fn found_at(&mut self, address: SocketAddr, who: lan::Identification) {
         let Some(typed) = self.typed.as_mut().filter(|t| t.address() == address) else {
             return;
         };
-        if who == Ok(self.me.id()) {
+        if who == Ok((self.me.id(), address)) {
             self.typed = None;
             return self.problem(Failure::OwnAddress);
         }
