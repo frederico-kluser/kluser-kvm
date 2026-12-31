@@ -12,6 +12,7 @@ publish.workspace = true
 kkvm-agent.workspace = true
 kkvm-engine.workspace = true
 kkvm-lab.workspace = true
+kkvm-net.workspace = true
 kkvm-platform.workspace = true
 kkvm-workbench = { workspace = true, features = ["window"] }
 serde = { version = "1.0", features = ["derive"] }

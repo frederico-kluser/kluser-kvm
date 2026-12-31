@@ -32,7 +32,7 @@ fn agent(hands: &Hands) -> Sample {
     }
 }
 
-fn drive(hands: &Hands, seconds: u32) -> u32 {
+pub(super) fn drive(hands: &Hands, seconds: u32) -> u32 {
     say(&hands.asks, &ToHands::Move(seconds)).expect("pedido de movimento");
     let limit = PATIENCE + Duration::from_secs(seconds.into());
     let Ok(FromHands::Late(late)) = hands.answers.recv_timeout(limit) else {

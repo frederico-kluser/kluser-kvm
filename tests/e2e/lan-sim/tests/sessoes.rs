@@ -17,6 +17,10 @@ mod mesas;
 #[path = "sessoes/custo.rs"]
 mod custo;
 
+#[cfg(unix)]
+#[path = "sessoes/rede.rs"]
+mod rede;
+
 /// F8, a tecla de saída.
 const EXIT: u16 = 0x41;
 /// Mais do que a janela espera, para a queixa vir dela, com o que estava escrito.
@@ -38,7 +42,7 @@ struct Hands {
 }
 
 impl Side {
-    fn open(name: &'static str) -> Self {
+    fn bench() -> (std::net::SocketAddr, Receiver<Hands>) {
         let bench = TcpListener::bind(("127.0.0.1", 0)).expect("bancada");
         let address = bench.local_addr().expect("endereço");
         let (send, processes) = channel();
@@ -49,6 +53,11 @@ impl Side {
                 }
             }
         });
+        (address, processes)
+    }
+
+    fn open(name: &'static str) -> Self {
+        let (address, processes) = Self::bench();
         let mut command = Command::new(env!("CARGO_BIN_EXE_lan-sim-janela"));
         command
             .args([name, env!("CARGO_BIN_EXE_lan-sim-agente")])
@@ -272,7 +281,9 @@ fn appear(b: &mut Side, newcomers: bool) {
 fn find_by_address(a: &mut Side, b: &mut Side, newcomers: bool) -> String {
     appear(b, newcomers);
     let texts = b.ask(ToWindow::Read);
-    let address = texts.into_iter().find(|t| t.starts_with("127.0.0.1:"));
+    let address = texts
+        .into_iter()
+        .find(|t| t.parse::<std::net::SocketAddr>().is_ok());
     let address = address.expect("endereço na tela");
     a.click("Controlar");
     let field = "Ou digite o endereço que aparece no outro computador";
@@ -283,15 +294,24 @@ fn find_by_address(a: &mut Side, b: &mut Side, newcomers: bool) -> String {
 
 /// Uma sessão inteira. Devolve quantas descidas e subidas foram conferidas.
 fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
-    let plot = Plot::of(n);
     let Ok([a, b, other]) = sides.get_disjoint_mut(roles(n)) else {
         unreachable!("três computadores diferentes");
     };
+    exercise(a, b, Some(other), n, edges, n % 4 < 2)
+}
+
+fn exercise(
+    a: &mut Side,
+    b: &mut Side,
+    other: Option<&mut Side>,
+    n: usize,
+    edges: usize,
+    search: bool,
+) -> usize {
+    let plot = Plot::of(n);
     // Um endereço digitado antes, onde ninguém mais recebe, leva alguns segundos para sair da lista.
     a.click("Controlar");
     a.ask(ToWindow::Miss("Pronto para receber".into()));
-    // Metade procura na rede, metade digita o endereço.
-    let search = n % 4 < 2;
     if search {
         appear(b, false);
         a.click("Procurar na rede");
@@ -307,7 +327,10 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     a.click(format!("Controlar: {}", b.name));
     b.see(format!("{} quer usar este computador", a.name));
     assert_eq!(b.shows("Imagem da tela"), with_video);
-    assert!(!other.shows("quer usar este computador"));
+    let between_hosts = other.is_none();
+    if let Some(other) = other {
+        assert!(!other.shows("quer usar este computador"));
+    }
     if plot == Plot::Refused {
         b.click("Recusar");
         b.see(format!("Você recusou o pedido de {}.", a.name));
@@ -339,6 +362,13 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     a.see(format!("Controlando {}", b.name));
     b.see(format!("{} está usando este computador", a.name));
 
+    // Na prova de rede entre máquinas, confira o deslocamento antes do
+    // tráfego misto. Cada sessão ganha uma mesa nova, com o cursor na origem.
+    if between_hosts && plot == Plot::ExitWhileDragging {
+        custo::drive(&hands, 1);
+        there.ask(ToHands::Check(1_000));
+        hands.ask(ToHands::Check(0));
+    }
     let seed = n as u64;
     let mut expected = Edge::done(&script(seed, edges));
     hands.ask(ToHands::Play { seed, edges });
@@ -380,18 +410,15 @@ fn session(sides: &mut [Side; 3], n: usize, edges: usize) -> usize {
     if received != expected {
         let place = received.iter().zip(&expected).position(|(a, b)| a != b);
         panic!(
-            "{plot:?}: {} recebidas e {} feitas, primeira diferença em {place:?}\nfinal recebido: {:?}\nfinal \
-             feito: {:?}",
+            "{plot:?}: {} recebidas e {} feitas, primeira diferença em {place:?}",
             received.len(),
-            expected.len(),
-            &received[received.len().saturating_sub(6)..],
-            &expected[expected.len().saturating_sub(6)..]
+            expected.len()
         );
     }
     // Aqui os aplicativos só viram o ensaio da tecla de saída e o que foi solto depois de voltar.
     let local = hands.over();
     let own = |edge: &Edge| matches!(edge, Edge::Key(EXIT, _) | Edge::Button(1 | 3, false));
-    assert!(local.iter().all(own), "{plot:?}: {local:?}");
+    assert!(local.iter().all(own), "{plot:?}: entrada local inesperada");
     if plot == Plot::NetworkLost {
         a.ask(ToWindow::Network(true));
         a.ask(ToWindow::Miss("não está em nenhuma rede".into()));

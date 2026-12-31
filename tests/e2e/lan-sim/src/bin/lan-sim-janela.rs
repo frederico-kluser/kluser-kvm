@@ -1,14 +1,17 @@
 //! O programa de mesa sem monitor: o motor e as telas de verdade, operados pela bancada.
 //!
-//! Uso: `lan-sim-janela <nome do computador> <processo de entrada>`
+//! Uso: `lan-sim-janela <nome do computador> <processo de entrada>`.
+//! Com `--rede <interface>` no lugar do processo, usa apenas o agente simulado ao lado.
 
 use std::io::{BufReader, stdin, stdout};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use kkvm_engine::{Config, Installed};
 use kkvm_lan_sim::{FromWindow, ToWindow, hear, say};
+use kkvm_net::Interface;
 use kkvm_workbench::window::Window;
 use kkvm_workbench::{Computer, PATIENCE};
 
@@ -16,9 +19,30 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let name = args.next().expect("nome do computador");
     let agent = args.next().expect("processo de entrada");
-    let (computer, config) = Computer::new(&name);
+    let (computer, mut config) = Computer::new(&name);
+    let agent = if agent == "--rede" {
+        let interface = args.next().expect("escolha a interface da rede local");
+        config.settings.network = Some(interface.clone());
+        let connected = Arc::clone(&computer.network);
+        config.networks = Arc::new(move || {
+            if !connected.load(Ordering::Relaxed) {
+                return Vec::new();
+            }
+            Interface::list()
+                .into_iter()
+                .filter(|card| card.name == interface)
+                .collect()
+        });
+        assert_eq!((config.networks)().len(), 1, "interface indisponível");
+        std::env::current_exe()
+            .expect("janela")
+            .with_file_name(format!("lan-sim-agente{}", std::env::consts::EXE_SUFFIX))
+    } else {
+        agent.into()
+    };
+    assert!(args.next().is_none());
     let mut window = Window::open(Config {
-        launcher: Box::new(Installed(agent.into())),
+        launcher: Box::new(Installed(agent)),
         ..config
     });
 

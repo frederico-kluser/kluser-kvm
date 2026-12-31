@@ -3086,6 +3086,7 @@ dependencies = [
  "kkvm-agent",
  "kkvm-engine",
  "kkvm-lab",
+ "kkvm-net",
  "kkvm-platform",
  "kkvm-platform-linux",
  "kkvm-platform-macos",
