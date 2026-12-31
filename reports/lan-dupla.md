@@ -91,12 +91,53 @@ dentro de três segundos, com p50 de 139 ms, p95 de 1.229 ms e p99 de
 100.014 transições em ordem, sem perdas, duplicações ou itens presos.
 As tabelas e a série de 306 s acima são da primeira compilação.
 
+## Acesso por código e computador salvo
+
+No mesmo Wi-Fi, o teste `rede::codigo_local` leu o código na janela simulada do
+macOS e o digitou na do Linux. As duas pontas compararam os 12 grupos e aceitaram o
+pareamento. O destino marcou **Sempre permitir a visualização** e salvou a escolha.
+
+Conferimos três visualizações da fonte sintética, primeiro por código, depois
+por **Ver tela** e novamente pelo código. As duas seguintes abriram sem nova
+confirmação. As três terminaram sem transmitir entrada. Ao revogar no macOS, o
+convite seguinte voltou a depender da decisão local e a recusa chegou ao Linux.
+
+A primeira tentativa de reabrir pela porta aleatória da bancada mostrou que o
+atalho podia ficar desatualizado ao encerrar a sessão. O motor passou a reutilizar
+a porta escolhida sempre que ela está livre. Uma troca de endereço ou uma porta
+ocupada pode mudar o código. Nesse caso, digite o novo código para atualizar o
+endereço do par já conhecido.
+
+Em outra série, `rede::acesso_direto` abriu a imagem sintética duas vezes.
+Entre as sessões, o teste esperou 125 segundos. A segunda visualização abriu
+sem renovar a permissão. Depois da revogação, o destino pôde recusar o pedido.
+
+## Movimento do ponteiro no Mac
+
+Em um ensaio curto, a origem Linux gerou um único movimento sintético. O
+destino executou o agente instalado no Mac, iniciado pela bancada via SSH.
+As duas janelas do aplicativo rodaram em memória. O código exibido no destino
+coincidiu com o da instalação. A bancada comparou os 12 grupos do pareamento,
+recusou a imagem e autorizou o controle apenas nessa sessão.
+
+Com a [janela de ensaio](../apps/lab-window) em foco, a posição do ponteiro
+mudou 48 pontos na horizontal e zero na vertical. A janela recebeu um evento de
+ponteiro. F8 simulado na origem encerrou o controle. Não houve cliques, digitação
+remota nem captura de tela. O canal do produto transportou o movimento pelo Wi-Fi.
+
+A janela aberta pelo Finder preservou o pareamento por código ao reabrir.
+A confirmação de entrada pela janela falhou. O macOS informou que a assinatura
+ad hoc da compilação instalada diferia da que tinha recebido a autorização de
+Acessibilidade. O ensaio do agente na sessão SSH não valida essa permissão da
+janela nem a autorização do monitor físico.
+
 ## Limites
 
 A imagem veio da [fonte sintética](../crates/workbench/src/studio.rs).
 O teste verificou o aceite separado, a escolha da fonte e a chegada da
-imagem durante o controle. Não houve captura de tela, atuação nos periféricos
-físicos nem apresentação em monitor. Havia outros trabalhos nas máquinas.
+imagem durante o controle. A única aplicação real de entrada foi o movimento
+do ponteiro descrito acima. Não houve captura de tela, leitura de periféricos
+físicos na origem nem apresentação do vídeo em monitor. Havia outros trabalhos nas máquinas.
 As medições de descoberta não medem a latência de entrada ou de vídeo.
 A [matriz LAN](lan-matrix.csv) separa esses resultados dos percursos com
 periféricos físicos e do teste de 1080p60.

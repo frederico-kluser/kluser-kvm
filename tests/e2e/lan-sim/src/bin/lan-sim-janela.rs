@@ -19,8 +19,14 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let name = args.next().expect("nome do computador");
     let agent = args.next().expect("processo de entrada");
-    let (computer, mut config) = Computer::new(&name);
-    let agent = if agent == "--rede" {
+    let code = agent == "--codigo";
+    let lan = code || agent == "--rede";
+    let (computer, mut config) = if lan {
+        Computer::with_vault(&name, &Default::default())
+    } else {
+        Computer::new(&name)
+    };
+    let agent = if lan {
         let interface = args.next().expect("escolha a interface da rede local");
         config.settings.network = Some(interface.clone());
         let connected = Arc::clone(&computer.network);
@@ -41,11 +47,19 @@ fn main() {
         agent.into()
     };
     assert!(args.next().is_none());
+    if code {
+        config.settings.prefer_code();
+    }
     let mut window = Window::open(Config {
         launcher: Box::new(Installed(agent)),
         ..config
     });
 
+    if code {
+        window.receive_by_code();
+    } else {
+        assert!(window.click("Mais opções"));
+    }
     let (send, asks) = channel::<ToWindow>();
     std::thread::spawn(move || {
         let mut input = BufReader::new(stdin());

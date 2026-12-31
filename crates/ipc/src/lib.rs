@@ -97,6 +97,8 @@ pub enum Order {
     Release(Vec<Held>),
     /// Conversar com o processo do par, ainda sem capturar nem aplicar entrada.
     Open(Opening),
+    /// Conversar apenas sobre a imagem. Esta sessão nunca abre dispositivos de entrada.
+    OpenVideo(Opening),
     /// Ensaiar a tecla de saída.
     Rehearse,
     /// A tecla de saída foi vista na janela focada, onde só o compositor captura.
@@ -280,6 +282,7 @@ message!(Order {
     11 => Alive(beat),
     12 => Stop(reason),
     13 => Admit,
+    14 => OpenVideo(opening),
 });
 message!(Event {
     1 => Capabilities(session, list),

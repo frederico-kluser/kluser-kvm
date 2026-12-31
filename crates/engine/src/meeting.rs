@@ -22,6 +22,7 @@ const FAREWELL: Duration = Duration::from_secs(2);
 /// Fichas trocadas pelo visitante.
 pub(crate) struct Met {
     client: Client,
+    known: bool,
     mine: Vec<u8>,
     theirs: Vec<u8>,
 }
@@ -30,6 +31,7 @@ pub(crate) struct Met {
 pub(crate) struct Meeting {
     /// Distingue as respostas de um pareamento anterior.
     ticket: u32,
+    view_after_pairing: bool,
     /// `None` enquanto as fichas não foram trocadas.
     pairing: Option<Pairing>,
     side: Side,
@@ -72,11 +74,18 @@ async fn meet(
     address: SocketAddr,
     me: Arc<Identity>,
     mine: Vec<u8>,
+    saved: Vec<kkvm_identity::PeerId>,
 ) -> Result<Met, Failure> {
     let mut client = Client::connect(&interface, address, &me, Expect::Stranger).await?;
-    let theirs = client.ask(Topic::Pair, mine.clone()).await?;
+    let known = saved.contains(&client.peer());
+    let theirs = if known {
+        Vec::new()
+    } else {
+        client.ask(Topic::Pair, mine.clone()).await?
+    };
     Ok(Met {
         client,
+        known,
         mine,
         theirs,
     })
@@ -108,6 +117,34 @@ impl Core {
 
     /// Visita o computador neste endereço.
     pub(crate) fn pair(&mut self, address: SocketAddr) {
+        self.start_meeting(address, false);
+    }
+
+    pub(crate) fn connect_code(&mut self, address: SocketAddr) {
+        if self.online.started() || self.has_remote_hands() {
+            return;
+        }
+        let Some(interface) = self.network() else {
+            return self.problem(Failure::NoNetwork);
+        };
+        if interface.towards(address.ip()).is_none() {
+            return self.problem(Failure::Other(
+                "Confira o código e conecte os dois computadores à mesma rede.".into(),
+            ));
+        }
+        if self
+            .reception
+            .as_ref()
+            .is_some_and(|r| r.addresses().contains(&address))
+        {
+            return self.problem(Failure::Other(
+                "Este é o seu código. Digite o código do outro computador.".into(),
+            ));
+        }
+        self.start_meeting(address, true);
+    }
+
+    fn start_meeting(&mut self, address: SocketAddr, view_after_pairing: bool) {
         if self.is_meeting() || self.session.is_some() {
             return;
         }
@@ -118,13 +155,25 @@ impl Core {
         self.tickets = self.tickets.wrapping_add(1);
         let ticket = self.tickets;
         let place = (interface.clone(), address);
-        let meeting = meet(interface, address, Arc::clone(&self.me), self.card(None));
+        let saved = if view_after_pairing {
+            self.peers.iter().map(|p| p.id).collect()
+        } else {
+            Vec::new()
+        };
+        let meeting = meet(
+            interface,
+            address,
+            Arc::clone(&self.me),
+            self.card(None),
+            saved,
+        );
         let inside = self.inside.clone();
         let task = Task::spawn(async move {
             let _ = inside.send(Inside::Met(ticket, meeting.await));
         });
         self.meeting = Some(Meeting {
             ticket,
+            view_after_pairing,
             pairing: None,
             side: Side::Guest {
                 place,
@@ -142,6 +191,14 @@ impl Core {
         let Some(meeting) = self.meeting.as_mut().filter(|m| m.ticket == ticket) else {
             return;
         };
+        if let Ok(met) = &met
+            && met.known
+            && meeting.view_after_pairing
+        {
+            self.meeting = None;
+            self.view_screen(met.client.peer(), Some(met.client.address()));
+            return;
+        }
         let begun = met.and_then(|met| {
             let pairing = Pairing::begin(&self.me, &met.mine, &met.theirs, now)?;
             if pairing.peer() != met.client.peer() {
@@ -181,6 +238,7 @@ impl Core {
                 self.notice = None;
                 self.meeting = Some(Meeting {
                     ticket: 0,
+                    view_after_pairing: false,
                     until: self.clock.at(pairing.deadline()),
                     pairing: Some(pairing),
                     side: Side::Host { waiting: None },
@@ -327,7 +385,12 @@ impl Core {
 
     /// As duas pessoas confirmaram.
     fn paired(&mut self, address: Option<SocketAddr>) {
-        let Some(pairing) = self.meeting.take().and_then(|m| m.pairing) else {
+        let Some(Meeting {
+            pairing: Some(pairing),
+            view_after_pairing,
+            ..
+        }) = self.meeting.take()
+        else {
             return;
         };
         let Some(mut peer) = pairing.finish(self.clock.now()) else {
@@ -335,6 +398,7 @@ impl Core {
         };
         peer.hint = address.or(peer.hint);
         let nickname = peer.nickname.clone();
+        let id = peer.id;
         match self.peers.add(peer) {
             Ok(()) => {
                 if let Some(reception) = &mut self.reception {
@@ -345,7 +409,11 @@ impl Core {
                         self.announce();
                     }
                 }
-                self.notice = Some(Notice::Paired(nickname));
+                if view_after_pairing {
+                    self.view_screen(id, address);
+                } else {
+                    self.notice = Some(Notice::Paired(nickname));
+                }
             }
             Err(error) => self.problem(error.into()),
         }

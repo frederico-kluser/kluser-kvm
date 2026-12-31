@@ -28,6 +28,14 @@ pub struct Settings {
     pub exit_key: KeyUsage,
     /// Rede escolhida, pelo nome no sistema.
     pub network: Option<String>,
+    /// Manter a recepção local de pares nesta interface enquanto o aplicativo estiver aberto.
+    pub trusted_reception: bool,
+    /// A pessoa pediu para não receber por código, inclusive ao reabrir a janela.
+    pub code_paused: bool,
+    /// Só o comando local de reativar o código pode restaurar esta preferência.
+    pub(crate) resume_trusted: bool,
+    /// Uma autorização dada por código não deve iniciar um anúncio ao abrir o motor.
+    pub(crate) prefer_code: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +45,12 @@ struct File {
     exit_key: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     network: Option<String>,
+    #[serde(default)]
+    trusted_reception: bool,
+    #[serde(default)]
+    code_paused: bool,
+    #[serde(default)]
+    prefer_code: bool,
 }
 
 impl Default for Settings {
@@ -46,11 +60,21 @@ impl Default for Settings {
             nickname: "Computador".into(),
             exit_key: EXIT_KEYS[0],
             network: None,
+            trusted_reception: false,
+            code_paused: false,
+            resume_trusted: false,
+            prefer_code: false,
         }
     }
 }
 
 impl Settings {
+    /// A janela usará a escuta por código. Antes do primeiro comando dela,
+    /// não anuncie o nome por causa de uma preferência antiga de recepção.
+    pub fn prefer_code(&mut self) {
+        self.prefer_code = true;
+    }
+
     /// Lê as preferências. Arquivo ausente ou ilegível vale como o padrão: nada nele decide confiança.
     pub fn load(path: PathBuf) -> Self {
         let mut settings = Self::default();
@@ -62,6 +86,13 @@ impl Settings {
             settings.set_nickname(&file.nickname);
             settings.set_exit_key(KeyUsage::keyboard(file.exit_key));
             settings.network = file.network;
+            settings.code_paused = file.code_paused;
+            settings.prefer_code = file.prefer_code;
+            // A pausa conserva a escolha no disco, sem autorizar convites
+            // recebidos por outro caminho enquanto o código estiver pausado.
+            let trusted = file.trusted_reception && settings.network.is_some();
+            settings.resume_trusted = trusted && file.code_paused && file.prefer_code;
+            settings.trusted_reception = trusted && !settings.resume_trusted;
         }
         settings.path = Some(path);
         settings
@@ -77,6 +108,9 @@ impl Settings {
             nickname: self.nickname.clone(),
             exit_key: self.exit_key.usage,
             network: self.network.clone(),
+            trusted_reception: self.trusted_reception || self.resume_trusted,
+            code_paused: self.code_paused,
+            prefer_code: self.resume_trusted || (self.trusted_reception && self.prefer_code),
         };
         replace_file(path, &serde_json::to_string_pretty(&file)?)
     }

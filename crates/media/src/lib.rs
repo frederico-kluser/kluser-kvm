@@ -42,6 +42,25 @@ pub trait Studio: Send + Sync {
     /// Descartar o que volta fecha o seletor ou a captura.
     fn share(&self, format: Format, outlet: Outlet) -> Closer;
 
+    /// Se este sistema pode guardar a escolha de um monitor. Não consulta permissões.
+    fn supports_direct_display(&self) -> bool {
+        false
+    }
+
+    /// Identificador local do monitor principal. Só uma ação explícita da pessoa
+    /// neste computador pode passar `true` para pedir a permissão do sistema.
+    /// A consulta não captura nada. Não anuncie nem envie o identificador.
+    fn primary_display(&self, _request_permission: bool) -> Result<[u8; 16], End> {
+        Err(End::Unsupported)
+    }
+
+    /// Mostra apenas o monitor principal já autorizado para este par, sem
+    /// pedir permissões, abrir o seletor ou substituir a escolha em caso de falha.
+    fn share_display(&self, _format: Format, outlet: Outlet, _display: [u8; 16]) -> Closer {
+        outlet.end(End::Unsupported);
+        Closer::new(|| ())
+    }
+
     /// Decodifica em outra thread, até [`Reel::next`] devolver `None`.
     fn watch(&self, format: Format, reel: Reel);
 }

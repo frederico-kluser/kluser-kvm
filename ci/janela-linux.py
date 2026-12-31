@@ -37,12 +37,6 @@ class Window:
             )
             self.wait_marker("seletor-pronto")
         subprocess.run(
-            ["gnome-keyring-daemon", "--unlock", "--components=secrets"],
-            input=os.urandom(24).hex().encode(),
-            stdout=subprocess.DEVNULL,
-            check=True,
-        )
-        subprocess.run(
             [
                 "gdbus",
                 "call",
@@ -596,8 +590,16 @@ def only_turn(zone):
                    input=rules, text=True, check=True, timeout=5)
 
 
+def announce(side):
+    # A escuta por código não publica o nome. A descoberta exige um gesto local.
+    side.ask("press", "Receber")
+    side.ask("see", "Recebendo por código")
+    side.ask("press", "Anunciar na rede por 2 minutos")
+    side.ask("see", "Visível como")
+
+
 def run(zone):
-    """Cada Xvfb tem seu próprio cofre, barramento, rede e diretório de dados."""
+    """Cada Xvfb tem seu próprio barramento, rede e diretório de instalação."""
     if not re.fullmatch(r"kkvm-\d+", zone) or os.geteuid() != 0:
         raise SystemExit(2)
     with ExitStack() as cleanup:
@@ -612,11 +614,12 @@ def run(zone):
         b = Side(zone, 2, authority)
         cleanup.callback(b.finish)
         for side in (a, b):
+            side.ask("see", "Seu código")
+            side.ask("press", "Mais opções")
+            side.ask("see", "Controlar outro computador")
             side.ask("press", "Rede usada pelos dois computadores")
             side.ask("press", "kkvm0 (")
-        b.ask("press", "Receber")
-        b.ask("press", "Ficar visível por 2 minutos")
-        b.ask("see", "Visível como")
+        announce(b)
         a.ask("press", "Procurar na rede")
         a.ask("press", "Parear: ")
         if a.ask("number") != b.ask("number"):
@@ -636,9 +639,7 @@ def run(zone):
             exercise(a, b, video=True)
             if a.ask("shows", "Parar de procurar"):
                 a.ask("press", "Parar de procurar")
-            a.ask("press", "Receber")
-            a.ask("press", "Ficar visível por 2 minutos")
-            a.ask("see", "Visível como")
+            announce(a)
             b.ask("press", "Controlar")
             b.ask("press", "Procurar na rede")
             exercise(b, a, video=False)

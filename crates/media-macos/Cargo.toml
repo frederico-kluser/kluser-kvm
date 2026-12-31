@@ -24,6 +24,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFDictionary",
     "CFNumber",
     "CFString",
+    "CFUUID",
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -33,6 +34,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGDisplayStream",
     "CGError",
     "CGGeometry",
+    "CGWindow",
 ] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
     "std",
@@ -59,6 +61,7 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = [
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSError",
+    "NSArray",
     "NSObject",
     "NSProcessInfo",
     "NSString",

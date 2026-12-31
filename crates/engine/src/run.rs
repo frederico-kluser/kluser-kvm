@@ -12,7 +12,7 @@ use kkvm_ipc::{Event, Order};
 use kkvm_lan_signaling::{LanError, Request, Topic};
 use kkvm_media::{Format, Studio};
 use kkvm_net::{Interface, Kind, Wire};
-use kkvm_pairing::{TrustStore, clean_nickname, short_id};
+use kkvm_pairing::{TrustStore, short_id};
 use kkvm_session::{Cause, Epoch, Machine, PeerId};
 use kkvm_signaling_protocol::{Agreement, Seen};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -39,6 +39,7 @@ const FLUSH: Duration = Duration::from_millis(200);
 
 /// Resultado de um trabalho feito à parte.
 pub(crate) enum Inside {
+    DisplayReady(Arc<()>, Option<[u8; 16]>),
     Online(u64, News),
     Leased(Epoch, kkvm_session::Grants, kkvm_online::Lease),
     Renewed(Epoch, Result<kkvm_online::Lease, kkvm_online::OnlineError>),
@@ -72,6 +73,7 @@ struct Doctor {
 pub(crate) struct Core {
     pub me: Arc<Identity>,
     pub peers: TrustStore,
+    pub pending_display: Option<(PeerId, Arc<()>, crate::direct::Mode)>,
     pub settings: Settings,
     pub launcher: Box<dyn Launcher>,
     pub online: Access,
@@ -102,6 +104,9 @@ pub(crate) struct Core {
     listing: Option<Task>,
     relist: Instant,
     pub reception: Option<Reception>,
+    /// Só a janela aberta pede a escuta por código. Nunca vem ligada do disco.
+    code_reception: bool,
+    retry_reception: Instant,
     pub search: Option<Search>,
     /// Computador procurado pelo endereço.
     pub typed: Option<Typed>,
@@ -131,11 +136,17 @@ pub(crate) struct Core {
 }
 
 impl Core {
-    pub fn new(config: Config, inside: UnboundedSender<Inside>, beats: Arc<AtomicU32>) -> Self {
+    pub fn new(mut config: Config, inside: UnboundedSender<Inside>, beats: Arc<AtomicU32>) -> Self {
         let interfaces = (config.networks)();
+        let can_trust = !config.identity.is_ephemeral()
+            && config.peers.iter().next().is_some()
+            && config.settings.network.is_some();
+        config.settings.trusted_reception &= can_trust;
+        config.settings.resume_trusted &= can_trust;
         Self {
             me: Arc::new(config.identity),
             peers: config.peers,
+            pending_display: None,
             settings: config.settings,
             launcher: config.launcher,
             online: Access::default(),
@@ -157,6 +168,8 @@ impl Core {
             listing: None,
             relist: Instant::now() + RELIST,
             reception: None,
+            code_reception: false,
+            retry_reception: Instant::now(),
             search: None,
             typed: None,
             meeting: None,
@@ -207,7 +220,7 @@ impl Core {
                 incoming = session::next(&mut self.session) => self.incoming(incoming),
                 Some(result) = results.recv() => self.finished(result),
                 letter = self.online.next() => self.online_letter(letter),
-                request = lan::request(&mut self.reception) => self.requested(request),
+                request = lan::request(&mut self.reception), if closing.is_none() => self.requested(request),
                 () = meeting::given_up(&mut self.meeting) => self.visitor_left(),
                 sighting = lan::sighting(&mut self.search) => self.sighted(sighting),
                 event = answer(&mut self.doctor) => self.examined(event),
@@ -216,6 +229,9 @@ impl Core {
             // Fora do `select`, para uma rajada da rede não atrasar os prazos.
             if Instant::now() >= tick {
                 self.tick();
+                if closing.is_none() {
+                    self.maintain_reception(Instant::now());
+                }
                 tick = Instant::now() + TICK;
             }
             if let Some(until) = closing {
@@ -242,7 +258,16 @@ impl Core {
             searching: self.search.is_some(),
             online: self.online.view(),
             receiving: self.reception.as_ref().map(Reception::view),
+            trusted_reception: self.settings.trusted_reception,
+            code_paused: self.settings.code_paused,
+            code_listening: self.code_listening(),
             computers: lan::computers(&self.me.id(), &self.peers, &self.spotted()),
+            direct_access: self.direct_access(),
+            pending_display: self.pending_display.as_ref().map(|(id, _, _)| *id),
+            can_save_display: self
+                .studio
+                .as_ref()
+                .is_some_and(|s| s.supports_direct_display()),
             pairing: self.meeting_view(),
             session: self.session_view(),
             outcome: self.outcome.clone(),
@@ -278,10 +303,21 @@ impl Core {
     }
 
     fn obey(&mut self, command: Command) {
+        // Só um pedido local ainda em vigor pode guardar a escolha do monitor.
+        if !matches!(
+            command,
+            Command::Window { .. } | Command::Dismiss | Command::Canvas { .. }
+        ) {
+            self.pending_display = None;
+        }
         // Quem controla este computador também controla o ponteiro sobre esta janela.
         let harmless = matches!(
             command,
             Command::Stop
+                | Command::DirectAccess(_, None)
+                | Command::StopReceiving
+                | Command::CodeReception(false)
+                | Command::TrustedReception(false)
                 | Command::GoOffline
                 | Command::StopImage
                 | Command::Window { .. }
@@ -299,8 +335,12 @@ impl Core {
                     | Command::Search(_)
                     | Command::Look(_)
                     | Command::Receive { .. }
+                    | Command::CodeReception(true)
+                    | Command::TrustedReception(true)
                     | Command::Pair(_)
+                    | Command::ConnectCode(_)
                     | Command::Connect { .. }
+                    | Command::View { .. }
             )
         {
             return;
@@ -324,6 +364,11 @@ impl Core {
                 self.keep_settings();
             }
             Command::Network(name) if self.session.is_none() => {
+                // A autorização de anúncio não acompanha a mudança de interface.
+                if self.settings.network.as_ref() != Some(&name) {
+                    self.settings.trusted_reception = false;
+                    self.settings.resume_trusted = false;
+                }
                 self.settings.network = Some(name);
                 self.keep_settings();
                 self.reception = None;
@@ -335,12 +380,42 @@ impl Core {
             Command::Search(false) => self.search = None,
             Command::Look(address) if self.session.is_none() => self.look(address),
             Command::Receive { pairing } => self.receive(pairing),
-            Command::StopReceiving => self.reception = None,
+            Command::CodeReception(true) => self.listen_by_code(),
+            Command::TrustedReception(true) => {
+                self.trusted_reception(true);
+            }
+            Command::StopReceiving
+            | Command::CodeReception(false)
+            | Command::TrustedReception(false) => {
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.local().is_some() && s.role == kkvm_session::Role::Receiver)
+                {
+                    self.stop_here();
+                }
+                if matches!(command, Command::TrustedReception(false)) {
+                    self.trusted_reception(false);
+                } else {
+                    self.confirm(false);
+                    self.reception = None;
+                    self.code_reception = false;
+                    self.settings.resume_trusted = matches!(command, Command::CodeReception(false))
+                        && (self.settings.trusted_reception || self.settings.resume_trusted);
+                    self.settings.code_paused = true;
+                    self.settings.trusted_reception = false;
+                    self.keep_settings();
+                }
+            }
             Command::Pair(address) => self.pair(address),
+            Command::ConnectCode(address) => self.connect_code(address),
             Command::ConfirmPairing(accept) => self.confirm(accept),
             Command::RenamePeer(id, nickname) => self.rename_peer(&id, &nickname),
+            Command::DirectAccess(id, grants) => self.change_access(id, grants),
+            Command::RememberScreen(peer) => self.remember_screen(peer),
             Command::Forget(id) => self.forget(&id),
             Command::Connect { peer, at, video } => self.connect(peer, at, video),
+            Command::View { peer, at } => self.view_screen(peer, at),
             Command::Decide(grants) => self.decide(grants),
             Command::Rehearse => self.rehearse(),
             Command::KeySeen => self.order_agent(Order::Prove),
@@ -369,6 +444,7 @@ impl Core {
     fn finished(&mut self, result: Inside) {
         self.dirty = true;
         match result {
+            Inside::DisplayReady(ticket, monitor) => self.display_ready(ticket, monitor),
             Inside::Online(ticket, result) => self.online_result(ticket, result),
             Inside::Leased(epoch, grants, lease) => self.leased(epoch, grants, lease),
             Inside::Renewed(epoch, lease) => self.renewed(epoch, lease),
@@ -413,10 +489,6 @@ impl Core {
     fn tick(&mut self) {
         while self.farewells.try_join_next().is_some() {}
         let now = Instant::now();
-        if self.reception.as_ref().is_some_and(|r| now >= r.until) {
-            self.reception = None;
-            self.dirty = true;
-        }
         if self.quarantine.is_some_and(|until| now >= until) {
             self.quarantine = None;
             self.dirty = true;
@@ -433,6 +505,7 @@ impl Core {
 
     /// Termina o que envolve outro computador.
     fn wind_down(&mut self) {
+        self.pending_display = None;
         if self.session.is_some() || self.meeting.is_some() {
             self.farewells.spawn_local(tokio::time::sleep(FLUSH));
         }
@@ -445,16 +518,146 @@ impl Core {
         self.go_offline();
     }
 
-    fn keep_settings(&mut self) {
+    fn keep_settings(&mut self) -> bool {
         if let Err(error) = self.settings.save() {
             let text = format!("Não foi possível guardar as preferências: {error}.");
             self.problem(Failure::Other(text));
+            return false;
         }
+        true
     }
 }
 
 /// O que se vê e se mostra na rede.
 impl Core {
+    fn code_listening(&self) -> bool {
+        self.reception.as_ref().is_some_and(Reception::by_code)
+    }
+
+    /// A escuta só precisa de uma interface. Não exige cofre, pares ou uma autorização.
+    fn listen_by_code(&mut self) {
+        if self.session.is_some() || self.is_meeting() || self.online.started() {
+            return;
+        }
+        self.settings.prefer_code();
+        if self.settings.code_paused {
+            self.settings.code_paused = false;
+            self.settings.trusted_reception = std::mem::take(&mut self.settings.resume_trusted);
+            if !self.keep_settings() {
+                self.settings.code_paused = true;
+                self.settings.resume_trusted = std::mem::take(&mut self.settings.trusted_reception);
+                return;
+            }
+        }
+        self.code_reception = true;
+        if let Some(reception) = &mut self.reception {
+            self.settings.network = Some(reception.interface().name.clone());
+            reception.listen_by_code();
+        } else {
+            self.retry_reception = Instant::now();
+            self.maintain_reception(self.retry_reception);
+        }
+    }
+
+    /// Permite guardar a decisão local sobre um convite recebido por código.
+    /// O convite em curso continua na mesma porta e ainda precisa da resposta.
+    pub(crate) fn enable_saved_access(&mut self) -> bool {
+        self.code_listening() && !self.online.started() && self.save_trusted_reception()
+    }
+
+    /// A preferência dá disponibilidade para novos convites. Nunca inicia uma sessão.
+    pub(crate) fn trusted_reception(&mut self, enabled: bool) -> bool {
+        if !enabled {
+            if !self.code_reception {
+                self.reception = None;
+            }
+            if self.settings.trusted_reception || self.settings.resume_trusted {
+                self.settings.trusted_reception = false;
+                self.settings.resume_trusted = false;
+                return self.keep_settings();
+            }
+            return true;
+        }
+        if self.session.is_some() || self.is_meeting() || self.online.started() {
+            return false;
+        }
+        if self.code_reception {
+            return self.enable_saved_access();
+        }
+        if self.settings.prefer_code && self.settings.code_paused {
+            self.problem(Failure::Other(
+                "Volte a receber por código antes de autorizar o acesso direto.".into(),
+            ));
+            return false;
+        }
+        if !self.save_trusted_reception() {
+            return false;
+        }
+        self.receive(false);
+        true
+    }
+
+    fn save_trusted_reception(&mut self) -> bool {
+        if self.me.is_ephemeral() || self.peers.iter().next().is_none() {
+            self.problem(Failure::Other(
+                "A recepção contínua exige uma identidade salva e um computador pareado.".into(),
+            ));
+            return false;
+        }
+        let Some(interface) = self.network() else {
+            self.problem(Failure::NoNetwork);
+            return false;
+        };
+        // Fixe inclusive a placa escolhida automaticamente por ser a única disponível.
+        let previous = self.settings.network.replace(interface.name);
+        self.settings.trusted_reception = true;
+        self.settings.prefer_code = self.code_reception;
+        if !self.keep_settings() {
+            self.settings.network = previous;
+            self.settings.trusted_reception = false;
+            return false;
+        }
+        true
+    }
+
+    fn maintain_reception(&mut self, now: Instant) {
+        if let Some(reception) = &mut self.reception {
+            if reception.due.is_some_and(|due| now >= due) {
+                if self.code_reception {
+                    // A pessoa tinha escolhido anunciar temporariamente.
+                    reception.listen_by_code();
+                } else if self.settings.trusted_reception {
+                    reception.close_to_strangers();
+                    self.announce();
+                } else {
+                    self.reception = None;
+                }
+                self.dirty = true;
+            }
+            return;
+        }
+        let announce = self.settings.trusted_reception && !self.settings.prefer_code;
+        if (self.code_reception || announce)
+            && self.session.is_none()
+            && self.quarantine.is_none()
+            && !self.online.started()
+            && !self.is_meeting()
+            && now >= self.retry_reception
+            && let Some(interface) = self.network()
+        {
+            if self.code_reception {
+                // Também fixa a escolha automática. Não escute em outra placa se esta sumir.
+                self.settings.network = Some(interface.name.clone());
+                if let Some(reception) = self.listener(&interface) {
+                    reception.listen_by_code();
+                }
+            } else {
+                self.advertise(&interface, false);
+            }
+            self.dirty = true;
+        }
+    }
+
     fn receive(&mut self, pairing: bool) {
         if self.session.is_some() {
             return;
@@ -463,16 +666,36 @@ impl Core {
             return self.problem(Failure::NoNetwork);
         };
         self.notice = None;
+        self.advertise(&interface, pairing);
+    }
+
+    fn advertise(&mut self, interface: &Interface, pairing: bool) {
+        let persistent = self.settings.trusted_reception && !self.code_reception;
+        if let Some(reception) = self.listener(interface) {
+            reception.renew(pairing, persistent);
+            self.announce();
+        }
+    }
+
+    fn listener(&mut self, interface: &Interface) -> Option<&mut Reception> {
         if self.reception.is_none() {
-            match Reception::open(&interface, self.port, &self.me, &self.peers) {
-                Ok(reception) => self.reception = Some(reception),
-                Err(failure) => return self.problem(failure),
+            match Reception::open(interface, self.port, &self.me, &self.peers) {
+                Ok(reception) => {
+                    if self.code_reception {
+                        // Se a porta padrão estava em uso, o atalho e o código
+                        // guardados continuam válidos entre duas visitas.
+                        self.port = reception.addresses()[0].port();
+                    }
+                    self.reception = Some(reception);
+                }
+                Err(failure) => {
+                    self.retry_reception = Instant::now() + RELIST;
+                    self.problem(failure);
+                    return None;
+                }
             }
         }
-        if let Some(reception) = &mut self.reception {
-            reception.renew(pairing);
-        }
-        self.announce();
+        self.reception.as_mut()
     }
 
     /// Anuncia, ou refaz o anúncio. Sem ele a recepção continua valendo, e o outro lado digita o endereço.
@@ -583,6 +806,11 @@ impl Core {
             !lan::still_there(interface, used, &self.interfaces)
         };
         let reception = self.reception.as_ref().is_some_and(|r| {
+            // Em uma placa com IPv4 e IPv6, a troca de um único endereço já exige
+            // refazer a escuta persistente. O outro endereço pode continuar válido.
+            if (self.code_reception || self.settings.trusted_reception) && self.session.is_none() {
+                return !self.interfaces.contains(r.interface());
+            }
             let used = r.addresses().iter().map(SocketAddr::ip).collect();
             gone(r.interface(), used)
         });
@@ -617,13 +845,7 @@ impl Core {
     }
 
     fn rename_peer(&mut self, id: &PeerId, nickname: &str) {
-        let (Some(mut peer), Some(nickname)) =
-            (self.peers.get(id).cloned(), clean_nickname(nickname))
-        else {
-            return;
-        };
-        peer.nickname = nickname;
-        if let Err(error) = self.peers.add(peer) {
+        if let Err(error) = self.peers.set_nickname(id, nickname) {
             self.problem(error.into());
         }
     }
@@ -639,6 +861,11 @@ impl Core {
         }
         if let Err(error) = self.peers.forget(id) {
             self.problem(error.into());
+        }
+        if (self.settings.trusted_reception || self.settings.resume_trusted)
+            && self.peers.iter().next().is_none()
+        {
+            self.trusted_reception(false);
         }
         if let Some(reception) = &self.reception {
             reception.trust(&self.peers);
@@ -703,3 +930,6 @@ async fn answer(doctor: &mut Option<Doctor>) -> Option<Event> {
         None => pending().await,
     }
 }
+
+#[cfg(test)]
+mod reception;

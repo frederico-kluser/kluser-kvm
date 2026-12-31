@@ -36,6 +36,14 @@ impl Window {
             .ask(kkvm_engine::Command::GoOnline(profile));
     }
 
+    /// Simula a abertura da janela local, sem anúncio.
+    pub fn receive_by_code(&self) {
+        self.0
+            .state()
+            .engine()
+            .ask(kkvm_engine::Command::CodeReception(true));
+    }
+
     /// Abre o aplicativo.
     pub fn open(config: Config) -> Self {
         let app = App::new(Engine::start(config).expect("motor"));

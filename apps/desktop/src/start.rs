@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kkvm_engine::{Config, Engine, Installed, Notice, Settings};
-use kkvm_identity::{Identity, OsVault};
+use kkvm_identity::Identity;
 use kkvm_pairing::{TrustStore, short_id};
 
 use crate::folder::Folder;
@@ -36,13 +36,8 @@ fn agent() -> std::io::Result<PathBuf> {
 
 /// Configuração com a identidade e os pares desta instalação.
 pub fn config(folder: &Folder) -> Result<Config, Box<dyn Error + Send + Sync>> {
-    let kept = OsVault::open(folder.service()).and_then(|v| Identity::load_or_create(&v));
-    // Sem cofre, o programa funciona até ser fechado, e a tela avisa. A chave nunca vai para um arquivo.
-    let identity = kept.unwrap_or_else(|_| Identity::ephemeral());
-    let peers = match identity.is_ephemeral() {
-        true => TrustStore::in_memory(identity.id()),
-        false => TrustStore::open(&folder.peers(), identity.id())?,
-    };
+    let identity = folder.identity()?;
+    let peers = TrustStore::open(&folder.peers(), identity.id())?;
     let mut settings = Settings::load(folder.settings());
     if settings.nickname == Settings::default().nickname {
         settings.set_nickname(&first_name(&identity));

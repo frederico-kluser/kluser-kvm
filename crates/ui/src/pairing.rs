@@ -19,7 +19,8 @@ impl Screens {
         }
         parts::page(ui, |ui| {
             if pairing.number.is_empty() {
-                parts::heading(ui, "Parear", "Falando com o outro computador…");
+                parts::heading(ui, "Conectando", "Procurando o computador na rede local…");
+                ui.spinner();
                 if button(ui, Look::Plain, true, "Cancelar") {
                     asks.push(Command::ConfirmPairing(false));
                 }
@@ -28,13 +29,15 @@ impl Screens {
             parts::heading(
                 ui,
                 &format!("Parear com {name}"),
-                "Compare estes números com os da tela do outro computador. É assim que cada um sabe com quem \
-                 está falando.",
+                "Compare estes números nas duas telas. Basta conferir uma vez, sem digitar nada.",
             );
             card(ui, |ui| {
-                Grid::new("número").spacing([24.0, 10.0]).show(ui, |ui| {
+                let wide = ui.available_width() >= 460.;
+                let size = if wide { 24. } else { 19. };
+                let spacing = if wide { 26. } else { 16. };
+                Grid::new("número").spacing([spacing, 10.0]).show(ui, |ui| {
                     for (n, group) in pairing.number.iter().enumerate() {
-                        ui.label(RichText::new(group).monospace().size(24.0));
+                        ui.label(RichText::new(group).monospace().size(size));
                         if (n + 1) % ACROSS == 0 {
                             ui.end_row();
                         }
@@ -67,7 +70,7 @@ impl Screens {
                 });
                 weak(
                     ui,
-                    "Se um só número for diferente, escolha “É diferente”: outra pessoa pode estar no meio.",
+                    "Confirme nos dois computadores apenas se todos os números forem iguais.",
                 );
             }
             weak(ui, format!("Restam {}", text::left(pairing.until)));

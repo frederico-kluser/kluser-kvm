@@ -1,7 +1,7 @@
 //! A imagem da tela no macOS: seletor do sistema, captura, compressão e decodificação.
 //!
-//! Só `system` chama o macOS. O resto decide, e é ensaiado em todos os sistemas. Nada aqui olha a tela, pede
-//! permissão ou mostra janela antes de [`kkvm_media::Studio::share`].
+//! Só `system` chama o macOS. O seletor e a autorização permanente do monitor
+//! principal são caminhos separados. Consultar formatos nunca abre a tela.
 
 // Fora do macOS a parte pura existe só para os ensaios.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -22,6 +22,9 @@ mod system;
 use std::sync::Arc;
 
 use kkvm_media::Studio;
+
+#[cfg(target_os = "macos")]
+pub use system::{request_screen_permission, screen_permission};
 
 /// Captura, codificador e decodificador deste computador. Fora do macOS, nada disso existe.
 ///

@@ -436,7 +436,10 @@ impl Core {
         session.image.work = Work::Showing(Show {
             sharing,
             adaptation: Adaptation::default(),
-            closer: studio.share(format, outlet),
+            closer: match session.direct_display {
+                Some(display) => studio.share_display(format, outlet, display),
+                None => studio.share(format, outlet),
+            },
             format,
             stage: ImageStage::Choosing,
             area: None,
@@ -628,6 +631,19 @@ impl Core {
         session.image.close(session.wire.as_mut());
         session.look();
         self.dirty = true;
+        // Quando o pedido de imagem é a sessão inteira, indique quem parou.
+        // Nos outros casos a máquina trata a falha da imagem.
+        if !session.grants.input {
+            match end {
+                ImageEnd::Here | ImageEnd::Capture(End::Cancelled) => {
+                    return self.stop(Cause::LocalStop, None);
+                }
+                ImageEnd::There(VideoEnd::Stopped | VideoEnd::Revoked) => {
+                    return self.stop(Cause::PeerStop, None);
+                }
+                _ => {}
+            }
+        }
         self.drive(&[match why {
             VideoEnd::Failed => Step::VideoFailed { epoch },
             why => Step::VideoStopped {

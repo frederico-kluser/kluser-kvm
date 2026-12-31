@@ -6,6 +6,14 @@ As 30 buscas encontraram o par certo em até três segundos. A conexão por
 endereço funcionou nos dois sentidos, com oito sessões aceitas e duas recusas.
 Na [série de 20 sessões](reports/lan-dupla.md), as 100.014 transições
 de entrada sintética chegaram na ordem esperada.
+Em uma [prova separada](reports/lan-dupla.md#movimento-do-ponteiro-no-mac),
+o Linux enviou um movimento pelo Wi-Fi e a janela de ensaio no Mac recebeu
+um evento. O agente foi iniciado pela bancada via SSH.
+
+A [tela inicial](docs/suporte-lan.md#primeira-conexão) mostra um código e os
+computadores salvos. O [ensaio pelo Wi-Fi](reports/lan-dupla.md#acesso-por-código-e-computador-salvo)
+verificou o acesso autorizado sem prazo, a separação entre imagem e controle e a
+revogação. O monitor físico do Mac ainda precisa de validação acompanhada.
 
 Para repetir, use o [roteiro com entrada sintética](docs/operacao.md#duas-máquinas-na-mesma-rede-com-entrada-sintética).
 Para o primeiro controle com periféricos físicos, siga o [guia local](docs/suporte-lan.md)

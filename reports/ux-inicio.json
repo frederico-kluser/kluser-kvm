@@ -1,0 +1,53 @@
+{
+  "interface_type": "form",
+  "interface_type_note": "Avaliação da tela anterior à conexão por código. O formulário de acesso era a tarefa principal, distribuída entre duas abas e dois computadores.",
+  "overall_score": 56,
+  "band": "fair",
+  "findings": [
+    {
+      "id": "finding-1",
+      "principle": {"code": "F.1.1.02", "slug": "cognitive-load", "title": "Cognitive Load", "part": "part-1"},
+      "severity": "critical",
+      "message": "Para ver uma tela, a pessoa precisava escolher papéis, abrir a recepção, buscar na rede, distinguir endereços e decidir se pedia vídeo junto com controle.",
+      "remediation": "Exibir um código na abertura e oferecer um único campo com Conectar. Iniciar somente a visualização depois do consentimento.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-2",
+      "principle": {"code": "F.1.1.03", "slug": "mental-model", "title": "Mental Model", "part": "part-1"},
+      "severity": "critical",
+      "message": "Salvar um computador dependia de um cofre externo. Se estivesse desligado, o pareamento desaparecia ao sair.",
+      "remediation": "Manter os pares na pasta privada do aplicativo e oferecer o atalho Ver tela depois da primeira conexão, inclusive ao reabrir.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-3",
+      "principle": {"code": "D.1.1.01", "slug": "progressive-disclosure", "title": "Progressive Disclosure", "part": "part-3"},
+      "severity": "warning",
+      "message": "O endereço manual, a descoberta e as permissões dos dispositivos competiam com a ação mais frequente.",
+      "remediation": "Reunir os ajustes técnicos em Mais opções e mostrar a escolha de interface só quando faltar uma rede selecionada.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-4",
+      "principle": {"code": "I.1.1.03", "slug": "error-prevention-in-forms", "title": "Error Prevention in Forms", "part": "part-4"},
+      "severity": "warning",
+      "message": "Um erro de digitação podia formar outro endereço válido e levar a uma tentativa de conexão com o computador errado.",
+      "remediation": "Validar um dígito de conferência, aceitar a colagem com espaços e avisar no próprio campo se o código pertencer a este computador.",
+      "business_impact": null
+    }
+  ],
+  "strengths": [
+    {
+      "principle": {"code": "C.1.4.01", "slug": "error-prevention", "title": "Error Prevention"},
+      "message": "As duas telas mostram os mesmos grupos de verificação antes de aceitar o primeiro pareamento."
+    },
+    {
+      "principle": {"code": "C.1.1.01", "slug": "consistency-and-standards", "title": "Consistency and Standards"},
+      "message": "A ação Encerrar permanece visível e separada dos comandos de permissão."
+    }
+  ],
+  "priority_fixes": ["finding-1", "finding-2", "finding-3", "finding-4"],
+  "api_enriched": false,
+  "api_note": "Install the uxuiprinciples API key for enriched findings with citations and business impact data. See uxuiprinciples.com/en/checkout"
+}

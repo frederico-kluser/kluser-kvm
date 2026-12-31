@@ -14,9 +14,13 @@ impl Screens {
         if view.online.is_some() {
             self.tab = Tab::Internet;
         }
+        if self.tab == Tab::Start {
+            return self.start_page(ui, view, asks);
+        }
         Panel::top("abas").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if view.online.is_none() {
+                    ui.selectable_value(&mut self.tab, Tab::Start, "Início");
                     ui.selectable_value(&mut self.tab, Tab::Control, "Controlar");
                     ui.selectable_value(&mut self.tab, Tab::Receive, "Receber");
                     ui.selectable_value(&mut self.tab, Tab::Settings, "Ajustes");
@@ -30,6 +34,7 @@ impl Screens {
                 ui.disable();
             }
             match self.tab {
+                Tab::Start => (),
                 Tab::Control => self.control(ui, view, asks),
                 Tab::Receive => self.receive(ui, view, asks),
                 Tab::Internet => self.internet(ui, view, asks),
@@ -66,7 +71,7 @@ impl Screens {
         }
 
         for computer in &view.computers {
-            card(ui, |ui| self.computer(ui, computer, asks));
+            card(ui, |ui| self.computer(ui, computer, view.can_watch, asks));
         }
         if view.computers.is_empty() {
             weak(
@@ -105,7 +110,7 @@ impl Screens {
         }
     }
 
-    fn computer(&mut self, ui: &mut Ui, computer: &Computer, asks: &mut Asks) {
+    fn computer(&mut self, ui: &mut Ui, computer: &Computer, can_watch: bool, asks: &mut Asks) {
         let settled = self.is_settled(ui.ctx());
         let silent;
         let (status, action) = match (&computer.standing, computer.peer, computer.address) {
@@ -140,9 +145,16 @@ impl Screens {
             ui,
             |ui| {
                 if let Some((peer, ready)) = action {
+                    if can_watch
+                        && button_for(ui, Look::Plain, settled, "Ver tela", &computer.nickname)
+                    {
+                        self.viewing = true;
+                        asks.push(Command::View { peer, at: None });
+                    }
                     let look = if ready { Look::Primary } else { Look::Plain };
                     let label = if ready { "Controlar" } else { "Tentar" };
                     if button_for(ui, look, settled, label, &computer.nickname) {
+                        self.viewing = false;
                         asks.push(Command::Connect {
                             peer,
                             at: None,
@@ -169,11 +181,52 @@ impl Screens {
         );
         network(ui, view, asks);
         permission(ui, view, Function::Receive, asks);
+        let known = view.computers.iter().any(|c| c.peer.is_some());
+        let ready = view.interface.is_some() && self.is_settled(ui.ctx());
+        if known && !view.me.ephemeral {
+            let mut enabled = view.trusted_reception;
+            if ui
+                .checkbox(
+                    &mut enabled,
+                    "Ficar disponível para pares enquanto o aplicativo estiver aberto",
+                )
+                .changed()
+            {
+                asks.push(Command::TrustedReception(enabled));
+            }
+            weak(
+                ui,
+                "Só os computadores que você autorizou podem entrar sem nova confirmação.",
+            );
+            self.peers(ui, view, asks);
+        }
         if let Some(receiving) = &view.receiving {
             card(ui, |ui| visible(ui, view, receiving, asks));
+            if view.code_listening
+                && button(ui, Look::Plain, ready, "Anunciar na rede por 2 minutos")
+            {
+                asks.push(Command::Receive { pairing: true });
+            }
+            if view.trusted_reception
+                && !receiving.pairing
+                && button(
+                    ui,
+                    Look::Plain,
+                    ready,
+                    "Parear outro computador por 2 minutos",
+                )
+            {
+                asks.push(Command::Receive { pairing: true });
+            }
             return;
         }
-        let known = view.computers.iter().any(|c| c.peer.is_some());
+        if view.trusted_reception {
+            weak(
+                ui,
+                "Aguardando a rede escolhida para voltar a receber convites.",
+            );
+            return;
+        }
         if known {
             ui.checkbox(&mut self.newcomers, "Aceitar um computador novo");
         } else {
@@ -182,7 +235,6 @@ impl Screens {
                 "Nenhum computador foi pareado com este, então um computador novo vai poder pedir.",
             );
         }
-        let ready = view.interface.is_some() && self.is_settled(ui.ctx());
         if button(ui, Look::Primary, ready, "Ficar visível por 2 minutos") {
             asks.push(Command::Receive {
                 pairing: self.newcomers || !known,
@@ -197,7 +249,7 @@ impl Screens {
     }
 
     /// O que aconteceu desde a última vez que a pessoa olhou.
-    fn news(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+    pub(crate) fn news(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
         let mut closed = false;
         if let Some(outcome) = &view.outcome {
             let tone = match outcome.is_expected() {
@@ -243,8 +295,7 @@ impl Screens {
             parts::note(
                 ui,
                 Tone::Warning,
-                "O cofre de senhas do sistema não está disponível. O que for pareado agora se perde ao fechar \
-                 o programa.",
+                "Esta instalação é temporária. Os computadores salvos serão esquecidos ao fechar.",
             );
         }
     }
@@ -255,8 +306,16 @@ fn visible(ui: &mut Ui, view: &Snapshot, receiving: &Receiving, asks: &mut Asks)
         ui,
         |ui| button(ui, Look::Plain, true, "Parar"),
         |ui| {
+            if view.code_listening {
+                ui.label(RichText::new("Recebendo por código").strong());
+                weak(ui, "Seu nome não é anunciado na rede.");
+                return;
+            }
             ui.label(RichText::new(format!("Visível como {}", view.me.nickname)).strong());
-            weak(ui, format!("Fecha em {}", text::left(receiving.until)));
+            match receiving.until {
+                Some(until) => weak(ui, format!("Fecha em {}", text::left(until))),
+                None => weak(ui, "Disponível sem prazo para computadores pareados."),
+            }
         },
     );
     if stop {

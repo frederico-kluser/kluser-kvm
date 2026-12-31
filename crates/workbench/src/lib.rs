@@ -161,6 +161,12 @@ impl Computer {
         Self::with(name, Identity::ephemeral(), &[], Limits::default())
     }
 
+    /// Simula um cofre disponível sem ler ou gravar as credenciais da máquina.
+    pub fn with_vault(name: &str, vault: &kkvm_identity::MemoryVault) -> (Self, Config) {
+        let me = Identity::load_or_create(vault).expect("cofre da bancada");
+        Self::with(name, me, &[], Limits::default())
+    }
+
     fn with(
         name: &str,
         identity: Identity,

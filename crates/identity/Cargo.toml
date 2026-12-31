@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# Guarda a chave no cofre do sistema. Sem isto, só há cofre em memória e identidade efêmera.
+# Suporte opcional ao cofre nativo para o ensaio isolado.
 os-vault = ["dep:keyring", "dep:keyring-core"]
 
 [dependencies]

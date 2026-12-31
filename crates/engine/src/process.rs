@@ -116,6 +116,7 @@ impl Drop for Reap {
 /// Conversa com um processo. Soltar fecha a entrada dele, e ele termina devolvendo tudo.
 pub(crate) struct Worker {
     orders: SyncSender<Order>,
+    stopping: bool,
     events: EventPipe,
     kill: Box<dyn FnMut() + Send>,
 }
@@ -140,13 +141,20 @@ impl Worker {
         });
         Ok(Self {
             orders: sender,
+            stopping: false,
             events,
             kill,
         })
     }
 
-    /// Pede algo. Devolve falso se o processo não está lendo.
-    pub fn send(&self, order: Order) -> bool {
+    /// Depois de Stop, só resta ler o diário de solturas e o fim do processo.
+    /// Um pacote atrasado não pode provocar o encerramento forçado por encontrar
+    /// a entrada já fechada enquanto essas confirmações ainda estão a caminho.
+    pub fn send(&mut self, order: Order) -> bool {
+        if self.stopping {
+            return true;
+        }
+        self.stopping = matches!(order, Order::Stop(_));
         self.orders.try_send(order).is_ok()
     }
 
@@ -246,6 +254,38 @@ impl EventPipe {
 mod tests {
     use super::*;
     use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn parar_e_a_ultima_ordem_mesmo_com_a_soltura_a_caminho() {
+        use kkvm_ipc::Bytes;
+        use kkvm_platform::{Held, KeyUsage};
+        use kkvm_wire::{Lane, StopReason};
+
+        let (orders, queue) = sync_channel(2);
+        let (events, mut output) = EventPipe::open().unwrap();
+        let mut worker = Worker {
+            orders,
+            stopping: false,
+            events,
+            kill: Box::new(|| panic!("o processo ainda está confirmando a soltura")),
+        };
+        let shift = Held::Key(KeyUsage::keyboard(0xe1));
+        let stop = Order::Stop(StopReason::Revoked);
+        assert!(worker.send(stop.clone()));
+        assert_eq!(queue.try_recv().unwrap(), stop);
+        let late = || Order::Packet(Lane::Input, Bytes(vec![1]));
+        assert!(worker.send(late()));
+        assert!(queue.try_recv().is_err());
+        drop(queue);
+        if !worker.send(late()) {
+            worker.kill();
+        }
+        let released = Event::Holding(shift, false);
+        output.write_all(&frame(&released)).unwrap();
+        drop(output);
+        assert_eq!(worker.next().await, Some(released));
+        assert_eq!(worker.next().await, None);
+    }
 
     #[test]
     fn o_processo_que_nao_sai_sozinho_e_recolhido() {

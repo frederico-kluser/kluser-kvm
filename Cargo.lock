@@ -2911,10 +2911,13 @@ dependencies = [
  "kkvm-media-macos",
  "kkvm-media-windows",
  "kkvm-pairing",
+ "kkvm-platform",
  "kkvm-ui",
+ "rustix 1.1.7",
  "tempfile",
  "windows-sys 0.101.0",
  "winit",
+ "zeroize",
 ]
 
 [[package]]

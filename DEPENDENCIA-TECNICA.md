@@ -2,11 +2,17 @@
 
 A prioridade do [roadmap](ROADMAP.md) é controlar um computador pelo outro
 no mesmo Wi-Fi. A [prova com eventos sintéticos](reports/lan-dupla.md)
-confirmou a comunicação nos dois sentidos. A captura do teclado, a aplicação na
-janela de destino e a apresentação em monitor real exigem os ensaios abaixo.
+confirmou a comunicação nos dois sentidos. Um movimento chegou à janela real
+no Mac com o agente iniciado por SSH. A captura do teclado e a apresentação
+em monitor real exigem os ensaios abaixo.
 
 ## Controle no mesmo Wi-Fi
 
+- [ ] **Permissões do aplicativo no Mac.** Teste duas compilações sucessivas
+  com a mesma identidade de assinatura. Confira os pedidos na primeira abertura
+  pelo Finder, os estados ao voltar dos Ajustes e após reabrir o aplicativo,
+  a atualização sem perda das permissões e a revogação. A assinatura ad hoc
+  da versão de teste mudou e a autorização antiga deixou de corresponder à janela.
 - [ ] **N08 · macOS e Linux nos dois sentidos.** Reserve duas máquinas com
   as telas à vista em uma rede de ensaio sem acesso à internet. Use sessões
   curtas com a [janela de ensaio](apps/lab-window) em foco. Siga o
@@ -25,6 +31,12 @@ janela de destino e a apresentação em monitor real exigem os ensaios abaixo.
 
 ## Vídeo e desempenho
 
+- [ ] **Monitor principal no macOS.** Em bancada autorizada, abra a janela de
+  ensaio no monitor, confirme a primeira visualização por código e salve a
+  permissão. Reabra os aplicativos e use **Ver tela**. Confira a indicação local
+  de compartilhamento, a interrupção ao trocar o monitor principal, a revogação
+  e a nova recusa sem entrada real. Repita no Windows a validação de
+  persistência da instalação com a proteção de dados da conta.
 - [ ] **V06 e Q04 · dois monitores físicos.** Repita a sessão local com
   [imagem](docs/video.md). Teste a recusa e, em novo pedido, escolha o monitor
   de ensaio. Confira ponteiro, escala, perda da fonte e fim do compartilhamento

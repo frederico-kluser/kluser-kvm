@@ -15,6 +15,8 @@ cenário de laboratório, consulte a [compatibilidade](compatibilidade.md) e o
 | Posições de teclas | Comparação com tabelas dos sistemas | [Mapa](../crates/input-map/tests) e [leiautes](teclas.md) |
 | Lançamento do agente e diagnóstico pelo aplicativo | Programas nativos nos runners | [Testes do agente instalado](../apps/agent/tests) e [CI](../.github/workflows/ci.yml) |
 | Entrada do macOS | Runner macOS 26.7.3, dispositivos simulados | [Captura e aplicação](../reports/macos-entrada.md) |
+| Ponteiro no macOS 27.2 | Origem Linux sintética e agente instalado em sessão SSH. Um evento entregue à janela real no Mac pelo Wi-Fi | [Ensaio separado](../reports/lan-dupla.md#movimento-do-ponteiro-no-mac) |
+| Pedidos e estados das permissões no Mac | Marcador de primeira abertura em disco e atualização de estados simulados. A janela aberta pelo Finder ainda precisa de validação com uma assinatura estável | [Permissões](permissoes.md#macos) e [teste de interface](../crates/ui/tests/telas/desenho.rs) |
 | Entrada do Windows | Windows Server 2025, teclado e mouse simulados | [Captura e aplicação](../reports/windows-entrada.md) |
 | Entrada do Linux | Xvfb, KDE Plasma e GNOME 50.1 sem tela e dublês de portais | [X11](../reports/x11.md) e [Wayland](../reports/wayland.md) |
 | Continuidade da sessão após três minutos de repouso | macOS 27.2 arm64, quatro processos em loopback, 1.000 movimentos sintéticos seguidos da saída por F8 | [Ensaio de repouso](../tests/e2e/lan-sim/tests/sessoes/custo.rs) |
@@ -30,6 +32,8 @@ sua nova permissão, a suspensão e a troca física de monitores. Os
 | Parte | Onde foi exercitada | Evidência |
 |---|---|---|
 | Identidade, número de segurança, pareamento e envelopes assinados | Testes de protocolo, duas interfaces em memória e duas janelas instaladas no Xvfb | [Identidade](../crates/identity/tests), [pareamento](../crates/pairing/tests), [sinalização](../crates/signaling-protocol/tests), [telas](../crates/ui/tests) |
+| Código e atalho salvo | Linux e macOS no Wi-Fi, janelas simuladas, três visualizações da fonte sintética e nova recusa após revogar | [Ensaio por código](../reports/lan-dupla.md#acesso-por-código-e-computador-salvo) |
+| Visualização com entrada negada nos dois computadores | Motor em loopback sem injetor, com monitor e permissões simulados | [Permissões separadas](../crates/engine/tests/motor/visualizar.rs) |
 | Gravar, reabrir, substituir e apagar uma identidade de ensaio | Cofres nativos em runners descartáveis de [Linux](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376819894), [macOS](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820273) e [Windows](https://github.com/frederico-kluser/kluser-kvm/actions/runs/52186759596/job/161376820278) | [Programa de ensaio](../crates/identity/examples/cofre.rs) e [execução isolada](../ci/cofre.sh) |
 | Descoberta e negociação sem sinalizador | Duas séries de 30 tentativas em redes isoladas | [Descoberta](../reports/descoberta.md) |
 | Descoberta e controle nos dois sentidos entre Linux e macOS | Duas máquinas pelo Wi-Fi e ponte com Linux virtual sem rota externa. 30 de 30 buscas em até 3 s em cada rede. 100.014 transições no Wi-Fi com entrada e imagem sintéticas | [Prova local](../reports/lan-dupla.md) |
@@ -58,6 +62,11 @@ em loopback não demonstra latência nem alcance na internet pública.
 | Redução e retomada da qualidade, prioridade da entrada | Filas com vazão controlada e relógio virtual | [Congestionamento](../reports/congestionamento.md) |
 | Latência, consumo e duração | Simulações e VM, da geração de uma cena à decodificação e à leitura do visor virtual | [Entrada](../reports/benchmark-input.md), [vídeo](../reports/benchmark-video.md), [método](medicao.md) |
 | Compilação e empacotamento | Instalação, diagnóstico, abertura e remoção do MSI no Windows Server 2025, do PKG no macOS 26 e do DEB no Ubuntu 26.04 | [Compilação](build.md), [instalação](../reports/instalacao-final.md), [avisos](../packaging/README.md) |
+
+A autorização permanente do monitor principal no macOS ainda não foi confirmada
+com uma captura física. Também falta validar a nova instalação no Windows e a
+atualização de um perfil anterior com dados reais. A prova dos cofres nativos
+na tabela de identidade corresponde ao programa de ensaio opcional.
 
 Faltam a janela em monitores reais, a escolha assistida da fonte nos três sistemas,
 os testes de aceleradores e energia e a medida calibrada da captura até a

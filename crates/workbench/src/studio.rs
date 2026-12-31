@@ -169,6 +169,29 @@ impl Projector {
 }
 
 impl Studio for Projector {
+    fn supports_direct_display(&self) -> bool {
+        true
+    }
+
+    fn primary_display(&self, _: bool) -> Result<[u8; 16], End> {
+        Ok([1; 16])
+    }
+
+    fn share_display(&self, format: Format, outlet: Outlet, display: [u8; 16]) -> Closer {
+        if self.primary_display(false) != Ok(display) {
+            outlet.end(End::SourceGone);
+            return Closer::new(|| ());
+        }
+        let closer = self.share(format, outlet);
+        self.choose(Some(Area {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }));
+        closer
+    }
+
     fn encodes(&self) -> Vec<Format> {
         self.0.lock().encodes.clone()
     }

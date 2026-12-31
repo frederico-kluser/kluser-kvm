@@ -25,14 +25,14 @@ pub(crate) struct Palette {
 }
 
 const DARK: Palette = Palette {
-    back: Color32::from_rgb(0x14, 0x18, 0x1D),
-    card: Color32::from_rgb(0x1E, 0x24, 0x2B),
+    back: Color32::from_rgb(0x11, 0x15, 0x1C),
+    card: Color32::from_rgb(0x1B, 0x21, 0x2A),
     raised: Color32::from_rgb(0x2A, 0x32, 0x3B),
     line: Color32::from_rgb(0x33, 0x3D, 0x48),
     edge: Color32::from_rgb(0x6B, 0x7B, 0x8B),
     text: Color32::from_rgb(0xE8, 0xED, 0xF2),
     weak: Color32::from_rgb(0xA3, 0xB0, 0xBD),
-    accent: Color32::from_rgb(0x4C, 0xC2, 0xB0),
+    accent: Color32::from_rgb(0x73, 0xD4, 0xC5),
     on_accent: Color32::from_rgb(0x06, 0x21, 0x1D),
     danger: Color32::from_rgb(0xC9, 0x3A, 0x32),
     on_danger: Color32::WHITE,
@@ -41,14 +41,14 @@ const DARK: Palette = Palette {
 };
 
 const LIGHT: Palette = Palette {
-    back: Color32::from_rgb(0xF4, 0xF6, 0xF8),
+    back: Color32::from_rgb(0xF5, 0xF7, 0xFA),
     card: Color32::WHITE,
     raised: Color32::from_rgb(0xE6, 0xEB, 0xF0),
     line: Color32::from_rgb(0xD3, 0xDA, 0xE2),
     edge: Color32::from_rgb(0x7A, 0x88, 0x96),
     text: Color32::from_rgb(0x17, 0x20, 0x2A),
     weak: Color32::from_rgb(0x54, 0x62, 0x70),
-    accent: Color32::from_rgb(0x0B, 0x73, 0x66),
+    accent: Color32::from_rgb(0x00, 0x6B, 0x60),
     on_accent: Color32::WHITE,
     danger: Color32::from_rgb(0xB9, 0x2B, 0x27),
     on_danger: Color32::WHITE,

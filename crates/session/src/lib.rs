@@ -480,7 +480,8 @@ impl Machine {
                     lease,
                 },
             ) if e == epoch => {
-                if !grants.input {
+                // Somente a LAN admite uma sessão exclusiva de imagem.
+                if !grants.input && (!grants.video || lease.is_some()) {
                     return self.leave(now, Cause::Refused);
                 }
                 session.grants = grants;
@@ -497,13 +498,16 @@ impl Machine {
             (State::Ready, Event::TransportUp { epoch: e }) if e == epoch => {
                 session.transport_up = true;
             }
-            (State::Ready, Event::ExitProven { epoch: e }) if e == epoch => {
+            (State::Ready, Event::ExitProven { epoch: e })
+                if e == epoch && session.grants.input =>
+            {
                 session.exit_proven = true;
             }
             // Sem transporte autenticado ou sem saída comprovada, o pedido não tem efeito.
             // O mesmo vale para um ponteiro sobre uma imagem que não existe.
             (State::Ready, Event::Arm { over_image })
-                if session.transport_up
+                if session.grants.input
+                    && session.transport_up
                     && session.exit_proven
                     && (!over_image || session.video == Video::On) =>
             {
@@ -535,7 +539,20 @@ impl Machine {
             (State::Ready | State::Armed | State::Active, Event::VideoStarted { epoch: e })
                 if e == epoch && session.video == Video::Off =>
             {
-                session.video = Video::On
+                session.video = Video::On;
+                // A imagem na LAN já é um uso da sessão. Não obrigue a
+                // pessoa a ativar o teclado para continuar vendo a tela.
+                if state == State::Ready && session.transport_up && session.lease.is_none() {
+                    deadline = None;
+                }
+            }
+            // Sem entrada, o fim do vídeo encerra a sessão, inclusive quando
+            // a fonte falha antes do primeiro quadro.
+            (
+                State::Ready,
+                Event::VideoStopped { epoch: e, .. } | Event::VideoFailed { epoch: e },
+            ) if e == epoch && !session.grants.input => {
+                return self.leave(now, Cause::VideoLost);
             }
             (_, Event::VideoStopped { epoch: e, revoked }) if e == epoch => {
                 let was_on = session.video == Video::On;
@@ -544,6 +561,9 @@ impl Machine {
                 }
                 if was_on {
                     effects.push(Effect::StopVideo { epoch });
+                    if state == State::Ready && deadline.is_none() {
+                        deadline = Some(now + self.limits.ready);
+                    }
                 }
                 if revoked {
                     session.grants.video = false;
@@ -557,6 +577,7 @@ impl Machine {
                 if e == epoch && session.video == Video::On =>
             {
                 session.video = Video::Off;
+                deadline.get_or_insert(now + self.limits.ready);
                 effects.push(Effect::StopVideo { epoch });
             }
             // Durante o controle, encerra: ninguém deve clicar às cegas.

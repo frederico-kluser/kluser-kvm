@@ -25,6 +25,11 @@ fn orders() -> Vec<Order> {
             generation: 7,
             key: F8,
         }),
+        Order::OpenVideo(Opening {
+            role: Role::Controller,
+            generation: 9,
+            key: F8,
+        }),
         Order::Rehearse,
         Order::Prove,
         Order::Arm(PointerMode::Absolute),

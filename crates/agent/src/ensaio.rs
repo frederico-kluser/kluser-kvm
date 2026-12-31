@@ -44,7 +44,7 @@ impl Node {
             generation: GENERATION,
             key: EXIT,
         };
-        let (core, inbox) = Core::new(desk.platform(), opening, out, seed);
+        let (core, inbox) = Core::new(Some(desk.platform()), opening, out, seed);
         Self {
             desk,
             core,
@@ -561,7 +561,7 @@ fn permissao_recusada_em_b_termina_antes_de_comecar() {
         generation: GENERATION,
         key: EXIT,
     };
-    let (core, inbox) = Core::new(desk.platform(), opening, out, 1);
+    let (core, inbox) = Core::new(Some(desk.platform()), opening, out, 1);
     pair.b = Node {
         desk,
         core,
@@ -594,6 +594,49 @@ fn parar_antes_de_comecar_nao_deixa_captura() {
         [down(EXIT), up(EXIT)],
         "tudo volta a passar"
     );
+}
+
+#[test]
+fn so_imagem_recusa_ativacao_mesmo_apos_ordens_de_controle() {
+    for role in [Role::Controller, Role::Receiver] {
+        let opening = Opening {
+            role,
+            generation: GENERATION,
+            key: EXIT,
+        };
+        let (out, events) = Outbox::new();
+        let (mut core, inbox) = Core::new(None, opening, out, 1);
+        let mode = PointerMode::Relative;
+        for order in [
+            Order::Rehearse,
+            Order::Prove,
+            Order::Arm(mode),
+            Order::Admit,
+        ] {
+            inbox.put(Input::Order(order));
+        }
+        let packet = Packet {
+            generation: GENERATION,
+            seq: 1,
+            body: Body::Activate { mode },
+        };
+        let bytes = packet.encode().expect("pacote").to_vec();
+        inbox.put(Input::Order(Order::Packet(Lane::Input, Bytes(bytes))));
+        core.turn(Duration::ZERO, || MS);
+        assert!(core.side.done());
+        let mut refused = false;
+        for event in events.try_iter() {
+            match event {
+                Event::Prepared(_) | Event::Packet(..) => {}
+                Event::Ended(end) => {
+                    assert_eq!(end.reason, StopReason::Protocol);
+                    refused = true;
+                }
+                other => panic!("evento inesperado em sessão só de imagem: {other:?}"),
+            }
+        }
+        assert!(refused);
+    }
 }
 
 #[test]

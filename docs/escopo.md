@@ -9,12 +9,15 @@ uma sessão e podem se inverter na próxima.
 |---|---|
 | Sem retorno de imagem | A pessoa vê a tela de B diretamente, porque os computadores estão lado a lado. A manda teclado e mouse. |
 | Com retorno de imagem | A tela de B aparece em uma janela em A. O ponteiro usa posição absoluta quando B confirma a geometria do monitor. Sem essa confirmação, o movimento é relativo. |
-| Rede local | Os dois se encontram pela rede escolhida ou por endereço. Nada usa a internet. |
+| Somente imagem | A vê o monitor autorizado por B na rede local, sem abrir teclado ou mouse. |
+| Rede local | O código localiza B. Um par salvo pode voltar por **Ver tela**. A busca por nome e a entrada por endereço ficam em **Mais opções**. |
 | Pela internet | Um sinalizador entrega mensagens assinadas. A conexão é direta quando possível e por relay quando preciso. |
 | Papéis invertidos | A sessão atual termina, e B convida A. São duas sessões, com duas decisões. |
 
-Fora do escopo da versão 1: áudio, área de transferência, arquivos, gravação, acesso sem alguém em B,
-mais de dois computadores e entrada antes do login.
+O acesso direto vale só para um par que B autorizou, com a janela aberta, e pode ser
+revogado. A pessoa em A decide quando abrir cada sessão. A versão 1 exclui áudio,
+sincronização da área de transferência, arquivos, gravação, sessões simultâneas e
+entrada antes do login.
 
 ## Exclusividade
 
@@ -31,7 +34,7 @@ O diagnóstico mostra qual caso vale no computador em uso, antes de iniciar.
 
 ## Tecla de saída
 
-F8 por padrão, configurável. Ela é ensaiada antes de cada sessão: sem o ensaio, o controle não começa.
+F8 por padrão, configurável. O controle depende de ensaiar a tecla a cada sessão. Ver a tela dispensa o ensaio.
 Ela encerra o controle em A sem depender da rede nem de B. No teclado de B, a tecla de saída dele também encerra.
 
 ## Exceções

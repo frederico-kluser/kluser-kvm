@@ -15,14 +15,16 @@ use crate::Failure;
 use crate::tasks::Task;
 use crate::view::{Computer, Receiving, Standing};
 
-/// Recepção aberta: porta e anúncio, por tempo limitado.
+/// A recepção pode ser temporária, renovada para pares ou silenciosa por código.
 pub(crate) struct Reception {
     host: Host,
     interface: Interface,
     admission: Admission,
     announcement: Option<Announcement>,
     pub pairing: bool,
-    pub until: Instant,
+    persistent: bool,
+    /// Prazo para fechar ou renovar o anúncio. A escuta por código não tem anúncio nem prazo.
+    pub due: Option<Instant>,
 }
 
 impl Reception {
@@ -42,25 +44,52 @@ impl Reception {
             admission,
             announcement: None,
             pairing: false,
-            until: Instant::now() + LIFETIME,
+            persistent: false,
+            due: Some(Instant::now() + LIFETIME),
         })
     }
 
     /// Recomeça o prazo.
-    pub fn renew(&mut self, pairing: bool) {
+    pub fn renew(&mut self, pairing: bool, persistent: bool) {
         self.admission.set_pairing(pairing);
         self.pairing = pairing;
-        self.until = Instant::now() + LIFETIME;
+        self.persistent = persistent;
+        self.due = Some(Instant::now() + LIFETIME);
+    }
+
+    /// Mantém a porta, mas retira qualquer anúncio de uma recepção anterior.
+    pub fn listen_by_code(&mut self) {
+        self.announcement = None;
+        self.admission.set_pairing(true);
+        self.pairing = true;
+        self.persistent = false;
+        self.due = None;
+    }
+
+    pub fn by_code(&self) -> bool {
+        self.due.is_none()
     }
 
     /// Continua valendo só para quem já foi pareado.
     pub fn close_to_strangers(&mut self) {
+        if self.by_code() {
+            return;
+        }
         self.admission.set_pairing(false);
         self.pairing = false;
     }
 
     /// Anuncia, no lugar do anúncio anterior.
     pub fn announce(&mut self, nickname: &str) -> Result<(), Failure> {
+        // Renomear ou terminar um pareamento também chama este método.
+        if self.by_code() {
+            return Ok(());
+        }
+        // Cada anúncio encerra por conta própria. Renove antes disso, sem trocar a porta
+        // nem prorrogar o prazo de entrada de um desconhecido.
+        if self.persistent && !self.pairing {
+            self.due = Some(Instant::now() + LIFETIME * 3 / 4);
+        }
         self.announcement = None;
         let port = self.host.addresses()[0].port();
         let announcement = Announcement::start(&self.interface, nickname, port, self.pairing)?;
@@ -83,7 +112,7 @@ impl Reception {
         Receiving {
             addresses: self.addresses().to_vec(),
             pairing: self.pairing,
-            until: self.until,
+            until: self.due.filter(|_| self.pairing || !self.persistent),
         }
     }
 

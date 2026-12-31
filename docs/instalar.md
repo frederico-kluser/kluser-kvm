@@ -51,6 +51,13 @@ Abra o PKG local. O destino é `/Applications/Kluser KVM.app`. A assinatura
 ad hoc serve à verificação local do bundle. O pacote ainda depende de assinatura
 de distribuição e notarização para uma entrega pública.
 
+Para compilações locais sucessivas, quem gera o pacote pode definir
+`KKVM_MAC_SIGN_IDENTITY` com uma identidade de assinatura de código válida
+para o aplicativo. O instalador usa a mesma identidade no agente e na janela.
+Sem essa variável, a assinatura ad hoc muda quando o binário muda e o macOS
+pode exigir [nova autorização](permissoes.md#macos). O uso de assinatura estável
+em atualizações ainda precisa de validação.
+
 ```sh
 app='/Applications/Kluser KVM.app'
 codesign --verify --deep --strict "$app"
@@ -88,7 +95,7 @@ explicam a origem do ícone e dos textos. O verificador procura também os créd
 das quatro fontes embutidas.
 
 A remoção dos programas é separada da revogação de pares, das permissões do
-sistema e da identidade guardada no cofre do usuário. Encerre as sessões e
+sistema e da [identidade local](adr/identidade.md) na pasta de dados. Encerre as sessões e
 desfaça os pares desejados antes de remover o aplicativo.
 
 ## Ensaio automático
@@ -110,7 +117,7 @@ entra por HTTPS e confere outra sessão direta com imagem. O sinalizador roda
 na rede isolada, com um formulário que aceita códigos de uso único simulados.
 Outra sessão usa o coturn privado e `nftables` para bloquear a rota direta.
 O controle opera sobre as janelas de ensaio. Os barramentos, a autoridade
-certificadora, os diretórios pessoais e os cofres são temporários. A montagem sem `--testar`
+certificadora, os diretórios pessoais e os dados de instalação são temporários. A montagem sem `--testar`
 dispensa a criação dessas redes e não requer privilégios de instalação.
 
 Os [resultados de instalação](../reports/instalacao-final.md) separam a verificação

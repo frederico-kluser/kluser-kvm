@@ -72,7 +72,11 @@ pub fn serve(
                 break;
             }
             Order::Open(opening) => {
-                session(platform, opening, orders, &out, abort);
+                session(Some(platform), opening, orders, &out, abort);
+                break;
+            }
+            Order::OpenVideo(opening) => {
+                session(None, opening, orders, &out, abort);
                 break;
             }
             // Só fazem sentido em uma sessão.
@@ -146,7 +150,7 @@ fn release(
 }
 
 fn session(
-    platform: Box<dyn Platform>,
+    platform: Option<Box<dyn Platform>>,
     opening: Opening,
     orders: Orders<impl Read + Send + 'static>,
     out: &Outbox,
@@ -226,20 +230,24 @@ struct Core {
 }
 
 impl Core {
-    fn new(platform: Box<dyn Platform>, opening: Opening, out: Outbox, seed: u64) -> (Self, Inbox) {
+    fn new(
+        platform: Option<Box<dyn Platform>>,
+        opening: Opening,
+        out: Outbox,
+        seed: u64,
+    ) -> (Self, Inbox) {
         let (gate, reader) = Gate::new(opening.key);
         let (inbox, inputs) = Inbox::new(Arc::clone(&gate));
-        let side: Box<dyn Side> = match opening.role {
-            Role::Controller => Box::new(control::Control::new(
-                opening,
-                gate,
-                devices::Devices::start(platform, inbox.clone()),
-                seed,
-            )),
-            Role::Receiver => Box::new(receive::Receive::new(
+        let devices = platform.map(|p| devices::Devices::start(p, inbox.clone()));
+        let side: Box<dyn Side> = match (opening.role, devices) {
+            (Role::Controller, Some(devices)) => {
+                Box::new(control::Control::new(opening, gate, devices, seed))
+            }
+            // Sem entrada, ambos os lados só precisam da conversa passiva.
+            (_, devices) => Box::new(receive::Receive::new(
                 opening,
                 inbox.clone(),
-                devices::Devices::start(platform, inbox.clone()),
+                devices,
                 seed,
                 &out,
             )),

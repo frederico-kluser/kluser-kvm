@@ -26,8 +26,20 @@ pub struct Snapshot {
     pub searching: bool,
     /// Conexão com o sinalizador. Ausente ao iniciar.
     pub online: Option<crate::OnlineView>,
+    /// A pessoa pausou o recebimento por código.
+    pub code_paused: bool,
+    /// A janela está recebendo pedidos pelo código local.
+    pub code_listening: bool,
     /// Recepção aberta.
     pub receiving: Option<Receiving>,
+    /// Preferência por ficar disponível aos pares, mesmo quando a recepção está suspensa.
+    pub trusted_reception: bool,
+    /// Autorizações desta instalação, sem expor identificadores de monitores.
+    pub direct_access: Vec<(PeerId, Grants)>,
+    /// Par para o qual o sistema está consultando a permissão de imagem.
+    pub pending_display: Option<PeerId>,
+    /// Se o sistema permite escolher um monitor para acesso direto.
+    pub can_save_display: bool,
     /// Computadores conhecidos e vistos.
     pub computers: Vec<Computer>,
     /// Pareamento em andamento.
@@ -74,15 +86,15 @@ impl std::fmt::Debug for Me {
     }
 }
 
-/// Recepção aberta, com prazo.
+/// Recepção aberta na rede local.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receiving {
     /// Endereços em que este computador atende.
     pub addresses: Vec<SocketAddr>,
     /// Se aceita computadores novos.
     pub pairing: bool,
-    /// Quando fecha sozinha.
-    pub until: Instant,
+    /// Fim da janela temporária. Sem prazo, só os pares conhecidos são admitidos.
+    pub until: Option<Instant>,
 }
 
 /// Situação de um computador na lista.

@@ -109,6 +109,8 @@ export KKVM_BIN_REMOTO=/opt/kluser-kvm/target/debug
 cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::controle_nos_dois_sentidos --nocapture
 cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::trinta_descobertas --nocapture
 cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::cem_mil_transicoes --nocapture
+cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::codigo_local --nocapture
+cargo test --locked -p kkvm-lan-sim --test sessoes -- --ignored --exact rede::acesso_direto --nocapture
 ```
 
 Substitua os exemplos pelos nomes das interfaces, pelo alias SSH e pelo
@@ -117,6 +119,9 @@ e caminhos sem espaços. Confira que cada comando executou **um teste**.
 O primeiro usa a busca por endereço. O segundo alterna 30 descobertas mDNS
 e exige pelo menos 29 em até 3 s. O terceiro exige multicast e leva vários
 minutos. Cada sessão confere as transições em ordem e a soltura no destino.
+O quarto parte da tela inicial e testa uma visualização por código, uma pelo atalho
+salvo e outra pelo mesmo código. O quinto espera 125 segundos entre duas sessões
+descobertas por mDNS. Ambos revogam a autorização e verificam a recusa seguinte.
 Uma falha na descoberta com a conexão por endereço funcionando indica que
 vale conferir o multicast no ponto de acesso.
 

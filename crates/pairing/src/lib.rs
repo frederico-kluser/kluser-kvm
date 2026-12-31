@@ -9,7 +9,7 @@
 
 mod store;
 
-pub use store::{Peer, StoreError, TrustStore, replace_file};
+pub use store::{LanGrant, Peer, StoreError, TrustStore, replace_file};
 
 use std::net::SocketAddr;
 use std::time::Duration;

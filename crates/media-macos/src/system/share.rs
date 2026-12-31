@@ -16,7 +16,7 @@ use objc2_screen_capture_kit::{
 use super::capture::{self, Capture};
 use super::encoder::Encoder;
 use super::image::Image;
-use super::{picker, screens, spawn};
+use super::{direct, picker, screens, spawn};
 use crate::flow::{self, Form, News, Stage};
 use crate::place::Place;
 use crate::slot::Slot;
@@ -37,6 +37,8 @@ pub(super) struct Session {
     slot: Slot<News<Image>>,
     over: AtomicBool,
     capture: Mutex<Option<Capture>>,
+    /// Presente só quando o par recebeu acesso a um monitor específico.
+    display: Option<[u8; 16]>,
 }
 
 define_class!(
@@ -89,8 +91,13 @@ define_class!(
 
 impl Listener {
     pub(super) fn new(outlet: Outlet) -> Retained<Self> {
+        Self::for_display(outlet, None)
+    }
+
+    pub(super) fn for_display(outlet: Outlet, display: Option<[u8; 16]>) -> Retained<Self> {
         let this = Self::alloc().set_ivars(Session {
             outlet,
+            display,
             slot: Slot::new(),
             over: AtomicBool::new(false),
             capture: Mutex::new(None),
@@ -158,8 +165,16 @@ impl Stage for Listener {
         }
     }
 
-    fn locate(&self, place: Place) -> Option<Area> {
-        screens::locate(place)
+    fn locate(&self, place: Place) -> Result<Option<Area>, End> {
+        let Some(display) = self.ivars().display else {
+            return Ok(screens::locate(place));
+        };
+        // Também vale para os quadros repetidos quando a imagem está parada.
+        if direct::matches(display, place) {
+            Ok(Some(place.area()))
+        } else {
+            Err(End::SourceGone)
+        }
     }
 
     fn open(&self, size: (u32, u32), quality: Quality) -> Option<Encoder> {
