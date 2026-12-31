@@ -25,10 +25,19 @@ fn trials() -> usize {
     std::env::var("KKVM_AMOSTRAS").map_or(100, |n| n.parse::<usize>().unwrap().clamp(1, 1000))
 }
 
-fn fail(a: &Side, b: &Side, stop: Stop, station: Option<&turn::Station>) -> Duration {
+struct Times {
+    decision: Option<Duration>,
+    released: Duration,
+    clean: Duration,
+}
+
+fn fail(a: &Side, b: &Side, stop: Stop, station: Option<&turn::Station>) -> Times {
     // Quando o auxiliar de B trava, é outro processo que precisa soltar esta tecla.
     a.desk.hold(Held::Key(SHIFT), Phase::Down);
     b.wait_seen(&[press(SHIFT)]);
+    assert!(a.desk.released_at().is_none());
+    let (x, y) = a.desk.cursor();
+    let mut decision = None;
     let start = Instant::now();
     match stop {
         Stop::Interface => a.awake.store(false, Ordering::Relaxed),
@@ -37,10 +46,17 @@ fn fail(a: &Side, b: &Side, stop: Stop, station: Option<&turn::Station>) -> Dura
             a.desk.motion(512, 512);
         }
         Stop::Rede => station.unwrap().freeze(),
-        Stop::Tecla => a.desk.tap(EXIT),
+        Stop::Tecla => {
+            // A descida deve devolver o movimento mesmo antes da soltura de F8.
+            a.desk.hold(Held::Key(EXIT), Phase::Down);
+            decision = Some(start.elapsed());
+            a.desk.motion(256, 0);
+            assert_eq!(a.desk.cursor(), (x + 256, y));
+            a.desk.hold(Held::Key(EXIT), Phase::Up);
+        }
     }
     until("limpeza de B", || b.desk.pressed().is_empty());
-    let elapsed = start.elapsed();
+    let clean = start.elapsed();
     b.wait_seen(&[release(SHIFT)]);
     a.desk.hold(Held::Key(SHIFT), Phase::Up);
     let av = a.wait("fim de A", |v| v.session.is_none() && v.outcome.is_some());
@@ -71,20 +87,36 @@ fn fail(a: &Side, b: &Side, stop: Stop, station: Option<&turn::Station>) -> Dura
         side.desk.tap(A);
         side.wait_seen(&[press(A), release(A)]);
     }
-    elapsed
+    let released = a.desk.released_at().expect("devolução da captura em A");
+    Times {
+        decision,
+        released: released.checked_duration_since(start).unwrap(),
+        clean,
+    }
 }
 
-fn report(stop: Stop, mut samples: Vec<Duration>) {
-    samples.sort();
+fn summarize(stop: Stop, what: &str, mut samples: Vec<Duration>, limit_ms: u32) {
+    samples.sort_unstable();
     let n = samples.len();
     let percentile = |p: usize| samples[(p * n).div_ceil(100) - 1].as_micros();
-    let late = samples.iter().filter(|&&d| d > 750 * MS).count();
+    let late = samples.iter().filter(|&&d| d > limit_ms * MS).count();
     println!(
-        "{stop:?}, tentativas {n}, limpezas acima de 750 ms {late}, p50 {} µs, p95 {} µs, p99 {} µs",
+        "{stop:?}, {what}, tentativas {n}, acima de {limit_ms} ms {late}, p50 {} µs, p95 {} µs, p99 {} µs",
         percentile(50),
         percentile(95),
         percentile(99)
     );
+}
+
+fn report(stop: Stop, samples: &[Times]) {
+    if matches!(stop, Stop::Tecla) {
+        let times = samples.iter().map(|s| s.decision.unwrap()).collect();
+        summarize(stop, "descida de F8 em A", times, 50);
+    }
+    let releases = samples.iter().map(|s| s.released).collect();
+    summarize(stop, "devolução da captura em A", releases, 500);
+    let clean = samples.iter().map(|s| s.clean).collect();
+    summarize(stop, "limpeza de B", clean, 750);
 }
 
 fn local(stop: Stop) {
@@ -93,7 +125,7 @@ fn local(stop: Stop) {
         let [a, b] = controlling();
         samples.push(fail(&a, &b, stop, None));
     }
-    report(stop, samples);
+    report(stop, &samples);
 }
 
 #[test]
@@ -133,5 +165,5 @@ async fn corte_do_relay() {
         begin(&lab.a, &lab.b);
         samples.push(fail(&lab.a, &lab.b, Stop::Rede, Some(&station)));
     }
-    report(Stop::Rede, samples);
+    report(Stop::Rede, &samples);
 }

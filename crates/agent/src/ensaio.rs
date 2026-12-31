@@ -44,7 +44,7 @@ impl Node {
             generation: GENERATION,
             key: EXIT,
         };
-        let (core, inbox) = Core::new(desk.platform(), opening, out, seed);
+        let (core, inbox) = Core::new(Some(desk.platform()), opening, out, seed);
         Self {
             desk,
             core,
@@ -325,6 +325,33 @@ fn tecla_disputada_fica_com_quem_esta_na_frente_do_computador() {
 }
 
 #[test]
+fn a_captura_reserva_tempo_para_acordar_e_devolver_o_uso_local() {
+    let mut pair = Pair::relative(Conditions::default());
+    // A última prova acaba de chegar. Deixe de entregar tudo que vem de B.
+    pair.run(200 * MS);
+    let cut = pair.now;
+    let silence = Conditions {
+        loss: 1.0,
+        ..Conditions::default()
+    };
+    pair.to_a.reliable.set(silence);
+    pair.to_a.lossy.set(silence);
+
+    pair.run(450 * MS);
+    assert!(pair.a.ended().is_none());
+    assert!(pair.a.desk.released_at().is_none());
+    // Não acorde o agente a cada milissegundo. É ele que precisa pedir
+    // uma volta com antecedência, mesmo sem outro pulso a emitir.
+    let wake = pair.a.core.side.deadline(pair.now);
+    assert!(wake <= cut + 475 * MS);
+    pair.run_to(wake);
+    assert_eq!(pair.a.ended().unwrap().reason, StopReason::Timeout);
+    assert!(pair.a.desk.released_at().is_some());
+    pair.a.desk.tap(A);
+    assert_eq!(pair.a.desk.seen(), [down(A), up(A)]);
+}
+
+#[test]
 fn rede_muda_encerra_os_dois_lados_no_prazo() {
     for broken in ["ida", "volta", "ambas"] {
         let mut pair = Pair::relative(Conditions::default());
@@ -534,7 +561,7 @@ fn permissao_recusada_em_b_termina_antes_de_comecar() {
         generation: GENERATION,
         key: EXIT,
     };
-    let (core, inbox) = Core::new(desk.platform(), opening, out, 1);
+    let (core, inbox) = Core::new(Some(desk.platform()), opening, out, 1);
     pair.b = Node {
         desk,
         core,
@@ -567,6 +594,49 @@ fn parar_antes_de_comecar_nao_deixa_captura() {
         [down(EXIT), up(EXIT)],
         "tudo volta a passar"
     );
+}
+
+#[test]
+fn so_imagem_recusa_ativacao_mesmo_apos_ordens_de_controle() {
+    for role in [Role::Controller, Role::Receiver] {
+        let opening = Opening {
+            role,
+            generation: GENERATION,
+            key: EXIT,
+        };
+        let (out, events) = Outbox::new();
+        let (mut core, inbox) = Core::new(None, opening, out, 1);
+        let mode = PointerMode::Relative;
+        for order in [
+            Order::Rehearse,
+            Order::Prove,
+            Order::Arm(mode),
+            Order::Admit,
+        ] {
+            inbox.put(Input::Order(order));
+        }
+        let packet = Packet {
+            generation: GENERATION,
+            seq: 1,
+            body: Body::Activate { mode },
+        };
+        let bytes = packet.encode().expect("pacote").to_vec();
+        inbox.put(Input::Order(Order::Packet(Lane::Input, Bytes(bytes))));
+        core.turn(Duration::ZERO, || MS);
+        assert!(core.side.done());
+        let mut refused = false;
+        for event in events.try_iter() {
+            match event {
+                Event::Prepared(_) | Event::Packet(..) => {}
+                Event::Ended(end) => {
+                    assert_eq!(end.reason, StopReason::Protocol);
+                    refused = true;
+                }
+                other => panic!("evento inesperado em sessão só de imagem: {other:?}"),
+            }
+        }
+        assert!(refused);
+    }
 }
 
 #[test]

@@ -31,6 +31,7 @@ const LOST: Place = Place { y: 7.0, ..DESK };
 
 #[derive(Default)]
 struct Fake {
+    source_gone: AtomicBool,
     /// Quantos quadros ainda vão falhar.
     faults: AtomicUsize,
     forms: Mutex<Vec<Form>>,
@@ -53,8 +54,11 @@ impl Stage for Arc<Fake> {
         }
     }
 
-    fn locate(&self, place: Place) -> Option<Area> {
-        (place != LOST).then(|| place.area())
+    fn locate(&self, place: Place) -> Result<Option<Area>, End> {
+        if self.source_gone.load(Relaxed) {
+            return Err(End::SourceGone);
+        }
+        Ok((place != LOST).then(|| place.area()))
     }
 
     fn open(&self, size: (u32, u32), _: Quality) -> Option<Press> {
@@ -203,6 +207,13 @@ fn sized(image: u8, place: Place, size: (u32, u32)) -> News<u8> {
         place,
         at: Instant::now(),
     })
+}
+
+#[test]
+fn perda_da_autorizacao_encerra_mesmo_com_a_tela_parada() {
+    let (show, _) = Show::begun();
+    show.stage.source_gone.store(true, Relaxed);
+    assert_eq!(show.end(), Err(End::SourceGone));
 }
 
 #[test]

@@ -97,10 +97,16 @@ const SEEK_FOR: Duration = Duration::from_secs(1);
 const RECENT: Duration = Duration::from_millis(200);
 /// Janela do menor atraso da rede, que é o dela sem fila.
 const LONG: Duration = Duration::from_secs(60);
-/// Atraso a mais que indica uma fila.
+/// Numa rede curta, uma fila de 25 ms já custa várias idas e voltas da entrada.
+/// Reserve uma ida e volta e mais 15 ms para variação, no máximo 25 ms.
 const QUEUED: Duration = Duration::from_millis(25);
-/// Com um atraso a mais destes, o que se digita já espera atrás da imagem. Ela para na hora. Menos do que isto
-/// confundiria: quem assiste junta 50 ms de notícias em cada resposta, e uma delas pode se perder.
+const JITTER: Duration = Duration::from_millis(15);
+fn queued(delay: Duration, base: Duration) -> bool {
+    delay.saturating_sub(base) > QUEUED.min(base + JITTER)
+}
+
+/// Quem assiste junta 50 ms de notícias em cada resposta, e uma delas pode se perder.
+/// Quando há banda, não confunda uma resposta perdida com uma fila da imagem.
 const FLOODED: Duration = Duration::from_millis(120);
 /// Uma fila menor também freia se durar mais de duas respostas de quem assiste.
 const BUILDUP: Duration = Duration::from_millis(95);
@@ -236,7 +242,7 @@ impl Adaptation {
         let Some(wait) = &mut self.wait else {
             return;
         };
-        if delay.saturating_sub(base) <= QUEUED {
+        if !queued(delay, base) {
             self.release(now);
         } else if delay + NOISE < wait.least {
             (wait.least, wait.seen) = (delay, now);
@@ -345,7 +351,9 @@ impl Adaptation {
             self.wait = Some(Wait {
                 since: now,
                 bitrate: quality.bitrate,
-                least: self.last,
+                // Se foi o silêncio que acionou a freada, a última medida
+                // pode ser de antes da fila. Observe a partir da próxima.
+                least: Duration::MAX,
                 seen: now,
             });
             self.choice = Choice::Hold;
@@ -383,7 +391,10 @@ impl Adaptation {
 
     /// Bits por segundo que a imagem pode usar.
     fn room(&mut self, now: Instant) -> u32 {
-        let is_queued = self.queue(now) > QUEUED;
+        let is_queued = match (self.delay.get(now), self.base.get(now)) {
+            (Some(delay), Some(base)) => queued(delay, base),
+            _ => false,
+        };
         let was_queued = std::mem::replace(&mut self.is_queued, is_queued);
         let room = self.budget.map_or(Quality::FULL.bitrate, |b| {
             let share = part(b, SHARE);
@@ -410,8 +421,25 @@ impl Adaptation {
             .unheard
             .map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
         self.base.get(now).is_some_and(|base| {
-            self.last.max(silence) > base + FLOODED
-                || self.urgent.get(now).is_some_and(|d| d > base + BUILDUP)
+            // Se já não cabe a imagem inteira, antecipe a freada pelo que
+            // sobra do limite da fila após uma ida e volta. Um caminho
+            // longo ou sem estimativa conserva os prazos comuns.
+            let advance = if self.budget.is_some_and(|bits| bits < STEPS[0].least) {
+                QUEUED.saturating_sub(base)
+            } else {
+                Duration::ZERO
+            };
+            // Duas freadas recentes na rede curta e já estamos no último
+            // degrau. Não há como reduzir mais. Uma resposta com duas vezes
+            // a fila tolerada já é motivo para parar. Não conte o silêncio
+            // aqui, pois uma resposta a cada 50 ms é normal.
+            let at_floor = self.step == LAST && base + JITTER < QUEUED && self.cautious(now);
+            (at_floor && self.last > base + 2 * QUEUED)
+                || self.last.max(silence) > base + (FLOODED - advance)
+                || self
+                    .urgent
+                    .get(now)
+                    .is_some_and(|d| d > base + (BUILDUP - advance))
         })
     }
 
@@ -470,14 +498,6 @@ impl Adaptation {
     fn measure_from(&mut self, bits: u32) {
         self.budget = Some(bits);
         self.restart = Some(bits);
-    }
-
-    /// Quanto o teclado e o mouse esperam a mais do que esperariam sem fila na rede.
-    fn queue(&mut self, now: Instant) -> Duration {
-        let [delay, base] = [&mut self.delay, &mut self.base].map(|d| d.get(now));
-        delay
-            .unwrap_or_default()
-            .saturating_sub(base.unwrap_or_default())
     }
 
     /// Idade com que os quadros saem. Um que ainda não acabou de sair conta pelo que já demorou.

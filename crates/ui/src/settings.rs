@@ -3,13 +3,63 @@
 use egui::{ComboBox, RichText, TextEdit, Ui};
 use kkvm_engine::{Command, EXIT_KEYS, Snapshot};
 use kkvm_ipc::Capability;
-use kkvm_session::PeerId;
+use kkvm_platform::{Availability, Function};
+use kkvm_session::{Grants, PeerId};
 
 use crate::parts::{self, Look, beside, button, button_for, card, section, weak};
 use crate::text;
-use crate::{Asks, Screens, home};
+use crate::theme::palette;
+use crate::{Asks, Screens, Tab, home};
+
+fn input_status(input: Option<Availability>) -> &'static str {
+    match input {
+        Some(Availability::Granted) => "permitidos",
+        Some(Availability::Unverified) => "não verificados",
+        Some(Availability::NotRequested) => "pendentes",
+        Some(Availability::Denied) => "negados",
+        Some(Availability::Revoked) => "permissão retirada",
+        Some(Availability::Unavailable(_)) => "indisponíveis",
+        None => "conferindo…",
+    }
+}
 
 impl Screens {
+    pub(crate) fn mac_permissions(&self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+        let Some(granted) = self.screen_permission else {
+            return;
+        };
+        let input = view.abilities.as_ref().and_then(|abilities| {
+            abilities
+                .list
+                .iter()
+                .find(|cap| cap.function == Function::Receive)
+                .map(|cap| cap.availability)
+        });
+        let colors = palette(ui);
+        let screen = if granted {
+            ("Gravação de tela · permitida", colors.good)
+        } else {
+            ("Gravação de tela · pendente", colors.warning)
+        };
+        let color = match input {
+            Some(Availability::Granted) => colors.good,
+            Some(_) => colors.warning,
+            None => colors.weak,
+        };
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(screen.0).small().color(screen.1));
+                let text = format!("Teclado e mouse · {}", input_status(input));
+                ui.label(RichText::new(text).small().color(color));
+                if self.tab == Tab::Start && ui.small_button("Atualizar").clicked() {
+                    asks.push(Command::Diagnose);
+                }
+            });
+        });
+    }
+
     pub(crate) fn settings(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
         ui.heading("Ajustes");
         self.nickname(ui, view, asks);
@@ -18,12 +68,51 @@ impl Screens {
         self.peers(ui, view, asks);
 
         section(ui, "Permissões do sistema");
+        self.mac_permissions(ui, view, asks);
+        if self.screen_permission.is_some()
+            && view.abilities.as_ref().is_some_and(|abilities| {
+                abilities.list.iter().any(|cap| {
+                    cap.function == Function::Receive
+                        && matches!(
+                            cap.availability,
+                            Availability::Denied | Availability::Revoked
+                        )
+                })
+            })
+        {
+            weak(
+                ui,
+                "Já ativou o acesso antes de atualizar o app? Confira se o Mac autorizou a versão instalada. Depois clique em Conferir de novo.",
+            );
+        }
+        if self.screen_permission == Some(false) {
+            weak(
+                ui,
+                "Para permitir a imagem sem nova escolha do monitor, ative o Kluser KVM em \
+                 Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela e Áudio do \
+                 Sistema. Se o Mac pedir, reabra o aplicativo.",
+            );
+        }
         match &view.abilities {
             None => weak(ui, "Conferindo…"),
             Some(abilities) => {
                 for status in &abilities.list {
                     card(ui, |ui| {
-                        ability(ui, status, asks);
+                        if self.screen_permission.is_some()
+                            && status.function == Function::ShareScreen
+                        {
+                            ui.label(RichText::new("Seletor de monitor do macOS").strong());
+                            let state = match status.availability {
+                                Availability::Granted => {
+                                    "Pronto para escolher um monitor a cada sessão. A permissão \
+                                     de gravação de tela é separada."
+                                }
+                                other => text::availability(other),
+                            };
+                            weak(ui, state);
+                        } else {
+                            ability(ui, status, asks);
+                        }
                         for limitation in &status.limitations {
                             weak(ui, limitation.describe());
                         }
@@ -75,7 +164,7 @@ impl Screens {
         );
     }
 
-    fn peers(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
+    pub(crate) fn peers(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
         section(ui, "Computadores pareados");
         let mut any = false;
         for computer in &view.computers {
@@ -84,10 +173,76 @@ impl Screens {
             };
             any = true;
             let id = computer.short_id.as_deref().unwrap_or_default();
-            card(ui, |ui| self.peer(ui, peer, &computer.nickname, id, asks));
+            card(ui, |ui| {
+                self.peer(ui, peer, &computer.nickname, id, asks);
+                if !view.me.ephemeral
+                    && self.forgetting != Some(peer)
+                    && !self.renaming.as_ref().is_some_and(|(p, _)| *p == peer)
+                {
+                    self.access(ui, view, peer, &computer.nickname, asks);
+                }
+            });
         }
         if !any {
             weak(ui, "Nenhum ainda. O pareamento começa na aba Controlar.");
+        }
+    }
+
+    fn access(&mut self, ui: &mut Ui, view: &Snapshot, peer: PeerId, name: &str, asks: &mut Asks) {
+        let ready = self.is_settled(ui.ctx()) && view.interface.is_some();
+        if view.pending_display == Some(peer) {
+            weak(ui, "Conferindo a permissão de imagem do monitor principal…");
+            if button(ui, Look::Plain, true, "Cancelar autorização") {
+                asks.push(Command::DirectAccess(peer, None));
+            }
+            return;
+        }
+        if let Some((_, grants)) = view.direct_access.iter().find(|(id, _)| *id == peer) {
+            let scope = if !grants.input {
+                "Somente a imagem do monitor principal"
+            } else if grants.video {
+                "Teclado, mouse e imagem do monitor principal"
+            } else {
+                "Teclado e mouse"
+            };
+            let state = if view.trusted_reception {
+                "Acesso direto"
+            } else {
+                "Acesso direto pausado"
+            };
+            weak(ui, format!("{state} · {scope}"));
+            if button_for(ui, Look::Danger, true, "Revogar acesso direto", name) {
+                asks.push(Command::DirectAccess(peer, None));
+            }
+            return;
+        }
+        if let Some((_, video)) = self.authorizing.as_mut().filter(|(id, _)| *id == peer) {
+            ui.label(format!(
+                "Permitir que {name} use o teclado e o mouse sem nova confirmação na rede local?"
+            ));
+            weak(
+                ui,
+                "A autorização fica salva enquanto você quiser. A conexão funciona na rede escolhida com o aplicativo aberto.",
+            );
+            if view.can_save_display && view.can_show {
+                ui.checkbox(video, "Incluir a imagem do monitor principal");
+            }
+            let video = *video && view.can_save_display && view.can_show;
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, Look::Primary, ready, "Autorizar acesso direto") {
+                    asks.push(Command::DirectAccess(
+                        peer,
+                        Some(Grants { input: true, video }),
+                    ));
+                    self.authorizing = None;
+                }
+                if button(ui, Look::Plain, true, "Cancelar") {
+                    self.authorizing = None;
+                }
+            });
+        } else if button_for(ui, Look::Plain, ready, "Configurar acesso direto", name) {
+            self.authorizing = Some((peer, false));
+            self.calm = Some(std::time::Instant::now() + crate::SETTLE);
         }
     }
 

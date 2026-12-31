@@ -303,7 +303,8 @@ impl Core {
         else {
             return;
         };
-        if invited.peer() != peer || invited.session() != id {
+        // A modalidade só de imagem é exclusiva da rede local.
+        if invited.peer() != peer || invited.session() != id || !invited.wants().input {
             return;
         }
         let reach = match invited.route() {

@@ -1,8 +1,8 @@
 //! Identidade de uma instalação.
 //!
 //! Cada instalação tem um par Ed25519. A chave pública, de 32 bytes, é a identidade: não há nome,
-//! conta ou certificado que valha por ela. A privada fica no cofre do sistema e nunca aparece em
-//! arquivo, registro ou mensagem. A decisão está em `docs/adr/identidade.md`.
+//! conta ou certificado que valha por ela. Cada cliente define onde guardar a semente privada
+//! por meio de [`Vault`]. Ela nunca aparece em registros ou mensagens.
 
 #![forbid(unsafe_code)]
 

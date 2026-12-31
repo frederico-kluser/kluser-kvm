@@ -56,8 +56,9 @@ pub(crate) trait Stage {
     /// Muda as próximas imagens. Repetir o que já vale não faz nada.
     fn request(&self, form: Form);
 
-    /// A área deste monitor nas unidades do ponteiro, se não há dúvida de qual ele é.
-    fn locate(&self, place: Place) -> Option<Area>;
+    /// A área deste monitor nas unidades do ponteiro. Se a escolha autorizada
+    /// deixou de valer, interrompe antes de anunciar ou codificar o quadro.
+    fn locate(&self, place: Place) -> Result<Option<Area>, End>;
 
     /// Abre um codificador para imagens deste tamanho.
     fn open(&self, size: (u32, u32), quality: Quality) -> Option<Self::Encoder>;
@@ -98,15 +99,16 @@ pub(crate) fn run<S: Stage>(
 ) -> Result<(), End> {
     let limit = Instant::now() + FIRST;
     // Só uma imagem diz de que monitor ela é.
-    let mut shot = loop {
+    let first = loop {
         match slot.take(limit.saturating_duration_since(Instant::now())) {
-            Taken::New(Some(shot)) => break Some(shot),
+            Taken::New(Some(shot)) => break shot,
             Taken::New(None) => {}
             Taken::Nothing => return Err(End::Failed),
             Taken::Over => return Ok(()),
         }
     };
-    let mut area = shot.as_ref().and_then(|shot| stage.locate(shot.place));
+    let mut area = stage.locate(first.place)?;
+    let mut shot = Some(first);
     outlet.chosen(area);
     let mut open: Option<Open<S::Encoder>> = None;
     let mut sent = None;
@@ -128,7 +130,7 @@ pub(crate) fn run<S: Stage>(
             Taken::Over => return Ok(()),
         };
         let Some(now) = &shot else { continue };
-        let place = stage.locate(now.place);
+        let place = stage.locate(now.place)?;
         if area != place {
             // Quem assiste precisa saber do lugar antes de ver a imagem. O quadro desta vez não serviria.
             drop(turn);

@@ -162,9 +162,12 @@ def mac_package(work, files, package):
         "NSInputMonitoringUsageDescription": "Use o teclado e o mouse nesta sessão de controle.",
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    run("codesign", "--force", "--sign", "-", "--timestamp=none", "--identifier",
+    # A assinatura ad hoc muda a cada compilação. Uma identidade de assinatura
+    # estável permite ao macOS reconhecer as atualizações locais do aplicativo.
+    signer = os.environ.get("KKVM_MAC_SIGN_IDENTITY") or "-"
+    run("codesign", "--force", "--sign", signer, "--timestamp=none", "--identifier",
         IDENTIFIER + ".agent", contents / "MacOS" / PROGRAMS[1])
-    run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
+    run("codesign", "--force", "--sign", signer, "--timestamp=none", app)
     run("codesign", "--verify", "--deep", "--strict", app)
     # Uma cópia em outra pasta nunca deve ser escolhida como destino da instalação.
     config = work / "apps.plist"

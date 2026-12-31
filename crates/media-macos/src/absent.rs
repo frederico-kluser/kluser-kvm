@@ -41,6 +41,11 @@ mod tests {
         let _closer = Absent.share(Format::H264, outlet);
         let ended = Poll::Ready(Shared::Ended(End::Unsupported));
         assert_eq!(now(sharing.next(true)), ended);
+        assert!(!Absent.supports_direct_display());
+        assert_eq!(Absent.primary_display(true), Err(End::Unsupported));
+        let (sharing, outlet) = Sharing::new();
+        let _direct = Absent.share_display(Format::H264, outlet, [1; 16]);
+        assert_eq!(now(sharing.next(true)), ended);
         let (watching, reel) = Watching::new(|| {});
         Absent.watch(Format::H264, reel);
         assert_eq!(now(watching.next()), Poll::Ready(Watched::Failed));

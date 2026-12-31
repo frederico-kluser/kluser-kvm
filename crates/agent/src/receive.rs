@@ -46,18 +46,29 @@ pub(crate) struct Receive {
     geometry: u16,
     monitors: Vec<Monitor>,
     look_at: Time,
-    /// Mantido só para cancelar um diálogo do sistema quando a sessão acaba.
-    _devices: Devices,
+    /// Ausente em sessões só de vídeo. Encerrar cancela diálogos pendentes.
+    devices: Option<Devices>,
 }
 
 impl Receive {
-    pub fn new(opening: Opening, inbox: Inbox, devices: Devices, seed: u64, out: &Outbox) -> Self {
+    pub fn new(
+        opening: Opening,
+        inbox: Inbox,
+        devices: Option<Devices>,
+        seed: u64,
+        out: &Outbox,
+    ) -> Self {
         let stopped = Arc::new(AtomicBool::new(false));
-        devices.receive(Arc::new(Local {
-            key: opening.key,
-            inbox,
-            stopped: Arc::clone(&stopped),
-        }));
+        if let Some(devices) = &devices {
+            devices.receive(Arc::new(Local {
+                key: opening.key,
+                inbox,
+                stopped: Arc::clone(&stopped),
+            }));
+        } else {
+            // O painel pode iniciar vídeo. A entrada continua fechada.
+            out.send(Event::Prepared(Vec::new()));
+        }
         let hands = Hands {
             inner: None,
             out: out.clone(),
@@ -75,7 +86,7 @@ impl Receive {
             geometry: 0,
             monitors: Vec::new(),
             look_at: Time::ZERO,
-            _devices: devices,
+            devices,
         }
     }
 
@@ -83,7 +94,7 @@ impl Receive {
         match order {
             Order::Stop(reason) => Err(reason.into()),
             Order::Packet(lane, bytes) => self.packet(now, lane, &bytes.0, out),
-            Order::Admit => {
+            Order::Admit if self.devices.is_some() => {
                 self.admitted = true;
                 self.activate(now, out)
             }
@@ -114,7 +125,9 @@ impl Receive {
         match (self.receiver.packet(now, lane, bytes)?, packet.body) {
             (Notice::None, Body::Sync { counter }) => self.talk.hear_sync(now, counter),
             (Notice::None, _) => {}
-            (Notice::Control(Body::Activate { mode }), _) if self.asked.is_none() => {
+            (Notice::Control(Body::Activate { mode }), _)
+                if self.devices.is_some() && self.asked.is_none() =>
+            {
                 self.asked = Some(mode);
                 if !self.admitted {
                     out.send(Event::Asked);
@@ -254,6 +267,7 @@ impl Side for Receive {
 
     fn stakes(&self) -> Stakes {
         match self.stage {
+            Stage::Waiting if self.devices.is_none() => Stakes::All,
             Stage::Active => Stakes::All,
             Stage::Waiting | Stage::Gone => Stakes::None,
         }

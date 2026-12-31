@@ -8,13 +8,16 @@ uma sessão e podem se inverter na próxima.
 | Cenário | O que acontece |
 |---|---|
 | Sem retorno de imagem | A pessoa vê a tela de B diretamente, porque os computadores estão lado a lado. A manda teclado e mouse. |
-| Com retorno de imagem | A tela de B aparece em uma janela em A. A posição do ponteiro é absoluta sobre a imagem. |
-| Rede local | Os dois se encontram pela rede escolhida ou por endereço. Nada usa a internet. |
+| Com retorno de imagem | A tela de B aparece em uma janela em A. O ponteiro usa posição absoluta quando B confirma a geometria do monitor. Sem essa confirmação, o movimento é relativo. |
+| Somente imagem | A vê o monitor autorizado por B na rede local, sem abrir teclado ou mouse. |
+| Rede local | O código localiza B. Um par salvo pode voltar por **Ver tela**. A busca por nome e a entrada por endereço ficam em **Mais opções**. |
 | Pela internet | Um sinalizador entrega mensagens assinadas. A conexão é direta quando possível e por relay quando preciso. |
 | Papéis invertidos | A sessão atual termina, e B convida A. São duas sessões, com duas decisões. |
 
-Fora do escopo da versão 1: áudio, área de transferência, arquivos, gravação, acesso sem alguém em B,
-mais de dois computadores e entrada antes do login.
+O acesso direto vale só para um par que B autorizou, com a janela aberta, e pode ser
+revogado. A pessoa em A decide quando abrir cada sessão. A versão 1 exclui áudio,
+sincronização da área de transferência, arquivos, gravação, sessões simultâneas e
+entrada antes do login.
 
 ## Exclusividade
 
@@ -24,14 +27,14 @@ mais de dois computadores e entrada antes do login.
 |---|---|---|
 | macOS, Windows, X11 | possível, em teclas comuns | o sistema entrega a entrada ao programa antes dos demais |
 | Wayland com portal de captura | possível | o próprio compositor desvia a entrada |
-| Wayland sem portal | parcial, só com a janela do programa em foco | atalhos do sistema continuam com o compositor |
+| Wayland sem InputCapture | indisponível para controlar | o diagnóstico impede a captura e não tenta XWayland. Receber depende de RemoteDesktop |
 | Combinações reservadas pelo sistema | indisponível | `Ctrl+Alt+Del`, bloqueio de tela e o botão de energia nunca chegam ao programa |
 
 O diagnóstico mostra qual caso vale no computador em uso, antes de iniciar.
 
 ## Tecla de saída
 
-F8 por padrão, configurável. Ela é ensaiada antes de cada sessão: sem o ensaio, o controle não começa.
+F8 por padrão, configurável. O controle depende de ensaiar a tecla a cada sessão. Ver a tela dispensa o ensaio.
 Ela encerra o controle em A sem depender da rede nem de B. No teclado de B, a tecla de saída dele também encerra.
 
 ## Exceções
@@ -54,5 +57,11 @@ Ela encerra o controle em A sem depender da rede nem de B. No teclado de B, a te
 começa como `pendente`. Só muda com um relatório de hardware real, na coluna `evidencia`. Teste em
 simulação ou em máquina virtual não aprova célula.
 
-Equipamentos disponíveis para os ensaios: um Mac com Apple Silicon e um notebook com Windows 11 e Linux
-em dual boot. As combinações que pedem dois computadores do mesmo sistema ficam pendentes.
+A bancada física prevista tem um Mac com Apple Silicon e um notebook com Windows 11 e Linux
+em dual boot. Ela não cobre cenários que exigem duas instalações do mesmo sistema em uso
+ao mesmo tempo, nem uma sessão entre os dois sistemas do notebook. A presença de um
+equipamento na bancada não equivale à realização do teste.
+
+A [matriz consolidada](../reports/matriz-final.csv) cruza cada célula com o relatório de rede
+correspondente. As execuções em ambientes virtuais têm identificadores próprios nos relatórios
+de [rede local](../reports/lan-matrix.csv) e [internet](../reports/wan-matrix.csv).

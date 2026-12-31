@@ -1,10 +1,12 @@
-//! Impede que o macOS desacelere este processo, que não tem janela, enquanto a entrada passa por ele.
+//! O painel e o agente precisam manter os pulsos em dia mesmo sem entrada.
 
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 
-pub(crate) struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+/// Pedido de baixa latência válido até a destruição deste objeto.
+#[must_use]
+pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
 // SAFETY: o objeto só é guardado e devolvido em `endActivity:`, que aceita qualquer thread.
 unsafe impl Send for Awake {}
@@ -14,7 +16,7 @@ impl Awake {
     pub(crate) fn new() -> Self {
         let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
             | NSActivityOptions::LatencyCritical;
-        let reason = NSString::from_str("Teclado e mouse em uso por outro computador");
+        let reason = NSString::from_str("Controle de teclado e mouse entre computadores");
         Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &reason))
     }
 }

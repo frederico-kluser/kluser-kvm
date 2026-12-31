@@ -5,8 +5,8 @@ use std::time::Duration;
 use kkvm_identity::envelope::{self, EnvelopeError};
 use kkvm_identity::{Identity, Moment};
 use kkvm_pairing::{
-    Card, Pairing, PairingError, Peer, SafetyNumber, StoreError, TrustStore, accept_offline,
-    card_from_text, card_to_text, clean_nickname,
+    Card, LanGrant, Pairing, PairingError, Peer, SafetyNumber, StoreError, TrustStore,
+    accept_offline, card_from_text, card_to_text, clean_nickname,
 };
 
 fn at(seconds: u64) -> Moment {
@@ -245,4 +245,147 @@ fn falha_de_gravacao_nao_diverge_da_memoria() {
     assert!(store.add(peer(2, "Sala")).is_err());
     assert_eq!(store.iter().count(), 1);
     assert!(store.get(&peer(1, "").id).is_some());
+}
+
+#[test]
+fn acesso_local_exige_o_par_e_o_dono_e_preserva_a_escolha_do_monitor() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("pares.json");
+    let owner = peer(9, "").id;
+    let open = || TrustStore::open(&path, owner).unwrap();
+    let mut store = open();
+    let a = peer(1, "Mesa");
+    let b = peer(2, "Mesa");
+    let input = Some(LanGrant {
+        input: true,
+        monitor: None,
+    });
+    let video = Some(LanGrant {
+        input: true,
+        monitor: Some([7; 16]),
+    });
+    assert!(!store.set_lan_grant(&a.id, input).unwrap());
+    store.add(a.clone()).unwrap();
+    store.add(b.clone()).unwrap();
+
+    // O formato antigo continua válido, sem nenhuma autorização implícita.
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("\"lan\""));
+    assert_eq!(open().lan_grant(&a.id), None);
+    assert!(store.set_lan_grant(&a.id, input).unwrap());
+    assert!(!store.set_lan_grant(&a.id, input).unwrap());
+    assert_eq!(open().lan_grant(&a.id), input);
+    assert!(store.set_lan_grant(&a.id, video).unwrap());
+    assert!(store.set_nickname(&a.id, "  Mesa   A ").unwrap());
+    assert!(
+        store
+            .set_hint(&a.id, "[::1]:19446".parse().unwrap())
+            .unwrap()
+    );
+    drop(store);
+
+    let mut store = open();
+    assert_eq!(store.get(&a.id).unwrap().nickname, "Mesa A");
+    assert_eq!(store.lan_grant(&a.id), video);
+    assert_eq!(store.lan_grant(&b.id), None);
+    let other = TrustStore::open(&path, peer(8, "").id).unwrap();
+    assert_eq!(other.lan_grant(&a.id), None);
+    assert!(store.set_lan_grant(&a.id, input).unwrap());
+    assert_eq!(open().lan_grant(&a.id), input);
+    assert!(store.set_lan_grant(&a.id, None).unwrap());
+    assert!(!store.set_lan_grant(&a.id, None).unwrap());
+    assert_eq!(open().lan_grant(&a.id), None);
+}
+
+#[test]
+fn reparear_a_mesma_chave_nao_restaura_o_acesso() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("pares.json");
+    let open = || TrustStore::open(&path, peer(9, "").id).unwrap();
+    let mut store = open();
+    let a = peer(1, "Mesa");
+    store.add(a.clone()).unwrap();
+    for forget in [false, true] {
+        let grant = LanGrant {
+            input: true,
+            monitor: None,
+        };
+        store.set_lan_grant(&a.id, Some(grant)).unwrap();
+        if forget {
+            assert!(store.forget(&a.id).unwrap());
+            assert_eq!(open().lan_grant(&a.id), None);
+        }
+        store.add(a.clone()).unwrap();
+        assert_eq!(store.lan_grant(&a.id), None);
+        assert_eq!(open().lan_grant(&a.id), None);
+    }
+}
+
+#[test]
+fn falha_de_disco_nao_concede_e_bloqueia_ate_salvar_a_revogacao() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("pares.json");
+    let partial = path.with_extension("parcial");
+    let open = || TrustStore::open(&path, peer(9, "").id).unwrap();
+    let mut store = open();
+    let a = peer(1, "Mesa");
+    let input = Some(LanGrant {
+        input: true,
+        monitor: None,
+    });
+    store.add(a.clone()).unwrap();
+    std::fs::create_dir(&partial).unwrap();
+    assert!(store.set_lan_grant(&a.id, input).is_err());
+    assert_eq!(store.lan_grant(&a.id), None);
+    assert_eq!(open().lan_grant(&a.id), None);
+
+    std::fs::remove_dir(&partial).unwrap();
+    store.set_lan_grant(&a.id, input).unwrap();
+    std::fs::create_dir(&partial).unwrap();
+    assert!(matches!(
+        store.set_lan_grant(&a.id, None),
+        Err(StoreError::RevocationPending)
+    ));
+    assert_eq!(store.lan_grant(&a.id), None);
+    assert_eq!(open().lan_grant(&a.id), input, "o disco ainda não mudou");
+    std::fs::remove_dir(&partial).unwrap();
+    assert!(store.set_lan_grant(&a.id, None).unwrap());
+    assert_eq!(open().lan_grant(&a.id), None);
+}
+
+#[test]
+fn registro_ambiguo_ou_monitor_invalido_impedem_acesso() {
+    use serde_json::{Value, json};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("pares.json");
+    let owner = peer(9, "").id;
+    let mut store = TrustStore::open(&path, owner).unwrap();
+    let a = peer(1, "Mesa");
+    store.add(a.clone()).unwrap();
+    let invalid = LanGrant {
+        input: true,
+        monitor: Some([0; 16]),
+    };
+    assert!(store.set_lan_grant(&a.id, Some(invalid)).is_err());
+    assert_eq!(store.lan_grant(&a.id), None);
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let check = |data: &Value| {
+        std::fs::write(&path, data.to_string()).unwrap();
+        assert!(matches!(
+            TrustStore::open(&path, owner),
+            Err(StoreError::Corrupted)
+        ));
+    };
+    for bad in [
+        json!({}),
+        json!("all"),
+        json!({"monitor": [1, 2]}),
+        json!({"monitor": vec![0u8; 16]}),
+    ] {
+        file["peers"][0]["lan"] = bad;
+        check(&file);
+    }
+    file["peers"][0]["lan"] = json!("input");
+    let duplicate = file["peers"][0].clone();
+    file["peers"].as_array_mut().unwrap().push(duplicate);
+    check(&file);
 }

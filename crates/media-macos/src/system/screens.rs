@@ -12,16 +12,19 @@ pub(super) fn exist() -> bool {
 
 /// A área de um monitor, se há um exatamente neste lugar.
 pub(super) fn locate(place: Place) -> Option<Area> {
-    let there = |id: CGDirectDisplayID| {
-        let bounds = CGDisplayBounds(id);
-        let (origin, size) = (bounds.origin, bounds.size);
-        (origin.x, origin.y, size.width, size.height)
-            == (place.x, place.y, place.width, place.height)
-    };
-    active().into_iter().any(there).then(|| place.area())
+    active()
+        .into_iter()
+        .any(|id| matches(id, place))
+        .then(|| place.area())
 }
 
-fn active() -> Vec<CGDirectDisplayID> {
+pub(super) fn matches(id: CGDirectDisplayID, place: Place) -> bool {
+    let bounds = CGDisplayBounds(id);
+    let (origin, size) = (bounds.origin, bounds.size);
+    (origin.x, origin.y, size.width, size.height) == (place.x, place.y, place.width, place.height)
+}
+
+pub(super) fn active() -> Vec<CGDirectDisplayID> {
     let (mut ids, mut count) = ([0; 32], 0);
     // SAFETY: a lista tem o tamanho informado.
     let status = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };

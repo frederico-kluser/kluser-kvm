@@ -36,7 +36,8 @@ impl Deref for Seat {
 
 impl From<(Computer, Config)> for Seat {
     fn from((computer, config): (Computer, Config)) -> Self {
-        let window = Window::open(config);
+        let mut window = Window::open(config);
+        assert!(window.click("Mais opções"));
         Self { window, computer }
     }
 }

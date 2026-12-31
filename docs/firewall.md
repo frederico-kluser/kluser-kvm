@@ -11,12 +11,16 @@ No modo somente rede local, o programa usa **uma** interface, escolhida pela pes
 endereços dos prefixos diretamente ligados a ela. Se essa rede cair ou mudar, a sessão termina. Nada passa
 para outra rede, VPN, relay ou internet.
 
+A janela recebe pedidos por código na interface selecionada, sem multicast.
+**Pausar** fecha a escuta inclusive ao reabrir. **Ativar código** reabre a porta.
+O diagnóstico pela linha de comando não abre a recepção.
+
 ### Portas
 
 | Para quê | Porta | Quem precisa receber | Quando |
 |---|---|---|---|
 | Encontrar computadores (mDNS) | 5353/UDP, multicast `224.0.0.251` e `ff02::fb` | os dois | enquanto procura ou se anuncia, até 120 s por vez |
-| Negociar a sessão (TLS 1.3) | 19446/TCP | quem recebe o controle | só com a recepção aberta |
+| Negociar a sessão (TLS 1.3) | 19446/TCP | quem exibe o código ou recebe convites | enquanto a recepção estiver ativa |
 | Teclado, mouse e imagem (DTLS e SRTP) | UDP, porta sorteada pelo sistema a cada sessão | nenhum, ver abaixo | durante a sessão |
 
 Se a 19446 estiver ocupada, outra porta é usada e aparece na tela de quem recebe. A descoberta já informa a

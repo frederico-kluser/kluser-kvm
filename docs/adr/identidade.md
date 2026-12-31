@@ -5,20 +5,27 @@ identidade: não há conta, certificado, nome ou número que valha por ela.
 
 ## Chave privada
 
-A semente de 32 bytes fica no cofre do sistema, no escopo do usuário:
+A janela mantém a identidade local por pasta de dados. O programa abre a
+subpasta privada `instalacao` e reserva a pasta para uma única janela. Na primeira
+execução, grava os 32 bytes da semente e os 32 da chave pública em `identidade.key`
+com criação exclusiva. Relê e verifica a correspondência antes de usar a identidade.
+No Linux e no macOS a pasta usa modo 0700 e o arquivo 0600, ambos da conta atual.
+No Windows a DPAPI protege o conteúdo no escopo da conta.
 
-| Sistema | Cofre |
-|---|---|
-| macOS | Keychain do usuário |
-| Windows | Gerenciador de Credenciais, protegido por DPAPI, persistência local (não acompanha a conta em outros computadores) |
-| Linux | Secret Service: GNOME Keyring, KWallet ou equivalente |
+No Unix a proteção do arquivo depende do controle de acesso do sistema e da
+proteção do volume. Outro programa rodando como o usuário pode copiar a
+identidade e se passar pelo computador autorizado. Proteja backups e, se perder
+o dispositivo, revogue o acesso no computador que compartilhava a tela.
 
-- Falha de cofre é erro, com orientação. A chave **nunca** é gravada em arquivo como alternativa.
-- Conteúdo danificado também é erro. Trocá-lo em silêncio desfaria os pareamentos sem aviso.
-- Sem cofre, a pessoa pode escolher uma identidade temporária. Ela existe só na memória e exige parear
-  de novo a cada execução.
-- Trocar a identidade invalida a confiança: os pares conhecem a chave antiga, e a lista local de pares
-  pertence à identidade que a criou.
+A janela não consulta o cofre do sistema. Os pares e configurações de versões
+anteriores continuam intactos na pasta original. Como a identidade mudou, é
+preciso parear novamente e conceder de novo os acessos desejados. Uma chave
+danificada, ou ausente com pares salvos, exige recuperar os dados da instalação.
+O aplicativo não recria a identidade nesses casos.
+
+O código curto da janela representa o endereço local. A confirmação das duas
+pessoas continua vinculada às identidades completas. Autorizar ver a tela pela
+LAN e autorizar o controle são decisões separadas.
 
 Uma chave não exportável, presa ao hardware, seria preferível e ficou de fora. Secure Enclave e TPM não
 oferecem Ed25519 de modo uniforme nos três sistemas, e adotar P-256 só em alguns deles criaria dois

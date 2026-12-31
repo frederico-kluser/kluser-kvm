@@ -1,14 +1,17 @@
 //! O programa de mesa sem monitor: o motor e as telas de verdade, operados pela bancada.
 //!
-//! Uso: `lan-sim-janela <nome do computador> <processo de entrada>`
+//! Uso: `lan-sim-janela <nome do computador> <processo de entrada>`.
+//! Com `--rede <interface>` no lugar do processo, usa apenas o agente simulado ao lado.
 
 use std::io::{BufReader, stdin, stdout};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use kkvm_engine::{Config, Installed};
 use kkvm_lan_sim::{FromWindow, ToWindow, hear, say};
+use kkvm_net::Interface;
 use kkvm_workbench::window::Window;
 use kkvm_workbench::{Computer, PATIENCE};
 
@@ -16,12 +19,47 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let name = args.next().expect("nome do computador");
     let agent = args.next().expect("processo de entrada");
-    let (computer, config) = Computer::new(&name);
+    let code = agent == "--codigo";
+    let lan = code || agent == "--rede";
+    let (computer, mut config) = if lan {
+        Computer::with_vault(&name, &Default::default())
+    } else {
+        Computer::new(&name)
+    };
+    let agent = if lan {
+        let interface = args.next().expect("escolha a interface da rede local");
+        config.settings.network = Some(interface.clone());
+        let connected = Arc::clone(&computer.network);
+        config.networks = Arc::new(move || {
+            if !connected.load(Ordering::Relaxed) {
+                return Vec::new();
+            }
+            Interface::list()
+                .into_iter()
+                .filter(|card| card.name == interface)
+                .collect()
+        });
+        assert_eq!((config.networks)().len(), 1, "interface indisponível");
+        std::env::current_exe()
+            .expect("janela")
+            .with_file_name(format!("lan-sim-agente{}", std::env::consts::EXE_SUFFIX))
+    } else {
+        agent.into()
+    };
+    assert!(args.next().is_none());
+    if code {
+        config.settings.prefer_code();
+    }
     let mut window = Window::open(Config {
-        launcher: Box::new(Installed(agent.into())),
+        launcher: Box::new(Installed(agent)),
         ..config
     });
 
+    if code {
+        window.receive_by_code();
+    } else {
+        assert!(window.click("Mais opções"));
+    }
     let (send, asks) = channel::<ToWindow>();
     std::thread::spawn(move || {
         let mut input = BufReader::new(stdin());
@@ -33,7 +71,6 @@ fn main() {
     });
 
     let mut pending: Option<(ToWindow, Instant)> = None;
-    #[cfg(unix)]
     let mut measuring = false;
     loop {
         window.turn();
@@ -45,7 +82,6 @@ fn main() {
             };
         }
         if let Some((ask, deadline)) = &pending {
-            #[cfg(unix)]
             if matches!(ask, ToWindow::Measure) {
                 measuring = true;
             }
@@ -60,7 +96,6 @@ fn main() {
         }
         // A bancada comum acelera os cliques. Para medir o repouso, desenhe
         // periodicamente e acorde na hora se a bancada pedir alguma coisa.
-        #[cfg(unix)]
         if measuring && pending.is_none() {
             match asks.recv_timeout(Duration::from_millis(100)) {
                 Ok(ask) => pending = Some((ask, Instant::now() + PATIENCE)),
@@ -76,8 +111,10 @@ fn main() {
 /// Faz o que foi pedido, se já for possível.
 fn attempt(window: &mut Window, computer: &Computer, ask: &ToWindow) -> Option<FromWindow> {
     let done = match ask {
-        #[cfg(unix)]
-        ToWindow::Measure => return Some(FromWindow::Usage(kkvm_lan_sim::Sample::now())),
+        ToWindow::Measure => {
+            window.require_control();
+            return Some(FromWindow::Usage(kkvm_lan_sim::Sample::now()));
+        }
         ToWindow::See(text) => window.shows(text),
         ToWindow::Miss(text) => !window.shows(text),
         ToWindow::Click(name) => window.click(name),

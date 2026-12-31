@@ -39,7 +39,10 @@ impl Screens {
             && match session.stage {
                 Stage::Active => true,
                 Stage::Arming => picture(session).is_some(),
-                Stage::Ready => self.is_starting(ui.ctx(), session, asks),
+                Stage::Ready => {
+                    ((!session.grants.input || self.viewing) && picture(session).is_some())
+                        || self.is_starting(ui.ctx(), session, asks)
+                }
                 _ => false,
             };
         if in_place {
@@ -67,11 +70,27 @@ impl Screens {
                 (_, Stage::Asking) => parts::heading(
                     ui,
                     &format!("Esperando {name}"),
-                    "A pessoa no outro computador precisa permitir.",
+                    "Aguardando a autorização do outro computador.",
                 ),
                 (_, Stage::Invited) => self.invited(ui, view, session, asks),
                 (_, Stage::Connecting) => {
                     parts::heading(ui, &format!("Conectando com {name}"), "Só um instante.");
+                }
+                (Role::Controller, Stage::Ready) if !session.grants.input => {
+                    parts::heading(
+                        ui,
+                        &format!("Abrindo a tela de {name}"),
+                        "O teclado e o mouse continuam neste computador.",
+                    );
+                    ui.spinner();
+                }
+                (Role::Receiver, Stage::Ready) if !session.grants.input => {
+                    parts::heading(
+                        ui,
+                        &format!("{name} está vendo sua tela"),
+                        "Somente imagem. O teclado e o mouse continuam com você.",
+                    );
+                    shown(ui, session, asks);
                 }
                 (Role::Controller, Stage::Ready) => self.preparing(ui, view, session, asks),
                 (Role::Controller, Stage::Arming | Stage::Active) => arming(ui, view, session),
@@ -91,7 +110,9 @@ impl Screens {
             if session.reach.is_some() && session.stage != Stage::Active {
                 weak(ui, connection(session));
             }
-            if let Some(until) = session.until {
+            if let Some(until) = session.until
+                && (session.grants.input || session.stage == Stage::Invited)
+            {
                 weak(ui, format!("Restam {}", text::left(until)));
             }
         });
@@ -99,6 +120,58 @@ impl Screens {
 
     fn invited(&mut self, ui: &mut Ui, view: &Snapshot, session: &SessionView, asks: &mut Asks) {
         let name = &session.nickname;
+        if !session.grants.input {
+            parts::heading(
+                ui,
+                &format!("{name} quer ver sua tela"),
+                "Somente imagem. O teclado e o mouse continuam com você.",
+            );
+            if !view.can_show {
+                weak(ui, "Este computador não pode compartilhar a tela agora.");
+                return;
+            }
+            if view.pending_display.is_some() {
+                ui.spinner();
+                weak(
+                    ui,
+                    "Confirme no sistema a permissão para compartilhar a tela.",
+                );
+                return;
+            }
+            let save = view.code_listening
+                && view.can_save_display
+                && !view.me.ephemeral
+                && session.reach.is_none();
+            if save {
+                card(ui, |ui| {
+                    ui.checkbox(&mut self.remember_screen, "Sempre permitir a visualização");
+                    weak(
+                        ui,
+                        format!(
+                            "{name} poderá ver o monitor principal nesta rede sem pedir de novo. Você pode revogar em Início."
+                        ),
+                    );
+                });
+            }
+            let save = save && self.remember_screen;
+            let action = if save {
+                "Permitir e salvar"
+            } else {
+                "Permitir uma vez"
+            };
+            let ready = self.is_settled(ui.ctx());
+            if button(ui, Look::Primary, ready, action) {
+                asks.push(if save {
+                    Command::RememberScreen(session.peer)
+                } else {
+                    Command::Decide(Some(Grants {
+                        input: false,
+                        video: true,
+                    }))
+                });
+            }
+            return;
+        }
         parts::heading(
             ui,
             &format!("{name} quer usar este computador"),
@@ -176,9 +249,14 @@ impl Screens {
                 true => (Look::Plain, "Testar de novo"),
                 false => (Look::Primary, "Testar a tecla"),
             };
-            if button(ui, look, !listening, text) {
-                asks.push(Command::Rehearse);
-            }
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, look, !listening, text) {
+                    asks.push(Command::Rehearse);
+                }
+                if picture(session).is_some() && button(ui, Look::Plain, true, "Ampliar imagem") {
+                    self.viewing = true;
+                }
+            });
             if !session.proven {
                 weak(
                     ui,
@@ -340,6 +418,9 @@ impl Screens {
                 format!("Controlando {name} · {key} para voltar")
             }
             Stage::Arming => missing(session),
+            Stage::Ready if !session.grants.input || self.viewing => {
+                format!("Vendo a tela de {name} · Somente imagem")
+            }
             _ => "Um instante…".into(),
         };
         let detail = match crossing {
@@ -359,6 +440,13 @@ impl Screens {
         });
         if stop.inner {
             asks.push(Command::Stop);
+        }
+        if session.stage == Stage::Ready
+            && session.grants.input
+            && self.viewing
+            && button(ui, Look::Plain, true, "Preparar controle")
+        {
+            self.viewing = false;
         }
         let within = ui.available_rect_before_wrap();
         let Some(place) = self.draw(ui, view, session, screen, within) else {

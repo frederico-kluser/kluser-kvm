@@ -1,25 +1,40 @@
 # Imagem da tela
 
-Quem controla pode ver a tela de quem recebe. É opcional, começa desligada e vale só naquela sessão. Os passos que
-os dois computadores trocam para combiná-la estão em [protocolo-v1.md](protocolo-v1.md#imagem-da-tela).
+Você pode assistir à tela de outro computador sem assumir o controle do teclado
+e do mouse. O compartilhamento termina com a sessão. Um novo convite precisa pedir
+a imagem outra vez. Veja como os computadores combinam o envio no
+[protocolo](protocolo-v1.md#imagem-da-tela).
 
 ## Quem decide
 
-1. Quem controla marca “Pedir também a imagem da tela”.
-2. Quem recebe vê o pedido com a imagem desmarcada, e pode permitir só o teclado e o mouse.
-3. Se a permitir, o sistema de quem recebe abre o seletor dele, e a pessoa escolhe o monitor. O programa não escolhe por
-   ela, não abre captura sem o seletor e não troca de monitor sozinho.
-4. O controle só começa depois da escolha. Com o seletor aberto, quem controla poderia responder por ela.
-5. Qualquer um dos dois desliga a imagem quando quiser. Se quem recebe a desliga, ela não volta naquela sessão.
+Na rede local, há dois tipos de convite.
 
-Não há áudio, câmera, microfone nem gravação em lugar nenhum.
+- **Somente imagem.** Na primeira vez, informe o código do outro computador e clique
+  em **Conectar**. Depois, use **Computadores salvos → Ver tela**. Quem recebe o pedido
+  pode **Recusar** ou clicar em **Permitir uma vez** e escolher um monitor no seletor do
+  sistema. Durante toda a visualização, o teclado e o mouse continuam locais.
+- **Controle com imagem.** Em **Computadores salvos**, use **Controlar**. Quem recebe
+  pode **Recusar** ou marcar **Teclado e mouse**. Para mostrar a tela também, marque
+  **Imagem da tela**, clique em **Permitir** e escolha o monitor no seletor do sistema.
+  O controle fica indisponível durante a escolha. Para pedir só o controle, deixe
+  **Pedir também a imagem da tela** desmarcado em **Mais opções → Controlar**.
+
+No Mac, é possível [salvar o acesso direto](suporte-lan.md#acesso-direto-na-rede-local)
+de um par local. No pedido de imagem, marque **Sempre permitir a visualização** e clique
+em **Permitir e salvar**. Assim, o par pode voltar a ver o monitor principal sem nova
+confirmação nem seletor. Essa escolha não concede controle. O Mac verifica a permissão
+do sistema e a identidade do monitor. Se ele mudou, deixou de ser o principal ou não
+pode ser identificado, o programa não mostra outra tela.
+
+Ambos podem encerrar a sessão. Quem compartilha pode usar **Parar de mostrar a tela**.
+Não há áudio, câmera, microfone nem gravação.
 
 ## Sem imagem, sem custo
 
 Enquanto ninguém mostra a tela, não existe captura, codificador, decodificador, trilha na conexão nem pacote de vídeo. A
 descrição da conexão nunca fala da imagem, e o acordo assinado só diz se ela foi permitida. A trilha nasce nas duas
-pontas depois da escolha do monitor e some quando a imagem acaba. Nada é renegociado, então desligar a imagem não mexe no
-teclado e no mouse.
+pontas depois da escolha do monitor e some quando a imagem acaba. Veja
+[quando o fim do vídeo encerra o controle](#quando-acaba).
 
 ## Caminho de um quadro
 
@@ -59,6 +74,15 @@ A imagem mantém a proporção e a orientação do monitor escolhido.
 | 3 | 1600 × 900 | 30 | 3,5 Mbit/s |
 | 4 | 1280 × 720 | 30 | 2 Mbit/s |
 
+Em uma queda brusca de banda no Linux, o codificador pode receber por alguns
+instantes apenas 250 kbit/s para uma imagem ainda em 900p. Para manter as mudanças
+legíveis, o adaptador reduz a cadência dentro do limite da tabela. Em 900p com
+essa taxa ele envia até quatro quadros por segundo. Enquanto espera, guarda só a
+imagem mais recente. Um pedido de quadro-chave pode interromper a espera e o fim
+da autorização sempre impede o envio. O ajuste mantém a taxa em bits pedida pela
+rede. A [prova com a cena numerada](../reports/video-linux.md#queda-de-banda)
+exercita o codificador x264.
+
 A captura informa a idade de cada quadro. Se a imagem sai tarde demais mesmo no último degrau, a
 janela avisa que está parada. Teclado e movimento relativo continuam. Cliques sobre uma imagem
 desatualizada ficam bloqueados. O motor testa a recuperação um degrau por vez e espera mais depois
@@ -66,19 +90,28 @@ de uma tentativa que falhou. Se a estimativa oscila em torno do mínimo para a s
 continua medindo, com a reserva da entrada incluída na conta. As retomadas só valem dentro
 do compartilhamento que continua autorizado.
 
-A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Uma fila que cresce depressa
-ou descarta muitos pacotes interrompe o vídeo até esvaziar. Um quadro-chave recomeça a sequência.
+A pilha mede perda e atraso e pede menos dados em caso de congestionamento. Em uma rede local
+rápida, alguns milissegundos de fila já podem dobrar a espera pelo teclado. O vídeo cede mais
+cedo nesse caso. Se a fila cresce depressa ou descarta muitos pacotes, o vídeo para até ela
+esvaziar. Um quadro-chave recomeça a sequência.
 O teto do relay também limita o reinício da estimativa e a procura por mais banda.
 Veja a [decisão técnica](adr/rtc.md#prioridade-da-entrada) e os [resultados](../reports/congestionamento.md).
 
 ## Na janela de quem controla
 
+**Ver tela** amplia a imagem assim que ela chega. A barra mostra **Somente imagem**.
+Para controlar, clique em **Encerrar** e envie outro convite com **Controlar**.
+Em uma sessão que já inclua controle, é possível ampliar a prévia com **Ampliar imagem**
+e voltar aos passos de ativação com **Preparar controle**. Teste a tecla de saída antes
+de clicar em **Começar a controlar**.
+
 A imagem aparece inteira e sem deformar, com faixas neutras quando a janela tem outra forma. Os planos de luz e cor vão do
 decodificador para a placa de vídeo, que converte as cores e ajusta o tamanho. Quase do tamanho original, a imagem fica
 nele, para o texto não borrar.
 
-O nome do outro computador, a tecla de saída e o botão de encerrar ficam em cima da imagem, e nunca somem. A tecla não
-passa pela janela: quem a trata é o processo de entrada, mesmo se a janela travar enquanto desenha.
+O nome do outro computador e o botão de encerrar ficam em cima da imagem. Durante o controle,
+a barra mostra também a tecla de saída. O processo de entrada trata essa tecla mesmo se a
+janela travar enquanto desenha.
 
 “Começar a controlar” primeiro aumenta a janela, a menos que a pessoa não queira, e só depois prende o teclado e o mouse.
 No fim ela volta ao tamanho que tinha.
@@ -98,6 +131,9 @@ tamanho da janela, ou levá-la para um monitor com outra escala, não tira o pon
 
 ## Quando acaba
 
+Em **Somente imagem**, a sessão termina se o compartilhamento for encerrado ou falhar.
+Nas sessões que incluem teclado e mouse, o efeito depende da etapa e do modo de controle.
+
 | O que aconteceu | Antes do controle | Durante, com o ponteiro solto | Durante, com o ponteiro sobre a imagem |
 |---|---|---|---|
 | Alguém desligou a imagem | segue sem ela | segue sem ela | o controle termina |
@@ -105,8 +141,9 @@ tamanho da janela, ou levá-la para um monitor com outra escala, não tira o pon
 | Nada chega há mais de um segundo | a janela avisa | a janela avisa | a janela avisa, e o ponteiro para |
 
 Uma falha termina o controle mesmo com o ponteiro solto porque ninguém a pediu, e a pessoa pode estar olhando só para
-aquela janela. Quem quiser continua sem imagem, com uma nova sessão: a janela oferece “Controlar sem a imagem”, e o outro
-computador precisa permitir de novo.
+aquela janela. Na rede local, **Controlar sem a imagem** envia um novo convite. Quem recebe
+precisa permitir de novo, salvo se o par tiver acesso direto ativo. Antes de iniciar o controle
+sem vídeo, confira se você consegue ver a tela de destino diretamente.
 
 Ao acabar, a última imagem é apagada em quem assistia, e quadros atrasados são descartados. Uma imagem nova tem outro
 número, então nada da anterior aparece nela.

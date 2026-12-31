@@ -14,6 +14,15 @@ mod state;
 mod tap;
 mod watch;
 
+pub use awake::Awake as InputActivity;
+pub use ffi::be_interactive;
+
+/// Solicita baixa latência para este processo sem abrir dispositivos,
+/// pedir permissões ou impedir que o computador durma.
+pub fn input_activity() -> InputActivity {
+    InputActivity::new()
+}
+
 use crate::diagnosis::{Diagnoser, Memory};
 use crate::inject::Applier;
 use kkvm_platform::{Cancel, Capture, DeviceError, Diagnosis, Injector, LocalWatch, Platform};

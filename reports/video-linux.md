@@ -35,6 +35,44 @@ antes de iniciar o gerenciador e a confirmar a presença dele antes dos testes.
 Em 20 sessões consecutivas o visor decodificou os 240 quadros esperados. O
 prazo do aplicativo para o primeiro quadro continuou igual.
 
+## Queda de banda
+
+No ensaio com movimento em uma fonte 1080p, a rede pediu uma queda de 1,7 Mbit/s
+para 250 kbit/s enquanto a imagem ainda estava em 900p a 30 Hz. A compressão
+x264 apagou parte de uma marca de tempo. Reproduzimos o problema no quadro de
+índice 9 de uma [sequência curta](../apps/imagem-linux/src/system/decoder/tests.rs).
+A leitura encontrou cinza onde a célula precisava ser preta.
+
+O adaptador passou a espaçar os quadros ao comprimir com poucos bits por quadro.
+O x264 recebe espaço para ao menos dois quadros no controle de taxa, mesmo com
+cadência baixa. O teste de 32 imagens agora lê todos os números, com a mesma
+tolerância de 14 níveis por canal. A espera só conserva a captura mais nova.
+[Os testes do fluxo](../apps/imagem-linux/src/flow/tests.rs) cobrem a chegada de
+uma revogação nesse intervalo, o quadro-chave e o retorno à cadência normal.
+
+O ensaio longo alimenta o codificador diretamente com uma cena numerada.
+Varia a taxa em 1080p, alterna 1080p, 900p e 720p e mantém duas sequências
+a 250 kbit/s. Confere a marca e o complemento em cada imagem decodificada e
+soma os bits produzidos em cada sequência. Esse orçamento é do vídeo antes
+do transporte. Ele não inclui cabeçalhos ou reenvios.
+
+Na VM Ubuntu arm64, o teste otimizado levou 255,45 s. A comparação é por
+sequência. Os intervalos entre quadros vêm do relógio simulado e o limite em
+bits de cada quadro é arredondado para baixo na soma. Os 36.000 quadros
+passaram pela leitura, sem descartar amostras.
+
+| Resolução | Quadros | Bits produzidos | Orçamento em bits |
+|---|---:|---:|---:|
+| Alternada, de 1080p a 720p | 12.000 | 824.638.120 | 1.069.356.232 |
+| 1080p, com quedas de banda | 12.000 | 957.855.504 | 1.426.756.687 |
+| 720p a 250 kbit/s | 6.000 | 324.184.848 | 375.000.000 |
+| 900p a 250 kbit/s | 6.000 | 315.723.816 | 375.000.000 |
+
+```sh
+cargo test --locked --release -p kkvm-imagem-linux --bin kluser-kvm-imagem \
+  variacoes_de_banda_preservam -- --ignored --nocapture --test-threads=1
+```
+
 ## Como repetir
 
 Em uma VM descartável com as dependências do projeto e a conta sem privilégios, execute

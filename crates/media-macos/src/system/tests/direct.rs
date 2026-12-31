@@ -1,10 +1,9 @@
-//! A captura de verdade, sem o seletor. Só existe nos ensaios, e só age nos computadores descartáveis do CI:
-//! em qualquer outro, capturar sem perguntar seria errado.
+//! A captura real sem seletor nestes ensaios só roda em computadores descartáveis do CI.
 
 use std::sync::mpsc::channel;
 
 use block2::RcBlock;
-use kkvm_media::{End, Picture, Quality, Shared, Sharing};
+use kkvm_media::{End, Format, Picture, Quality, Shared, Sharing, Studio};
 use objc2::AnyThread;
 use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2_core_foundation::CGPoint;
@@ -100,6 +99,36 @@ impl Drop for Direct {
     fn drop(&mut self) {
         self.listener.close();
     }
+}
+
+#[test]
+#[ignore = "exige runner descartável com a gravação da tela já permitida"]
+fn acesso_direto_recusa_outro_monitor_e_so_mostra_o_autorizado() {
+    assert!(is_disposable());
+    let display = Mac.primary_display(false).expect("permissão de tela");
+    let (sharing, outlet) = Sharing::new();
+    let mut other = display;
+    other[0] ^= 1;
+    let refused = Mac.share_display(Format::H264, outlet, other);
+    assert_eq!(
+        wait(LONG, sharing.next(true)),
+        Shared::Ended(End::SourceGone)
+    );
+    drop(refused);
+
+    let (sharing, outlet) = Sharing::new();
+    let authorized = Mac.share_display(Format::H264, outlet, display);
+    assert!(matches!(
+        wait(LONG, sharing.next(true)),
+        Shared::Chosen(Some(_))
+    ));
+    sharing.begin();
+    assert!(matches!(wait(LONG, sharing.next(true)), Shared::Frame(_)));
+    drop(authorized);
+    assert_eq!(
+        wait(LONG, sharing.next(true)),
+        Shared::Ended(End::Cancelled)
+    );
 }
 
 #[test]

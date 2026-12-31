@@ -50,7 +50,7 @@ unsafe impl Send for Capture {}
 impl Capture {
     /// Começa a capturar. As imagens, os erros e o fim chegam a `listener`.
     pub(super) fn start(filter: &SCContentFilter, listener: &Retained<Listener>) -> Option<Self> {
-        // SAFETY: o filtro veio do seletor.
+        // SAFETY: o filtro veio do seletor ou foi criado para o monitor autorizado.
         let (area, scale) = unsafe { (filter.contentRect(), filter.pointPixelScale()) };
         let form = Form::new(place(area, scale.into()), Quality::FULL);
         let urgent = DispatchQueueAttr::with_qos_class(

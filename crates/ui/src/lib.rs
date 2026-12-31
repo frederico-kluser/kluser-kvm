@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod code;
 mod home;
 mod internet;
 mod pairing;
@@ -12,6 +13,7 @@ mod parts;
 mod report;
 mod session;
 mod settings;
+mod start;
 mod text;
 mod theme;
 mod viewer;
@@ -40,6 +42,7 @@ const SETTLE: Duration = Duration::from_millis(600);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
     #[default]
+    Start,
     Control,
     Receive,
     Internet,
@@ -73,13 +76,22 @@ pub struct Screens {
     scene: Scene,
     /// Até quando os botões que autorizam ficam desligados.
     calm: Option<Instant>,
+    local: start::Local,
+    /// Consulta feita pelo aplicativo no Mac, separada do seletor de monitor.
+    screen_permission: Option<bool>,
+    refresh_permissions: bool,
     address: String,
     address_is_bad: bool,
     want_video: bool,
+    /// Começar vendo a imagem ampliada, sem ativar teclado e mouse.
+    viewing: bool,
     newcomers: bool,
     nickname: Option<String>,
     renaming: Option<(PeerId, String)>,
     forgetting: Option<PeerId>,
+    /// Confirmação local por par. A imagem começa sempre desmarcada.
+    authorizing: Option<(PeerId, bool)>,
+    remember_screen: bool,
     allow_input: bool,
     allow_video: bool,
     /// A tecla de saída desceu com esta janela na frente.
@@ -127,7 +139,11 @@ impl Screens {
         }
         self.calm = Some(Instant::now() + SETTLE);
         self.scene = scene;
+        if scene == Scene::Home {
+            self.viewing = false;
+        }
         self.forgetting = None;
+        self.authorizing = None;
         self.key_is_down = false;
         self.start = None;
         if self.grown && view.session.is_none() {
@@ -135,6 +151,7 @@ impl Screens {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
         if scene == Scene::Session(Role::Receiver, Stage::Invited) {
+            self.remember_screen = false;
             self.allow_input = true;
             // A imagem só sai daqui se a pessoa marcar.
             self.allow_video = false;
@@ -173,6 +190,16 @@ impl App {
         }
     }
 
+    /// Informa se o macOS concedeu a Gravação de Tela ao próprio aplicativo.
+    pub fn set_screen_permission(&mut self, granted: bool) {
+        self.screens.screen_permission = Some(granted);
+    }
+
+    /// Consome o pedido da pessoa para consultar novamente as permissões do aplicativo.
+    pub fn take_permission_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.screens.refresh_permissions)
+    }
+
     /// Uma volta do laço da janela, esteja ela visível ou não. É o que prova ao motor que a interface está viva.
     pub fn logic(&mut self, ctx: &Context) {
         self.engine.beat();
@@ -186,6 +213,9 @@ impl App {
     pub fn ui(&mut self, ui: &mut Ui) {
         let view = self.engine.view();
         for command in self.screens.show(ui, &view) {
+            if matches!(command, Command::Diagnose) {
+                self.screens.refresh_permissions = true;
+            }
             self.engine.ask(command);
         }
     }

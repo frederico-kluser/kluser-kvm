@@ -33,6 +33,8 @@ wan-31,VM coturn,"5 sessões seguidas, relay por UDP","todas abrem, e nenhuma re
 wan-32,VM coturn,"5 sessões seguidas, relay por TCP","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
 wan-33,VM coturn,"5 sessões seguidas, relay por TLS","todas abrem, e nenhuma reserva fica para trás",todas abriram,aprovado,wan-sim.md
 wan-34,VM coturn,onze minutos por relay,nada vence no meio,"relay UDP, 262438 mensagens da via das teclas, todas de volta e em ordem",aprovado,wan-sim.md
+deb-https,VM Xvfb e borda HTTPS,dois painéis do DEB e sinalizador local,rota direta com imagem,"cadastro, entrada com código, controle, visor e soltura após F8",aprovado,instalacao-final.md
+deb-relay,VM Xvfb e coturn,dois painéis do DEB sem caminho UDP direto,relay UDP com imagem,"duas credenciais emitidas, relay confirmado nos painéis, visor, entrada e soltura após F8",aprovado,instalacao-final.md
 mac-mac-dir-ent,duas operadoras,"macOS para macOS, imagem nao",internet direta,,pendente,
 mac-mac-dir-img,duas operadoras,"macOS para macOS, imagem sim",internet direta,,pendente,
 mac-mac-rel-ent,duas operadoras,"macOS para macOS, imagem nao",internet por relay,,pendente,

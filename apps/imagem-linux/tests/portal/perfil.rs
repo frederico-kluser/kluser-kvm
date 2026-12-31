@@ -1,86 +1,29 @@
 //! B5. O mesmo relógio marca os pixels da fonte sintética e a leitura de Screen.
 //! Não altera o protocolo da sessão e não tem acesso a uma tela da máquina.
-use std::io::Read;
+use std::io::Write;
+use std::ops::Range;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use gst::prelude::*;
-use kkvm_lab::{Report, Samples, scene};
+use kkvm_lab::scene::{self, FULL_HD as SIZE, paint_full};
+use kkvm_lab::{Report, Samples};
 use kkvm_media::Studio;
 use kkvm_media_linux::clock;
 use kkvm_workbench::{A, press, release};
 
 use super::continua::Pair;
 
-const SIZE: (u32, u32) = (1920, 1080);
 const MS: Duration = Duration::from_millis(1);
 const STEP: Duration = Duration::from_millis(100);
-
-/// O mesmo desenho de scene::bgra. Preencher uma linha de cada bloco e copiar
-/// as demais evita recalcular dois milhões de cores a cada quadro.
-fn paint(bytes: &mut [u8], number: u32, motion: Option<u32>) {
-    const CELL: usize = 120;
-    const STRIDE: usize = 16 * CELL * 4;
-    for (row, band) in bytes
-        .as_chunks_mut::<{ STRIDE * CELL }>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        let (start, rest) = band.split_at_mut(STRIDE);
-        for (col, block) in start
-            .as_chunks_mut::<{ CELL * 4 }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let [r, g, b] = scene::pixel((col * CELL) as u32, (row * CELL) as u32, SIZE, number);
-            for pixel in block.as_chunks_mut::<4>().0 {
-                pixel.copy_from_slice(&[b, g, r, 255]);
-            }
-        }
-        for line in rest.as_chunks_mut::<STRIDE>().0 {
-            line.copy_from_slice(start);
-        }
-        let Some(index) = motion else { continue };
-        // Faixas em movimento acima e abaixo do centro que guarda o número.
-        // Cada faixa tem um padrão novo. Assim a compressão tem trabalho
-        // contínuo, mesmo quando dois números consecutivos diferem pouco.
-        for (part, strip) in band
-            .as_chunks_mut::<{ STRIDE * 8 }>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            if (1..14).contains(&part) {
-                continue;
-            }
-            let (top, remaining) = strip.split_at_mut(STRIDE);
-            let mut state = index
-                .wrapping_mul(12347)
-                .wrapping_add((row * 15 + part) as u32);
-            for block in top.as_chunks_mut::<{ 4 * 24 }>().0 {
-                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-                let value = (state >> 24) as u8;
-                for pixel in block.as_chunks_mut::<4>().0 {
-                    *pixel = [value, value, value, 255];
-                }
-            }
-            for line in remaining.as_chunks_mut::<STRIDE>().0 {
-                line.copy_from_slice(top);
-            }
-        }
-    }
-}
 
 #[test]
 fn a_fonte_escreve_a_hora_e_o_complemento_dela_nos_pixels() {
     let mut bytes = vec![0; (SIZE.0 * SIZE.1 * 4) as usize];
     let mark = 0x5e81_0bd3;
-    paint(&mut bytes, mark, Some(1));
+    paint_full(&mut bytes, mark, Some(1));
     let read = scene::read(SIZE, |x, y| {
         let i = ((y * SIZE.0 + x) * 4) as usize;
         [bytes[i + 2], bytes[i + 1], bytes[i]]
@@ -100,7 +43,10 @@ fn gerar_fonte() {
     let moving = std::env::var("KKVM_MOVIMENTO").unwrap() == "true";
     gst::init().unwrap();
     let name = format!("kkvm-numbered-{trial}");
-    let index = AtomicU32::new(0);
+    // Guarde só os instantes marcados, para contar a oferta na mesma janela
+    // em que o outro processo mede a chegada dos quadros.
+    let marks = Arc::new(Mutex::new(Vec::new()));
+    let offered = marks.clone();
     let pipeline = gst::parse::launch(&format!(
             r#"videotestsrc is-live=true pattern=black ! video/x-raw,format=BGRx,width=1920,height=1080,framerate=60/1 ! identity name=clock ! pipewiresink mode=provide stream-properties="props,node.name={name},media.class=Video/Source,media.role=Screen""#
         )).unwrap().downcast::<gst::Pipeline>().unwrap();
@@ -121,14 +67,26 @@ fn gerar_fonte() {
         }
         // A origem é comum aos processos, renovada a cada repetição.
         let mark = (clock::now().saturating_sub(epoch) / 1_000) as u32;
-        let motion = moving.then(|| index.fetch_add(1, Ordering::Relaxed));
-        paint(frame.as_mut_slice(), mark, motion);
+        let motion = {
+            let mut marks = offered.lock().unwrap();
+            let index = marks.len() as u32;
+            marks.push(mark);
+            moving.then_some(index)
+        };
+        paint_full(frame.as_mut_slice(), mark, motion);
         gst::PadProbeReturn::Ok
     })
     .unwrap();
     pipeline.set_state(gst::State::Playing).unwrap();
-    let mut byte = [0];
-    assert_eq!(std::io::stdin().read(&mut byte).unwrap(), 0);
+    let interval = std::io::read_to_string(std::io::stdin()).unwrap();
+    // Um canal fechado sem intervalo indica que o processo da bancada saiu.
+    if let Some((from, to)) = interval.trim().split_once(' ') {
+        let range = from.parse::<u32>().unwrap()..to.parse().unwrap();
+        let marks = marks.lock().unwrap();
+        let count = marks.iter().filter(|&t| range.contains(t)).count();
+        eprintln!("Quadros oferecidos pela fonte no intervalo útil {count}");
+        assert_ne!(count, 0, "fonte parada");
+    }
     // Não espere o destrutor do pipeline se o leitor já saiu.
     std::process::exit(0)
 }
@@ -143,7 +101,7 @@ impl Source {
     fn start(trial: u32, moving: bool) -> Self {
         let origin = Instant::now();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "perfil::gerar_fonte"])
+            .args(["--ignored", "--nocapture", "--exact", "perfil::gerar_fonte"])
             .env("KKVM_REPETICAO", trial.to_string())
             .env("KKVM_ORIGEM", clock::from_instant(origin).to_string())
             .env("KKVM_MOVIMENTO", moving.to_string())
@@ -158,12 +116,19 @@ impl Source {
         }
     }
 
-    fn finish(mut self) {
+    fn finish(mut self, interval: Range<Instant>) {
         assert!(
             self.child.try_wait().unwrap().is_none(),
             "a fonte parou antes da sessão"
         );
-        drop(self.child.stdin.take());
+        let micros = |at: Instant| (at - self.origin).as_micros();
+        writeln!(
+            self.child.stdin.take().unwrap(),
+            "{} {}",
+            micros(interval.start),
+            micros(interval.end)
+        )
+        .unwrap();
         let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -210,14 +175,24 @@ impl Drop for Source {
 struct Measurements {
     keys: Samples,
     pictures: Samples,
+    panel: Samples,
     full: usize,
     repeated: usize,
     skipped: usize,
 }
 
+fn interval(seconds: u32) -> Range<Instant> {
+    let start = Instant::now();
+    start..start + Duration::from_secs(seconds.into())
+}
+
 impl Measurements {
-    fn measure(&mut self, pair: &Pair, source: Option<&Source>, seconds: u32) {
-        let start = Instant::now();
+    fn measure(
+        &mut self,
+        pair: &Pair,
+        source: Option<&Source>,
+        Range { start, end }: Range<Instant>,
+    ) {
         let mut next = start;
         let mut frame = pair
             .screen
@@ -228,7 +203,6 @@ impl Measurements {
         let mut previous = None;
         let mut pending = None;
         let mut edges = Vec::new();
-        let end = start + Duration::from_secs(seconds.into());
         while Instant::now() < end || pending.is_some() {
             pair.active();
             let now = Instant::now();
@@ -247,7 +221,11 @@ impl Measurements {
                     pending = None;
                 }
             }
-            if let Some(screen) = &pair.screen {
+            // Uma soltura pendente pode terminar depois do intervalo. Os
+            // quadros seguintes já ficam fora da contagem da fonte.
+            if now < end
+                && let Some(screen) = &pair.screen
+            {
                 let (id, picture) = screen.latest().expect("imagem");
                 if id != frame {
                     let source = source.expect("uma imagem exige uma fonte");
@@ -311,6 +289,12 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
         .with("fonte", "1920 × 1080 a 60 Hz")
         .with("movimento nas faixas", moving)
         .with("intervalo de consulta (ms)", 1);
+    let render = match std::env::var("KKVM_SUPERFICIE").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(_) => false,
+        _ => panic!("use 0 ou 1 em KKVM_SUPERFICIE"),
+    };
+    let mut surface = Samples::default();
     report.trials = trials;
     report.warmup_ms = u64::from(warmup) * 1_000;
     let mut off = Measurements::default();
@@ -323,17 +307,26 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
             let source = video.then(|| Source::start(trial, moving));
             *stream.lock().unwrap() = source.as_ref().map(Source::node);
             let pair = Pair::start(studio.clone(), video);
+            let panel = render
+                .then(|| super::superficie::Panel::start(&pair, source.as_ref().map(|s| s.origin)));
             let mut discarded = Measurements::default();
-            discarded.measure(&pair, source.as_ref(), warmup);
+            discarded.measure(&pair, source.as_ref(), interval(warmup));
             report.discarded += (discarded.pictures.len() + discarded.keys.len()) as u64;
             let samples = if video { &mut on } else { &mut off };
             let before = samples.keys.len();
             let frames = samples.pictures.len();
-            samples.measure(&pair, source.as_ref(), seconds);
+            let measured = interval(seconds);
+            samples.measure(&pair, source.as_ref(), measured.clone());
+            if let Some(panel) = panel {
+                let count = surface.len();
+                report.discarded +=
+                    panel.finish(&pair, measured.clone(), &mut surface, &mut samples.panel);
+                assert_eq!(surface.len() > count, video);
+            }
             pair.stop();
             stream.lock().unwrap().take();
             if let Some(source) = source {
-                source.finish();
+                source.finish(measured);
             }
             assert_eq!(samples.keys.len() - before, (seconds * 10) as usize);
             let received = samples.pictures.len() - frames;
@@ -347,6 +340,16 @@ pub(super) fn run(studio: Arc<dyn Studio>, stream: &Mutex<Option<super::Stream>>
     report.add("tecla até a soltura em B, sem imagem", &off.keys, None);
     report.add("tecla até a soltura em B, com imagem", &on.keys, None);
     report.add("fonte até a imagem decodificada", &on.pictures, None);
+    if render {
+        assert_eq!(surface.len(), on.panel.len());
+        report.add("desenho e leitura do painel, sem imagem", &off.panel, None);
+        report.add("desenho e leitura do painel, com imagem", &on.panel, None);
+        report.add(
+            "fonte até o visor desenhado e lido de volta",
+            &surface,
+            None,
+        );
+    }
     println!("{report}");
     println!(
         "Novos em 1080p {}, repetidos {}, não lidos {}, diferença p95 da entrada {:.2} µs",

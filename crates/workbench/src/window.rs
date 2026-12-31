@@ -36,6 +36,14 @@ impl Window {
             .ask(kkvm_engine::Command::GoOnline(profile));
     }
 
+    /// Simula a abertura da janela local, sem anúncio.
+    pub fn receive_by_code(&self) {
+        self.0
+            .state()
+            .engine()
+            .ask(kkvm_engine::Command::CodeReception(true));
+    }
+
     /// Abre o aplicativo.
     pub fn open(config: Config) -> Self {
         let app = App::new(Engine::start(config).expect("motor"));
@@ -51,6 +59,23 @@ impl Window {
                 app,
             );
         Self(harness)
+    }
+
+    /// Uma fase de medição só conta enquanto o controle continua ativo.
+    /// Em caso de parada, informe apenas a causa, sem reproduzir o conteúdo da tela.
+    pub fn require_control(&self) {
+        let view = self.0.state().engine().view();
+        let stage = view.session.as_ref().map(|session| session.stage);
+        assert!(
+            stage == Some(kkvm_engine::Stage::Active),
+            "controle interrompido, etapa {stage:?}, causa e motivo {:?}",
+            view.outcome.as_ref().map(|outcome| (
+                outcome.cause,
+                outcome
+                    .ending
+                    .map(|end| (end.reason, end.by_peer, end.tally))
+            )),
+        );
     }
 
     /// Uma volta do laço da janela.

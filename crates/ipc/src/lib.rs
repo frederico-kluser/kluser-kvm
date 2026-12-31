@@ -81,6 +81,11 @@ pub struct Beat {
     pub network: u32,
 }
 
+impl Beat {
+    /// Intervalo entre duas leituras do contador da interface pelo motor.
+    pub const PERIOD: std::time::Duration = std::time::Duration::from_millis(100);
+}
+
 /// O que o painel pede.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -92,6 +97,8 @@ pub enum Order {
     Release(Vec<Held>),
     /// Conversar com o processo do par, ainda sem capturar nem aplicar entrada.
     Open(Opening),
+    /// Conversar apenas sobre a imagem. Esta sessão nunca abre dispositivos de entrada.
+    OpenVideo(Opening),
     /// Ensaiar a tecla de saída.
     Rehearse,
     /// A tecla de saída foi vista na janela focada, onde só o compositor captura.
@@ -275,6 +282,7 @@ message!(Order {
     11 => Alive(beat),
     12 => Stop(reason),
     13 => Admit,
+    14 => OpenVideo(opening),
 });
 message!(Event {
     1 => Capabilities(session, list),

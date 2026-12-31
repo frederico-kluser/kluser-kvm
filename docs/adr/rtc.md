@@ -79,6 +79,29 @@ aciona o freio, pois uma fila curta pode descartar antes de o atraso aumentar. O
 um segundo evita contar os mesmos descartes duas vezes. Depois de duas freadas próximas, o controlador
 limita o crescimento da taxa e as sondas enquanto verifica a recuperação.
 
+A referência é a menor ida e volta dos últimos 60 segundos. A imagem cede quando a menor
+medida dos últimos 200 ms supera a referência por mais de 25 ms. Em caminhos curtos,
+esse limite cai para uma ida e volta de referência mais 15 ms. O mesmo critério indica
+quando a fila esvaziou.
+
+Uma amostra com 120 ms adicionais, ou 95 ms adicionais durante 125 ms, aciona o freio.
+Com uma estimativa abaixo de 5 Mbit/s, o controlador subtrai dos dois limites o que
+sobrar de 25 ms depois de descontar a ida e volta de referência. Por exemplo, com
+uma referência de 4 ms e uma estimativa de 4 Mbit/s, a imagem cede com mais de
+19 ms de fila e freia acima de 99 ms de uma vez ou 74 ms sustentados. Caminhos
+de 25 ms ou mais mantêm os prazos anteriores.
+
+Uma exceção protege a entrada quando o vídeo já está em 720p30. Se a referência
+é inferior a 10 ms e houve duas freadas com menos de cinco segundos de intervalo
+nos últimos 20 segundos, uma resposta com mais de 50 ms adicionais basta para
+frear outra vez. Nesse caso contam apenas respostas recebidas. O silêncio por
+50 ms é normal entre relatórios de recepção.
+
+Após frear, o controlador acompanha as novas respostas. Se a fila continua
+diminuindo, ele não usa a latência elevada como nova referência. Só considera
+uma mudança de caminho depois de 500 ms sem melhora significativa. A última
+resposta de antes da freada pode ter sido medida antes de a fila se formar.
+
 Na troca de rota, `limit_images` descarta medidas pendentes do caminho anterior. Aplica o teto da
 nova rota à taxa inicial, à procura de banda e às estimativas que o motor recebe, mantendo a intenção
 de pausa. O parâmetro de procura da str0m orienta as sondas. O limite de envio do relay continua

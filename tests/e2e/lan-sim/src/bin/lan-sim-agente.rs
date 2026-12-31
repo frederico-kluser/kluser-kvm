@@ -35,14 +35,29 @@ fn main() {
     let (hands, answer) = (person.clone(), tell.clone());
     let (listening, heard) = channel::<()>();
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        let mut period = None;
         while let Ok(Some(ask)) = hear(&mut asks) {
+            #[cfg(windows)]
+            if matches!(ask, ToHands::Measure) && period.is_none() {
+                period =
+                    Some(kkvm_platform_windows::bench::request_period().expect("período de 1 ms"));
+            }
             answer(&hands.act(ask));
         }
         drop(listening);
     });
 
     let platform = person.desk.platform();
-    kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
+    {
+        #[cfg(target_os = "macos")]
+        let _activity = {
+            // A mesma prioridade da thread que atende o agente instalado.
+            kkvm_platform_macos::be_interactive();
+            kkvm_platform_macos::input_activity()
+        };
+        kkvm_agent::serve_stdio(platform, || std::process::abort()).expect("painel");
+    }
     tell(&FromHands::Over {
         edges: person.look().clone(),
         pressed: person.desk.pressed().len(),
@@ -83,9 +98,7 @@ impl Person {
                     }
                 }
             }
-            #[cfg(unix)]
             ToHands::Measure => return FromHands::Usage(kkvm_lan_sim::Sample::now()),
-            #[cfg(unix)]
             ToHands::Move(seconds) => {
                 let start = Instant::now();
                 let period = Duration::from_millis(1);
@@ -101,7 +114,6 @@ impl Person {
                 );
                 return FromHands::Late(late);
             }
-            #[cfg(unix)]
             ToHands::Check(count) => {
                 let deadline = Instant::now() + PATIENCE;
                 while self.desk.cursor() != (i64::from(count) * 256, 0) {

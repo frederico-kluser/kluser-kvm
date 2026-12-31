@@ -42,6 +42,80 @@ type Stand = Harness<'static, State>;
 /// Número da cena que aparece como a tela do outro computador.
 const NUMBER: u32 = 0x00C0_FFEE;
 
+#[test]
+fn permissoes_do_mac_separam_o_seletor_da_gravacao_e_atualizam_nas_duas_telas() {
+    use kkvm_engine::Engine;
+    use kkvm_platform::DeviceError;
+    use kkvm_ui::App;
+    use kkvm_workbench::{Computer, until};
+
+    let (computer, config) = Computer::new("Mesa");
+    computer.desk.pretend(SessionKind::MacAqua);
+    computer
+        .desk
+        .refuse(Function::Receive, Some(DeviceError::Permission));
+    let app = App::new(Engine::start(config).expect("motor"));
+    let mut stand = Harness::builder()
+        .with_size([720., 1_500.])
+        .with_context_setup(apply_theme)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
+    assert!(control(&stand, "Atualizar").is_none());
+    stand.state_mut().set_screen_permission(false);
+    until("diagnóstico da entrada", || {
+        stand.step();
+        texts(&stand)
+            .iter()
+            .any(|t| t == "Teclado e mouse · negados")
+    });
+    assert!(
+        texts(&stand)
+            .iter()
+            .any(|t| t == "Gravação de tela · pendente")
+    );
+    computer.desk.refuse(Function::Receive, None);
+    control(&stand, "Atualizar").unwrap().click();
+    stand.remove_cursor();
+    until("nova consulta da entrada", || {
+        stand.step();
+        texts(&stand)
+            .iter()
+            .any(|t| t == "Teclado e mouse · permitidos")
+    });
+    assert!(stand.state_mut().take_permission_refresh());
+    assert!(!stand.state_mut().take_permission_refresh());
+    for button in ["Mais opções", "Ajustes"] {
+        control(&stand, button).unwrap().click();
+        stand.remove_cursor();
+        stand.run_ok();
+    }
+    let labels = texts(&stand);
+    assert!(labels.iter().any(|t| t == "Seletor de monitor do macOS"));
+    assert!(
+        labels
+            .iter()
+            .any(|t| t.contains("Gravação de Tela e Áudio"))
+    );
+    control(&stand, "Conferir de novo").unwrap().click();
+    stand.remove_cursor();
+    stand.run_ok();
+    assert!(stand.state_mut().take_permission_refresh());
+    stand.state_mut().set_screen_permission(true);
+    stand.run_ok();
+    let labels = texts(&stand);
+    assert!(labels.iter().any(|t| t == "Gravação de tela · permitida"));
+    assert!(
+        !labels
+            .iter()
+            .any(|t| t.contains("Gravação de Tela e Áudio"))
+    );
+}
+
 /// A tela do outro computador, parada em uma imagem.
 fn on_air() -> Screen {
     let colors = Colors {
@@ -117,6 +191,12 @@ fn idle() -> Snapshot {
         interface: Some(wired.name.clone()),
         interfaces: vec![wired],
         searching: false,
+        trusted_reception: false,
+        code_listening: false,
+        code_paused: false,
+        direct_access: Vec::new(),
+        pending_display: None,
+        can_save_display: true,
         receiving: None,
         computers: Vec::new(),
         pairing: None,
@@ -204,6 +284,27 @@ fn scenes() -> Vec<Scene> {
         session
     };
     vec![
+        scene("inicio", "", {
+            let mut view = idle();
+            view.code_listening = true;
+            view.receiving = Some(Receiving {
+                addresses: vec![SocketAddr::from(([192, 168, 4, 11], 19446))],
+                pairing: true,
+                until: None,
+            });
+            view
+        }),
+        scene("inicio-salvos", "", {
+            let mut view = idle();
+            view.code_listening = true;
+            view.receiving = Some(Receiving {
+                addresses: vec![SocketAddr::from(([10, 20, 30, 40], 19446))],
+                pairing: true,
+                until: None,
+            });
+            view.computers = computers();
+            view
+        }),
         scene("internet", "Internet", idle()),
         scene(
             "internet-codigo",
@@ -276,7 +377,7 @@ fn scenes() -> Vec<Scene> {
                 receiving: Some(Receiving {
                     addresses: vec![([192, 0, 2, 10], 19446).into()],
                     pairing: true,
-                    until: in_two_minutes(),
+                    until: Some(in_two_minutes()),
                 }),
                 ..idle()
             }
@@ -428,6 +529,11 @@ fn fill(window: HarnessBuilder<State>, scene: &Scene) -> Stand {
         |ui, (screens, view, asks): &mut State| asks.extend(screens.show(ui, view)),
         (Screens::default(), scene.view.clone(), Vec::new()),
     );
+    if !scene.tab.is_empty() && control(&stand, "Mais opções").is_some() {
+        control(&stand, "Mais opções").unwrap().click();
+        stand.remove_cursor();
+        stand.run_ok();
+    }
     if !scene.tab.is_empty() {
         control(&stand, scene.tab).expect("aba").click();
         stand.remove_cursor();

@@ -1,17 +1,15 @@
 //! Pasta de dados: preferências, computadores pareados e a trava que impede dois programas ao mesmo tempo.
 
-use std::fmt;
-use std::fs::{DirBuilder, File, TryLockError};
-use std::io;
-use std::path::{Path, PathBuf};
+mod identity;
 
-use kkvm_identity::{OsVault, sha256};
+use std::fmt;
+use std::fs::{DirBuilder, File, Metadata, OpenOptions, TryLockError};
+use std::io;
+use std::path::PathBuf;
 
 /// Pasta de dados em uso por este programa. A trava some com ele, mesmo que ele caia.
 pub struct Folder {
     path: PathBuf,
-    /// Nome no cofre do sistema.
-    service: String,
     _lock: File,
 }
 
@@ -22,6 +20,10 @@ pub enum FolderError {
     Nowhere,
     /// Outro programa aberto usa a mesma pasta.
     InUse,
+    /// Um link ou permissões inadequadas exporiam os dados da instalação.
+    Unsafe,
+    /// A identidade local não pôde ser carregada ou criada.
+    Identity,
     /// Leitura ou gravação.
     Io(io::Error),
 }
@@ -33,6 +35,12 @@ impl fmt::Display for FolderError {
                 "O sistema não informa onde guardar os dados. Use --dados com uma pasta.",
             ),
             Self::InUse => f.write_str("O Kluser KVM já está aberto neste computador."),
+            Self::Unsafe => f.write_str(
+                "Escolha uma pasta privada desta conta, sem links nos arquivos da instalação.",
+            ),
+            Self::Identity => f.write_str(
+                "Não foi possível abrir a identidade local. Confira as permissões da pasta ou restaure a cópia de segurança da instalação.",
+            ),
             Self::Io(error) => write!(f, "Não foi possível usar a pasta de dados: {error}."),
         }
     }
@@ -49,30 +57,50 @@ impl From<io::Error> for FolderError {
 impl Folder {
     /// Abre a pasta escolhida, ou a padrão, e a reserva para este programa.
     pub fn open(chosen: Option<PathBuf>) -> Result<Self, FolderError> {
-        let service = chosen
-            .as_deref()
-            .map_or(OsVault::SERVICE.into(), service_for);
-        let path = chosen.or_else(usual).ok_or(FolderError::Nowhere)?;
+        let base = chosen.or_else(usual).ok_or(FolderError::Nowhere)?;
+        // Os pares e ajustes vinculados à identidade do cofre antigo permanecem
+        // intactos na raiz. A nova identidade exige novo pareamento.
+        let path = base.join("instalacao");
         let mut builder = DirBuilder::new();
         builder.recursive(true);
         // Só quem usa o computador lê a lista de pares.
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&base)?;
+        let root = base.symlink_metadata()?;
+        if !root.is_dir() || !owned(&root) {
+            return Err(FolderError::Unsafe);
+        }
         builder.create(&path)?;
-        let lock = File::options()
+        let directory = path.symlink_metadata()?;
+        if !directory.is_dir() || !private(&directory) {
+            return Err(FolderError::Unsafe);
+        }
+        let lock = options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(path.join("em-uso"))?;
+        check_file(&lock)?;
         match lock.try_lock() {
-            Ok(()) => Ok(Self {
-                path,
-                service,
-                _lock: lock,
-            }),
-            Err(TryLockError::WouldBlock) => Err(FolderError::InUse),
-            Err(TryLockError::Error(error)) => Err(error.into()),
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(FolderError::InUse),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
         }
+        let folder = Self { path, _lock: lock };
+        // A troca atômica dos JSON usa arquivos .parcial na mesma pasta privada.
+        // Recuse também links nesses caminhos antes de entregar os nomes ao motor.
+        for file in [folder.settings(), folder.peers()] {
+            for path in [file.with_extension("parcial"), file] {
+                match path.symlink_metadata() {
+                    Ok(info) if info.is_file() && private(&info) => {}
+                    Ok(_) => return Err(FolderError::Unsafe),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Ok(folder)
     }
 
     /// Preferências.
@@ -85,18 +113,69 @@ impl Folder {
         self.path.join("computadores.json")
     }
 
-    /// Nome da identidade no cofre do sistema.
-    pub fn service(&self) -> &str {
-        &self.service
+    /// Reserva a apresentação inicial dos diálogos uma única vez por instalação.
+    /// O arquivo vazio não registra respostas nem autoriza acesso a nenhum par.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn begin_permissions(&self) -> bool {
+        options()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join("permissoes-macos"))
+            .is_ok()
     }
 }
 
-/// Cada pasta escolhida tem identidade própria: dois programas no mesmo computador são dois pares.
-fn service_for(path: &Path) -> String {
-    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-    let hash = sha256(path.as_os_str().as_encoded_bytes());
-    let tag: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
-    format!("{} {tag}", OsVault::SERVICE)
+fn options() -> OpenOptions {
+    let mut options = File::options();
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        // Também evita esperar ao abrir um FIFO no lugar de um arquivo.
+        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        options.mode(0o600).custom_flags(flags.bits().cast_signed());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options
+}
+
+fn owned(info: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        info.uid() == rustix::process::geteuid().as_raw() && info.mode() & 0o022 == 0
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }
+}
+
+fn private(info: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mode = if info.is_dir() { 0o700 } else { 0o600 };
+        if info.mode() & 0o777 != mode || (info.is_file() && info.nlink() != 1) {
+            return false;
+        }
+    }
+    owned(info)
+}
+
+fn check_file(file: &File) -> Result<(), FolderError> {
+    let info = file.metadata()?;
+    if !info.is_file() || !private(&info) {
+        return Err(FolderError::Unsafe);
+    }
+    Ok(())
 }
 
 /// Pasta padrão de cada sistema, só deste computador.
@@ -110,7 +189,10 @@ fn usual() -> Option<PathBuf> {
     }
     let home = std::env::home_dir().filter(|h| h.is_absolute());
     if cfg!(target_os = "macos") {
-        return Some(home?.join("Library/Application Support/Kluser KVM"));
+        // O macOS pode manter a pasta padrão em outro volume. Valide o
+        // proprietário e o modo do destino e mantenha a subpasta privada.
+        let path = home?.join("Library/Application Support/Kluser KVM");
+        return Some(path.canonicalize().unwrap_or(path));
     }
     let config = variable("XDG_CONFIG_HOME").or_else(|| Some(home?.join(".config")));
     Some(config?.join("kluser-kvm"))
@@ -119,6 +201,24 @@ fn usual() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abrir_a_pasta_nao_consume_os_dialogos_da_primeira_janela() {
+        let root = tempfile::tempdir().unwrap();
+        let open = |name: &str| Folder::open(Some(root.path().join(name))).unwrap();
+        drop(open("a"));
+        let first = open("a");
+        assert!(first.begin_permissions());
+        assert!(!first.begin_permissions());
+        assert!(
+            std::fs::read(first.path.join("permissoes-macos"))
+                .unwrap()
+                .is_empty()
+        );
+        drop(first);
+        assert!(!open("a").begin_permissions());
+        assert!(open("b").begin_permissions());
+    }
 
     #[test]
     fn uma_pasta_serve_a_um_programa_por_vez() {
@@ -133,10 +233,16 @@ mod tests {
 
     #[test]
     fn cada_pasta_escolhida_tem_a_propria_identidade() {
-        let a = service_for(Path::new("a"));
-        assert_eq!(a, service_for(Path::new("a")));
-        assert_ne!(a, service_for(Path::new("b")));
-        assert_ne!(a, OsVault::SERVICE);
+        let root = tempfile::tempdir().unwrap();
+        let identity = |name: &str| {
+            let folder = Folder::open(Some(root.path().join(name))).unwrap();
+            let me = folder.identity().unwrap();
+            assert!(!me.is_ephemeral());
+            me.id()
+        };
+        let first = identity("a");
+        assert!(first == identity("a"));
+        assert!(first != identity("b"));
         assert!(usual().is_some_and(|p| p.is_absolute()));
     }
 }

@@ -5,12 +5,12 @@ precisa registrar as duas chaves públicas e permitir esse par. A pessoa no comp
 continua decidindo a cada pedido. O aplicativo não inicia uma conexão pela internet se a rede
 local falhar.
 
-Para o cadastro, abra **Internet** em cada computador e use **Copiar chave pública**.
+Para o cadastro, abra **Mais opções → Internet** em cada computador e use **Copiar chave pública**.
 Envie os 64 dígitos pelo canal combinado com quem administra o serviço. Essa chave
 identifica a instalação. A [administração do sinalizador](api-signal.md#rodar)
 precisa da chave pública de cada lado. O identificador curto de **Ajustes** serve
-só para distinguir os computadores. Se o cofre estiver indisponível, a chave muda
-ao reabrir o aplicativo. A cópia é local e não faz contato com o servidor.
+só para distinguir os computadores. Ao atualizar da versão que usava o cofre do sistema,
+cadastre a nova identidade local. A cópia é local e não faz contato com o servidor.
 
 1. Em cada computador, abra **Internet**, confira o nome do servidor de confiança e digite a
    origem HTTPS, como `https://kvm.example.com`. Só **Entrar no servidor** inicia o contato.
@@ -56,7 +56,13 @@ O [ensaio das duas telas](../crates/ui/tests/telas/internet.rs) iniciou a sessã
 direta onze vezes, com um servidor em loopback configurado pela bancada. Depois da
 entrada, acionou os controles pelos nomes, confirmou o aviso de endereço, a escolha
 da imagem, a tecla de saída e a exigência de novo acesso ao final. A validação de
-HTTPS do formulário tem um teste separado. Nenhum servidor público foi usado.
+HTTPS do formulário tem um teste separado. Também conferimos o percurso de
+**Copiar chave pública** até a saída por F8 em [dois painéis instalados do
+DEB](../reports/instalacao-final.md#controle-com-o-deb-e-o-sinalizador).
+A borda privada usou um certificado descartável e códigos simulados.
+Repetimos o teste com **Usar só relay**, bloqueando a troca direta de UDP.
+Os dois painéis identificaram o relay UDP e a sessão incluiu imagem e
+entrada. Nenhum servidor público foi usado.
 
 Na execução de 27 de dezembro de 2026 o controle parou nos dois lados em 44,733 s após
 interromper o servidor logo depois da primeira renovação periódica. É uma observação

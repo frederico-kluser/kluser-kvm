@@ -30,7 +30,9 @@ pub fn open(folder: Option<PathBuf>) -> ExitCode {
         Ok(config) => config,
         Err(problem) => return tell(&problem.to_string()),
     };
-    finish(run(SIZE, |cc| Ok(Box::new(Desktop::new(cc, config)?))))
+    finish(run(SIZE, |cc| {
+        Ok(Box::new(Desktop::new(cc, config, folder)?))
+    }))
 }
 
 /// Mostra um problema que impede o começo.
@@ -88,29 +90,104 @@ fn icone_da_janela() {
 }
 
 /// O aplicativo.
-struct Desktop(App);
+struct Desktop {
+    app: App,
+    /// Mantém a instalação reservada durante toda a vida da janela.
+    _folder: Folder,
+    #[cfg(target_os = "macos")]
+    first_window: bool,
+    #[cfg(target_os = "macos")]
+    in_front: bool,
+}
 
 impl Desktop {
-    fn new(cc: &CreationContext<'_>, config: Config) -> Result<Self, Problem> {
+    fn new(cc: &CreationContext<'_>, mut config: Config, folder: Folder) -> Result<Self, Problem> {
         if let Some(state) = &cc.wgpu_render_state {
             install_viewer(state);
         }
         let ctx = cc.egui_ctx.clone();
+        config.settings.prefer_code();
+        let receive = !config.settings.code_paused;
         let engine = Engine::start(Config {
             notify: Arc::new(move || ctx.request_repaint()),
             ..config
         })?;
-        Ok(Self(App::new(engine)))
+        if receive {
+            engine.ask(kkvm_engine::Command::CodeReception(true));
+        }
+        Ok(Self {
+            app: App::new(engine),
+            _folder: folder,
+            #[cfg(target_os = "macos")]
+            in_front: false,
+            #[cfg(target_os = "macos")]
+            first_window: !cfg!(test)
+                && std::env::var_os("CI").is_none()
+                && std::env::var_os("RUNNER_ENVIRONMENT").is_none()
+                && std::env::var_os("KKVM_VM_DESCARTAVEL").is_none(),
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn permissions(&mut self, ctx: &Context) {
+        use kkvm_engine::Command;
+        use kkvm_platform::Function;
+
+        let visible = ctx.input(|i| {
+            let window = i.viewport();
+            window.focused.unwrap_or(i.focused)
+                && window.minimized != Some(true)
+                && window.occluded != Some(true)
+        });
+        let returned = visible && !self.in_front;
+        self.in_front = visible;
+        let refresh = self.app.take_permission_refresh();
+        if !visible || !(self.first_window || returned || refresh) {
+            return;
+        }
+        let view = self.app.engine().view();
+        if view.locked || view.session.is_some() || view.pairing.is_some() {
+            return;
+        }
+        // O seletor de monitor funciona mesmo sem a permissão de gravação.
+        // Consulte o processo da janela, que é quem compartilha a tela.
+        if returned || refresh {
+            self.app
+                .set_screen_permission(kkvm_media_macos::screen_permission());
+            ctx.request_repaint();
+        }
+        let engine = self.app.engine();
+        let Some(abilities) = &view.abilities else {
+            return;
+        };
+        if returned && !self.first_window && !refresh {
+            engine.ask(Command::Diagnose);
+        }
+        if !std::mem::take(&mut self.first_window) || !self._folder.begin_permissions() {
+            return;
+        }
+        // Acessibilidade é pedida pelo próprio agente que receberá os comandos.
+        // Uma permissão já concedida pode aparecer como não verificável no Mac.
+        if abilities.list.iter().any(|cap| {
+            cap.function == Function::Receive
+                && !cap.availability.is_ready()
+                && cap.availability.can_request()
+        }) {
+            engine.ask(Command::Request(Function::Receive));
+        }
+        kkvm_media_macos::request_screen_permission();
     }
 }
 
 impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &Context, _: &mut Frame) {
-        self.0.logic(ctx);
+        self.app.logic(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut Frame) {
-        self.0.ui(ui);
+        self.app.ui(ui);
+        #[cfg(target_os = "macos")]
+        self.permissions(ui.ctx());
     }
 }
 

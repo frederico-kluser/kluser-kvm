@@ -8,7 +8,7 @@ use egui::{
 use crate::theme::palette;
 
 /// Largura do conteúdo. Linhas mais longas cansam a leitura.
-const COLUMN: f32 = 600.0;
+const COLUMN: f32 = 624.0;
 
 /// Peso de um botão.
 #[derive(Clone, Copy, PartialEq, Eq)]

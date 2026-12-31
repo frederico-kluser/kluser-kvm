@@ -77,6 +77,64 @@ const ALL: [State; 6] = [
 ];
 
 #[test]
+fn so_imagem_na_lan_nunca_admite_entrada() {
+    let video = Grants {
+        input: false,
+        video: true,
+    };
+    for role in [Role::Controller, Role::Receiver] {
+        let mut m = at(State::Ready, role, video);
+        let e = epoch(&m);
+        m.handle(ms(2), Event::TransportUp { epoch: e });
+        m.handle(ms(3), Event::VideoStarted { epoch: e });
+        assert_eq!(m.next_deadline(), None);
+        for step in [
+            Event::ExitProven { epoch: e },
+            ARM,
+            Event::Arm { over_image: true },
+            Event::DeviceReady {
+                epoch: e,
+                neutral: true,
+            },
+        ] {
+            assert!(m.handle(ms(4), step).is_empty());
+            assert_eq!(m.state(), State::Ready);
+            assert!(!m.admits_input(e, ms(4)));
+        }
+        assert!(!m.view().session.unwrap().exit_proven);
+        m.handle(
+            ms(5),
+            Event::VideoStopped {
+                epoch: e,
+                revoked: true,
+            },
+        );
+        assert_eq!(m.state(), State::Leaving);
+
+        let mut failed = at(State::Ready, role, video);
+        let e = epoch(&failed);
+        failed.handle(ms(2), Event::TransportUp { epoch: e });
+        failed.handle(ms(3), Event::VideoFailed { epoch: e });
+        assert_eq!(failed.state(), State::Leaving);
+
+        let mut online = at(State::Validating, role, video);
+        let e = epoch(&online);
+        online.handle(
+            ms(2),
+            Event::Authorized {
+                epoch: e,
+                grants: video,
+                lease: Some(Lease {
+                    until: ms(500),
+                    hard_limit: ms(1000),
+                }),
+            },
+        );
+        assert_eq!(online.state(), State::Leaving);
+    }
+}
+
+#[test]
 fn caminho_completo_nos_dois_papeis() {
     for role in [Role::Controller, Role::Receiver] {
         for state in ALL {
@@ -268,6 +326,33 @@ fn prazos_encerram_cada_etapa_de_espera() {
         );
         m.handle(ms(10) + wait, Event::Tick);
         assert_eq!(m.state(), State::Leaving, "{state:?}");
+    }
+}
+
+#[test]
+fn assistir_na_lan_nao_exige_ativar_a_entrada_e_a_espera_volta_sem_video() {
+    for role in [Role::Controller, Role::Receiver] {
+        let mut m = at(State::Ready, role, BOTH);
+        let e = epoch(&m);
+        m.handle(ms(2), Event::TransportUp { epoch: e });
+        m.handle(ms(3), Event::VideoStarted { epoch: e });
+        let later = Limits::default().ready * 10;
+        assert!(m.handle(later, Event::Tick).is_empty());
+        assert_eq!(m.state(), State::Ready);
+        assert_eq!(m.next_deadline(), None);
+        assert!(m.handle(later, ARM).is_empty());
+        assert_eq!(m.state(), State::Ready);
+        m.handle(
+            later,
+            Event::VideoStopped {
+                epoch: e,
+                revoked: true,
+            },
+        );
+        let until = later + Limits::default().ready;
+        assert_eq!(m.next_deadline(), Some(until));
+        m.handle(until, Event::Tick);
+        assert_eq!(m.state(), State::Leaving);
     }
 }
 

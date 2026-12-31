@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod direct;
 mod failure;
 mod image;
 mod lan;
@@ -38,7 +39,7 @@ pub use failure::Failure;
 pub use kkvm_net::{Reach, RelayTransport, RouteKind};
 pub use kkvm_online::{GateProfile, OnlineError, ReasonCookie, ServerProfile};
 pub use online::{AccessStage, EntryCode, OnlineView};
-pub use process::{Installed, Launcher, Spawned};
+pub use process::{EventPipe, Installed, Launcher, Spawned};
 pub use settings::{EXIT_KEYS, Settings};
 pub use view::{
     Abilities, Computer, ImageEnd, ImageStage, ImageView, Me, Notice, Outcome, PairingView,
@@ -63,14 +64,31 @@ pub enum Command {
         /// Se aceita computadores ainda não pareados.
         pairing: bool,
     },
-    /// Deixar de receber.
+    /// Manter ou encerrar a recepção para pares, só na interface escolhida.
+    TrustedReception(bool),
+    /// Deixar de receber e desligar também a disponibilidade persistente.
     StopReceiving,
+    /// Receber por código na janela, sem anunciar o nome.
+    CodeReception(bool),
+    /// Parear se necessário e pedir a imagem, sem acesso ao teclado.
+    ConnectCode(SocketAddr),
+    /// Aceitar o convite de visualização e salvar essa autorização no destino.
+    RememberScreen(PeerId),
+    /// Solicitar somente a imagem na rede local.
+    View {
+        /// Computador escolhido.
+        peer: PeerId,
+        /// Endereço se conhecido.
+        at: Option<SocketAddr>,
+    },
     /// Parear com quem atende neste endereço.
     Pair(SocketAddr),
     /// Resposta à comparação do número de segurança, ou desistência.
     ConfirmPairing(bool),
     /// Trocar o nome de um par, só neste computador.
     RenamePeer(PeerId, String),
+    /// Autorizar um par na LAN sem confirmação por convite. `None` revoga.
+    DirectAccess(PeerId, Option<Grants>),
     /// Esquecer um par, encerrando a sessão com ele.
     Forget(PeerId),
     /// Iniciar a entrada no servidor escolhido e sair da descoberta local.
@@ -204,7 +222,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Inicia. Nada é anunciado, procurado ou capturado até a pessoa pedir.
+    /// Inicia. Só uma escolha já salva pode abrir a recepção local ao iniciar.
     pub fn start(config: Config) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

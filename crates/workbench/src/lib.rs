@@ -8,6 +8,8 @@
 #[cfg(feature = "window")]
 pub mod room;
 pub mod studio;
+#[cfg(feature = "surface")]
+pub mod surface;
 #[cfg(feature = "window")]
 pub mod window;
 
@@ -103,7 +105,7 @@ impl Launcher for Threads {
     fn launch(&self) -> io::Result<Spawned> {
         let (order_in, order_out) = io::pipe()?;
         let (mut from_agent, event_out) = io::pipe()?;
-        let (event_in, to_panel) = io::pipe()?;
+        let (event_in, to_panel) = kkvm_engine::EventPipe::open()?;
         let process = Process {
             desk: self.desk.process(),
             output: Arc::new(Mutex::new(Some(to_panel))),
@@ -134,7 +136,7 @@ impl Launcher for Threads {
         *lock(&self.current) = Some(process.clone());
         Ok(Spawned {
             orders: Box::new(order_out),
-            events: Box::new(event_in),
+            events: event_in,
             kill: Box::new(move || process.kill()),
         })
     }
@@ -157,6 +159,12 @@ impl Computer {
     /// Um computador que não conhece nenhum outro, com a configuração do motor dele.
     pub fn new(name: &str) -> (Self, Config) {
         Self::with(name, Identity::ephemeral(), &[], Limits::default())
+    }
+
+    /// Simula um cofre disponível sem ler ou gravar as credenciais da máquina.
+    pub fn with_vault(name: &str, vault: &kkvm_identity::MemoryVault) -> (Self, Config) {
+        let me = Identity::load_or_create(vault).expect("cofre da bancada");
+        Self::with(name, me, &[], Limits::default())
     }
 
     fn with(

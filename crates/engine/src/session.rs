@@ -82,6 +82,8 @@ pub(crate) struct Session {
     peer: PeerId,
     nickname: String,
     pub grants: Grants,
+    /// Só existe em uma sessão LAN autorizada para este monitor em particular.
+    pub direct_display: Option<[u8; 16]>,
     path: Path,
     talk: Talk,
     id: Option<SessionId>,
@@ -89,6 +91,10 @@ pub(crate) struct Session {
     generation: u32,
     pub wire: Option<Wire>,
     agent: Option<Worker>,
+    /// O pedido do agente vale só no processo dele. O motor também precisa
+    /// encaminhar os pulsos sem atraso, mesmo com o painel em segundo plano.
+    #[cfg(target_os = "macos")]
+    _activity: Option<kkvm_platform_macos::InputActivity>,
     /// O processo de entrada abriu a sessão. Daqui em diante é ele quem a encerra.
     pub open: bool,
     /// O sistema já entregou o que o processo de entrada precisa.
@@ -244,6 +250,7 @@ impl Core {
             peer,
             nickname: nickname.unwrap_or_default(),
             grants,
+            direct_display: None,
             path,
             talk,
             id: None,
@@ -251,6 +258,8 @@ impl Core {
             generation: 0,
             wire: None,
             agent: None,
+            #[cfg(target_os = "macos")]
+            _activity: None,
             open: false,
             prepared: false,
             asked: false,
@@ -340,6 +349,31 @@ impl Core {
 
     /// Pede para controlar um par.
     pub(crate) fn connect(&mut self, peer: PeerId, at: Option<SocketAddr>, video: bool) {
+        let wants = Grants {
+            input: true,
+            video: video && !self.decodes.is_empty(),
+        };
+        self.invite_local(peer, at, wants);
+    }
+
+    /// Pede só a imagem. Para controlar é preciso outro convite, assinado de novo.
+    pub(crate) fn view_screen(&mut self, peer: PeerId, at: Option<SocketAddr>) {
+        if self.decodes.is_empty() {
+            return self.problem(Failure::Other(
+                "Este computador não consegue abrir a imagem da tela.".into(),
+            ));
+        }
+        let wants = Grants {
+            input: false,
+            video: true,
+        };
+        self.invite_local(peer, at, wants);
+    }
+
+    fn invite_local(&mut self, peer: PeerId, at: Option<SocketAddr>, wants: Grants) {
+        if self.online.started() {
+            return;
+        }
         if self.session.is_some() || self.is_meeting() || self.peers.get(&peer).is_none() {
             return;
         }
@@ -358,10 +392,6 @@ impl Core {
         };
         self.notice = None;
         self.outcome = None;
-        let wants = Grants {
-            input: true,
-            video: video && !self.decodes.is_empty(),
-        };
         let me = Arc::clone(&self.me);
         let asking = ask(interface.clone(), addresses, me, peer, wants, self.clock);
         let inside = self.inside.clone();
@@ -451,6 +481,7 @@ impl Core {
             Err(error) => return self.problem(error.into()),
         };
         let peer = invited.peer();
+        self.pending_display = None;
         let epoch = match self.is_meeting() {
             true => None,
             false => self.begin(Role::Receiver, peer),
@@ -462,6 +493,16 @@ impl Core {
         self.notice = None;
         self.outcome = None;
         let (id, wants) = (invited.session(), invited.wants());
+        // O convite já passou pela identificação TLS, assinatura, rota e
+        // proteção contra repetição. Um pareamento por si só não autoriza.
+        // Uma permissão para outro uso não dispensa a decisão local.
+        let direct = self.direct_grant(&peer).filter(|grant| {
+            if wants.input {
+                grant.input
+            } else {
+                grant.monitor.is_some()
+            }
+        });
         let talk = Talk::Deciding(invited, request.reply);
         let mut session = self.new_session(
             epoch,
@@ -472,7 +513,14 @@ impl Core {
             talk,
         );
         session.id = Some(id);
+        session.direct_display = direct.and_then(|grant| grant.monitor);
         self.session = Some(session);
+        if let Some(grant) = direct {
+            self.decide(Some(Grants {
+                input: wants.input,
+                video: wants.video && grant.monitor.is_some(),
+            }));
+        }
     }
 
     /// Se o sistema já disse que não aceita entrada deste programa.
@@ -491,18 +539,27 @@ impl Core {
 
     /// Resposta da pessoa daqui a um pedido.
     pub(crate) fn decide(&mut self, grants: Option<Grants>) {
-        let deciding =
-            |s: &Session| matches!(s.talk, Talk::Deciding(..) | Talk::OnlineDecision(..));
-        if !self.session.as_ref().is_some_and(deciding) {
+        let Some(session) = self
+            .session
+            .as_ref()
+            .filter(|s| matches!(s.talk, Talk::Deciding(..) | Talk::OnlineDecision(..)))
+        else {
             return;
-        }
-        let Some(grants) = grants.filter(|g| g.input) else {
+        };
+        let Some(grants) = grants.filter(|g| g.input == session.grants.input) else {
             return self.stop(Cause::Refused, None);
         };
-        if self.cannot_receive() {
+        let grants = Grants {
+            input: grants.input,
+            video: grants.video && session.grants.video && !self.encodes.is_empty(),
+        };
+        if !grants.input && (!grants.video || session.local().is_none()) {
+            return self.stop(Cause::Refused, None);
+        }
+        if grants.input && self.cannot_receive() {
             return self.stop(Cause::DeviceLost, Some(Failure::CannotReceive));
         }
-        // Antes de responder: sem o processo de entrada não há o que autorizar.
+        // O agente também supervisiona a sessão só de vídeo, sem abrir dispositivos.
         if !self.start_agent() {
             return;
         }
@@ -511,10 +568,6 @@ impl Core {
             return;
         };
         let epoch = session.epoch;
-        let grants = Grants {
-            input: true,
-            video: grants.video && session.grants.video && !self.encodes.is_empty(),
-        };
         let (invited, reply) = match std::mem::replace(&mut session.talk, Talk::Settled) {
             Talk::Deciding(invited, reply) => (invited, reply),
             Talk::OnlineDecision(invited, dialog) => {
@@ -548,6 +601,10 @@ impl Core {
             Ok(agent) => {
                 if let Some(session) = &mut self.session {
                     session.agent = Some(agent);
+                    #[cfg(target_os = "macos")]
+                    {
+                        session._activity = Some(kkvm_platform_macos::input_activity());
+                    }
                 }
                 true
             }
@@ -565,14 +622,19 @@ impl Core {
         grants: Grants,
         lease: Option<kkvm_session::Lease>,
     ) -> bool {
-        if self
-            .session_of(epoch)
-            .is_none_or(|session| session.contact().is_some() != lease.is_some())
-        {
+        let Some(session) = self.session_of(epoch) else {
+            return false;
+        };
+        if session.contact().is_some() != lease.is_some() {
             return false;
         }
-        let missing = |s: &Session| s.agent.is_none();
-        if self.session.as_ref().is_some_and(missing) && !self.start_agent() {
+        // A resposta pode omitir o vídeo opcional do controle, mas não
+        // trocar uma modalidade de convite pela outra.
+        if grants.input != session.grants.input {
+            self.stop(Cause::Protocol, None);
+            return false;
+        }
+        if session.agent.is_none() && !self.start_agent() {
             return false;
         }
         if let Some(session) = &mut self.session {
@@ -700,14 +762,24 @@ impl Core {
         };
         let epoch = session.epoch;
         self.online.connected = session.contact().is_some();
+        // Se a janela já estava coberta, conte o prazo para restaurar o
+        // aviso a partir de quando ele passou a ser necessário.
+        if session.role == Role::Receiver && self.hidden.is_some() {
+            self.hidden = Some(Instant::now());
+        }
         session.open = true;
         session.setup = None;
         session.heard = Instant::now();
-        session.order(Order::Open(Opening {
+        let opening = Opening {
             role: session.role,
             generation: session.generation,
             key,
-        }));
+        };
+        session.order(if session.grants.input {
+            Order::Open(opening)
+        } else {
+            Order::OpenVideo(opening)
+        });
         // Ninguém mais precisa encontrar este computador, nem ele aos outros.
         self.reception = None;
         self.search = None;
@@ -772,8 +844,9 @@ impl Core {
                 session.limitations = limitations;
                 session.prepared = true;
                 if session.role == Role::Receiver {
-                    // A pessoa daqui aceitou com um clique físico e já tem como parar.
-                    self.drive(&[Step::ExitProven { epoch }]);
+                    if session.grants.input {
+                        self.drive(&[Step::ExitProven { epoch }]);
+                    }
                     self.share_image();
                 }
             }
@@ -823,7 +896,8 @@ impl Core {
     /// Admite a entrada, se o par já pediu e não há seletor à espera da pessoa daqui. Com um aberto, quem
     /// controla poderia responder por ela.
     pub(crate) fn admit(&mut self) {
-        let due = |s: &&mut Session| s.asked && !s.admitted && !s.image.is_choosing();
+        let due =
+            |s: &&mut Session| s.grants.input && s.asked && !s.admitted && !s.image.is_choosing();
         if let Some(session) = self.session.as_mut().filter(due) {
             session.admitted = true;
             session.order(Order::Admit);
@@ -863,6 +937,7 @@ impl Core {
         }
         if let Some(session) = &mut self.session
             && session.open
+            && session.grants.input
             && session.role == Role::Controller
             && !matches!(
                 session.rehearsal,
@@ -880,7 +955,7 @@ impl Core {
         let over_image = mode == PointerMode::Absolute;
         let can = |s: &Session| {
             let sees = !over_image || s.can_point();
-            s.role == Role::Controller && !s.image.is_choosing() && sees
+            s.grants.input && s.role == Role::Controller && !s.image.is_choosing() && sees
         };
         if !self.session.as_ref().is_some_and(can) || !self.has_proven() || !self.focused {
             return;

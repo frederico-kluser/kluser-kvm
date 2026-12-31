@@ -252,6 +252,7 @@ fn a_qualidade_muda_no_meio() {
     let Some(_turn) = screen() else { return };
     let canvas = Canvas::open("Ensaio do compartilhamento", PLACE);
     canvas.show(1);
+    Canvas::settle();
     let mut show = Show::of(canvas.item());
     assert_eq!(show.next(), Shared::Chosen(None));
     show.sharing.begin();

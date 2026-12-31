@@ -15,14 +15,16 @@ use crate::Failure;
 use crate::tasks::Task;
 use crate::view::{Computer, Receiving, Standing};
 
-/// Recepção aberta: porta e anúncio, por tempo limitado.
+/// A recepção pode ser temporária, renovada para pares ou silenciosa por código.
 pub(crate) struct Reception {
     host: Host,
     interface: Interface,
     admission: Admission,
     announcement: Option<Announcement>,
     pub pairing: bool,
-    pub until: Instant,
+    persistent: bool,
+    /// Prazo para fechar ou renovar o anúncio. A escuta por código não tem anúncio nem prazo.
+    pub due: Option<Instant>,
 }
 
 impl Reception {
@@ -42,25 +44,52 @@ impl Reception {
             admission,
             announcement: None,
             pairing: false,
-            until: Instant::now() + LIFETIME,
+            persistent: false,
+            due: Some(Instant::now() + LIFETIME),
         })
     }
 
     /// Recomeça o prazo.
-    pub fn renew(&mut self, pairing: bool) {
+    pub fn renew(&mut self, pairing: bool, persistent: bool) {
         self.admission.set_pairing(pairing);
         self.pairing = pairing;
-        self.until = Instant::now() + LIFETIME;
+        self.persistent = persistent;
+        self.due = Some(Instant::now() + LIFETIME);
+    }
+
+    /// Mantém a porta, mas retira qualquer anúncio de uma recepção anterior.
+    pub fn listen_by_code(&mut self) {
+        self.announcement = None;
+        self.admission.set_pairing(true);
+        self.pairing = true;
+        self.persistent = false;
+        self.due = None;
+    }
+
+    pub fn by_code(&self) -> bool {
+        self.due.is_none()
     }
 
     /// Continua valendo só para quem já foi pareado.
     pub fn close_to_strangers(&mut self) {
+        if self.by_code() {
+            return;
+        }
         self.admission.set_pairing(false);
         self.pairing = false;
     }
 
     /// Anuncia, no lugar do anúncio anterior.
     pub fn announce(&mut self, nickname: &str) -> Result<(), Failure> {
+        // Renomear ou terminar um pareamento também chama este método.
+        if self.by_code() {
+            return Ok(());
+        }
+        // Cada anúncio encerra por conta própria. Renove antes disso, sem trocar a porta
+        // nem prorrogar o prazo de entrada de um desconhecido.
+        if self.persistent && !self.pairing {
+            self.due = Some(Instant::now() + LIFETIME * 3 / 4);
+        }
         self.announcement = None;
         let port = self.host.addresses()[0].port();
         let announcement = Announcement::start(&self.interface, nickname, port, self.pairing)?;
@@ -83,7 +112,7 @@ impl Reception {
         Receiving {
             addresses: self.addresses().to_vec(),
             pairing: self.pairing,
-            until: self.until,
+            until: self.due.filter(|_| self.pairing || !self.persistent),
         }
     }
 
@@ -112,12 +141,15 @@ pub(crate) async fn request(reception: &mut Option<Reception>) -> Request {
     }
 }
 
+/// Identidade encontrada e endereço que respondeu à consulta.
+pub(crate) type Identification = Result<(PeerId, SocketAddr), LanError>;
+
 /// Quem é um computador anunciado.
 enum Who {
     /// Perguntando.
     Asking,
     /// Provou ter esta chave.
-    Proved(PeerId),
+    Proved(PeerId, SocketAddr),
     /// Anunciou e não respondeu.
     Silent(LanError),
 }
@@ -131,15 +163,31 @@ pub(crate) struct Spotted {
 }
 
 impl Spotted {
-    fn identified(&mut self, who: Result<PeerId, LanError>) {
+    fn identified(&mut self, who: Identification) {
         self.who = match who {
-            Ok(peer) => Who::Proved(peer),
+            Ok((peer, address)) if self.found.addresses.contains(&address) => {
+                Who::Proved(peer, address)
+            }
+            // Resposta atrasada de um anúncio que já mudou.
+            Ok(_) => return,
             Err(error) => Who::Silent(error),
         };
     }
 
     fn is(&self, peer: &PeerId) -> bool {
-        matches!(&self.who, Who::Proved(id) if id == peer)
+        matches!(&self.who, Who::Proved(id, _) if id == peer)
+    }
+
+    /// Parear usa só o primeiro endereço. Para convidar, os demais continuam como alternativas.
+    /// Preserve a ordem do anúncio original para reconhecer anúncios repetidos.
+    fn addresses(&self) -> impl Iterator<Item = SocketAddr> {
+        let first = match self.who {
+            Who::Proved(_, address) => Some(address),
+            _ => None,
+        };
+        let others = self.found.addresses.iter().copied();
+        let rest = others.filter(move |a| Some(*a) != first);
+        first.into_iter().chain(rest)
     }
 }
 
@@ -195,8 +243,8 @@ impl Typed {
     }
 
     /// Anota a resposta. Devolve falso se quem estava lá não está mais.
-    pub fn answered(&mut self, who: Result<PeerId, LanError>) -> bool {
-        if who.is_err() && matches!(self.spotted.who, Who::Proved(_)) {
+    pub fn answered(&mut self, who: Identification) -> bool {
+        if who.is_err() && matches!(self.spotted.who, Who::Proved(..)) {
             return false;
         }
         self.again = who.is_ok().then(|| Instant::now() + RECHECK);
@@ -252,7 +300,7 @@ impl Search {
         }
     }
 
-    pub fn identified(&mut self, instance: &str, who: Result<PeerId, LanError>) {
+    pub fn identified(&mut self, instance: &str, who: Identification) {
         let mut spotted = self.spotted.iter_mut();
         if let Some(spotted) = spotted.find(|s| s.found.instance == instance) {
             spotted.identified(who);
@@ -273,14 +321,11 @@ pub(crate) async fn sighting(search: &mut Option<Search>) -> Sighting {
 }
 
 /// Pergunta quem atende em algum destes endereços, sem dizer quem pergunta.
-pub(crate) async fn identify(
-    interface: Interface,
-    addresses: Vec<SocketAddr>,
-) -> Result<PeerId, LanError> {
+pub(crate) async fn identify(interface: Interface, addresses: Vec<SocketAddr>) -> Identification {
     let mut first = None;
     for address in addresses {
         match Client::identify(&interface, address).await {
-            Ok(peer) => return Ok(peer),
+            Ok(peer) => return Ok((peer, address)),
             Err(error) => first = first.or(Some(error)),
         }
     }
@@ -295,10 +340,10 @@ pub(crate) fn addresses_of(
 ) -> Vec<SocketAddr> {
     let mut addresses = Vec::new();
     let seen = spotted.iter().filter(|s| s.is(peer));
-    for address in seen.flat_map(|s| &s.found.addresses) {
+    for address in seen.flat_map(|s| s.addresses()) {
         // Procurado pelo endereço e também anunciado.
-        if !addresses.contains(address) {
-            addresses.push(*address);
+        if !addresses.contains(&address) {
+            addresses.push(address);
         }
     }
     if addresses.is_empty() {
@@ -315,9 +360,7 @@ pub(crate) fn computers(me: &PeerId, peers: &TrustStore, spotted: &[&Spotted]) -
             peer: Some(peer.id),
             nickname: peer.nickname.clone(),
             short_id: Some(kkvm_pairing::short_id(&peer.id)),
-            address: seen
-                .and_then(|s| s.found.addresses.first().copied())
-                .or(peer.hint),
+            address: seen.and_then(|s| s.addresses().next()).or(peer.hint),
             standing: match seen {
                 Some(_) => Standing::Available,
                 None => Standing::Known,
@@ -330,16 +373,16 @@ pub(crate) fn computers(me: &PeerId, peers: &TrustStore, spotted: &[&Spotted]) -
             Who::Asking => Standing::Checking,
             Who::Silent(error) => Standing::Silent(*error),
             // Este próprio computador, ou um par que já está na lista.
-            Who::Proved(id) if id == me || peers.get(id).is_some() => return None,
+            Who::Proved(id, _) if id == me || peers.get(id).is_some() => return None,
             // Procurado pelo endereço e também anunciado.
-            Who::Proved(id) if spotted[..n].iter().any(|s| s.is(id)) => return None,
-            Who::Proved(_) => Standing::Stranger(s.found.pairing),
+            Who::Proved(id, _) if spotted[..n].iter().any(|s| s.is(id)) => return None,
+            Who::Proved(..) => Standing::Stranger(s.found.pairing),
         };
         Some(Computer {
             peer: None,
             nickname: s.found.name.clone(),
             short_id: None,
-            address: s.found.addresses.first().copied(),
+            address: s.addresses().next(),
             standing,
         })
     });
@@ -357,4 +400,42 @@ pub(crate) fn still_there(
         used.into_iter()
             .any(|ip| current.subnets.iter().any(|s| s.address == ip))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pareamento_e_convite_preferem_o_endereco_que_respondeu() {
+        let interface = Interface::loopback();
+        let remote = Identity::ephemeral();
+        let host = Host::open(&interface, 0, &remote, Admission::default()).unwrap();
+        let reachable = host.addresses()[0];
+        // A interface de ensaio só tem IPv4. O primeiro endereço não pode responder.
+        let unreachable = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, reachable.port()));
+        let mut spotted = Spotted {
+            found: Found {
+                instance: "anúncio".into(),
+                name: "Sala".into(),
+                pairing: true,
+                compatible: true,
+                addresses: vec![unreachable, reachable],
+            },
+            who: Who::Asking,
+            _asking: None,
+        };
+        let answer = identify(interface, spotted.found.addresses.clone()).await;
+        spotted.identified(answer);
+        let me = Identity::ephemeral().id();
+        let peers = TrustStore::in_memory(me);
+        let list = computers(&me, &peers, &[&spotted]);
+        assert_eq!(list[0].standing, Standing::Stranger(true));
+        assert_eq!(list[0].address, Some(reachable));
+        assert_eq!(
+            addresses_of(&remote.id(), &peers, &[&spotted]),
+            [reachable, unreachable]
+        );
+        assert_eq!(spotted.found.addresses, [unreachable, reachable]);
+    }
 }

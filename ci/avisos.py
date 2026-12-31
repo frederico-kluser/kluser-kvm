@@ -76,8 +76,6 @@ def texts(item, paths):
             raise ValueError(f"Falta o texto da licença de {name}")
     if name == "epaint_default_fonts":
         yield FONTS
-    if name == "zbus" and (root / "CORRECAO.md").exists():
-        yield read(root / "CORRECAO.md")
     sources.extend(root / extra for extra in EXTRAS.get(name, ()))
     for file in sources:
         text = read(file)

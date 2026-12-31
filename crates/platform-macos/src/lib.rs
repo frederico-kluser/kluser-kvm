@@ -26,6 +26,9 @@ mod system;
 mod watch;
 mod wheel;
 
+#[cfg(target_os = "macos")]
+pub use system::{InputActivity, be_interactive, input_activity};
+
 use kkvm_platform::Platform;
 
 /// Roda `body` com a plataforma aberta e devolve o que ele devolver.

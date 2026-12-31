@@ -239,6 +239,9 @@ impl Control {
             (_, Some(ExitCause::Requested)) => return Ok(()),
             (_, cause) => return Err(self.why(cause)),
         }
+        if now >= self.talk.capture_deadline() {
+            return Err(StopReason::Timeout.into());
+        }
         if self.talk.motion(now, out) {
             self.tally.moves += 1;
         }
@@ -425,7 +428,7 @@ impl Side for Control {
         let own = match self.stage {
             Stage::Arming => now + NEUTRAL_POLL,
             Stage::Leaving | Stage::Gone => return now + TAIL_POLL,
-            Stage::Active => self.talk.next_motion_at(),
+            Stage::Active => self.talk.next_motion_at().min(self.talk.capture_deadline()),
             Stage::Ready | Stage::Rehearsing => Time::MAX,
         };
         own.min(self.talk.deadline())

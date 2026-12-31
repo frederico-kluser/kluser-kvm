@@ -145,8 +145,11 @@ impl Kind {
             Self::Va | Self::VaLow | Self::Nv => set(element, "bitrate", &thousands),
             Self::X264 => {
                 set(element, "bitrate", &thousands);
-                // O tempo também é contado na cadência nominal.
-                let burst = (BURST * rate.clamp(1, NOMINAL) / NOMINAL).max(1);
+                // O tempo também é contado na cadência nominal. O x264 precisa
+                // de pelo menos dois quadros de margem para acertar a taxa sem
+                // perder mudanças pequenas na tela quando a cadência cai.
+                let two_frames = 2_000_u32.div_ceil(NOMINAL);
+                let burst = (BURST * rate.clamp(1, NOMINAL) / NOMINAL).max(two_frames);
                 set(element, "vbv-buf-capacity", &burst.to_string());
             }
             Self::OpenH264 => set(element, "bitrate", &bits.to_string()),

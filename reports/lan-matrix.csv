@@ -51,3 +51,16 @@ x11-x11-lan-ent,Linux X11,Linux X11,nao,dois computadores,pendente,
 x11-x11-lan-img,Linux X11,Linux X11,sim,dois computadores,pendente,
 xvfb-a-b,Xvfb A,Xvfb B,nao,VM loopback,aprovado,m1-lan.md
 xvfb-b-a,Xvfb B,Xvfb A,nao,VM loopback,aprovado,m1-lan.md
+deb-a-b,Xvfb A,Xvfb B,nao,VM DEB instalado,aprovado,instalacao-final.md
+deb-b-a,Xvfb B,Xvfb A,nao,VM DEB instalado,aprovado,instalacao-final.md
+deb-video-a-b,Xvfb A,Xvfb B,sim,VM DEB instalado e portal de teste,aprovado,instalacao-final.md
+video-q04,Linux A,Linux B,sim,VM loopback duas horas em 360p30,aprovado,benchmark-video.md
+video-b5,Linux A,Linux B,sim,VM loopback manter 1080p60,reprovado,benchmark-video.md
+vm-linux-mac-ent,Linux,macOS,nao,VM Linux e macOS,aprovado,lan-dupla.md
+vm-linux-mac-img,Linux,macOS,sim,VM Linux e macOS,aprovado,lan-dupla.md
+vm-mac-linux-ent,macOS,Linux,nao,VM Linux e macOS,aprovado,lan-dupla.md
+vm-mac-linux-img,macOS,Linux,sim,VM Linux e macOS,aprovado,lan-dupla.md
+wifi-linux-mac-ent,Linux,macOS,nao,Wi-Fi com entrada sintética,aprovado,lan-dupla.md
+wifi-linux-mac-img,Linux,macOS,sim,Wi-Fi com entrada sintética,aprovado,lan-dupla.md
+wifi-mac-linux-ent,macOS,Linux,nao,Wi-Fi com entrada sintética,aprovado,lan-dupla.md
+wifi-mac-linux-img,macOS,Linux,sim,Wi-Fi com entrada sintética,aprovado,lan-dupla.md

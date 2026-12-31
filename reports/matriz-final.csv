@@ -1,0 +1,151 @@
+id,origem,destino,rota,imagem,estado,evidencia,matriz
+mac-mac-lan-ent,macOS,macOS,rede local,nao,pendente,,lan-matrix.csv
+mac-mac-lan-img,macOS,macOS,rede local,sim,pendente,,lan-matrix.csv
+mac-mac-dir-ent,macOS,macOS,internet direta,nao,pendente,,wan-matrix.csv
+mac-mac-dir-img,macOS,macOS,internet direta,sim,pendente,,wan-matrix.csv
+mac-mac-rel-ent,macOS,macOS,internet por relay,nao,pendente,,wan-matrix.csv
+mac-mac-rel-img,macOS,macOS,internet por relay,sim,pendente,,wan-matrix.csv
+mac-win-lan-ent,macOS,Windows 11,rede local,nao,pendente,,lan-matrix.csv
+mac-win-lan-img,macOS,Windows 11,rede local,sim,pendente,,lan-matrix.csv
+mac-win-dir-ent,macOS,Windows 11,internet direta,nao,pendente,,wan-matrix.csv
+mac-win-dir-img,macOS,Windows 11,internet direta,sim,pendente,,wan-matrix.csv
+mac-win-rel-ent,macOS,Windows 11,internet por relay,nao,pendente,,wan-matrix.csv
+mac-win-rel-img,macOS,Windows 11,internet por relay,sim,pendente,,wan-matrix.csv
+mac-wgn-lan-ent,macOS,Linux Wayland GNOME,rede local,nao,pendente,,lan-matrix.csv
+mac-wgn-lan-img,macOS,Linux Wayland GNOME,rede local,sim,pendente,,lan-matrix.csv
+mac-wgn-dir-ent,macOS,Linux Wayland GNOME,internet direta,nao,pendente,,wan-matrix.csv
+mac-wgn-dir-img,macOS,Linux Wayland GNOME,internet direta,sim,pendente,,wan-matrix.csv
+mac-wgn-rel-ent,macOS,Linux Wayland GNOME,internet por relay,nao,pendente,,wan-matrix.csv
+mac-wgn-rel-img,macOS,Linux Wayland GNOME,internet por relay,sim,pendente,,wan-matrix.csv
+mac-wpl-lan-ent,macOS,Linux Wayland Plasma,rede local,nao,pendente,,lan-matrix.csv
+mac-wpl-lan-img,macOS,Linux Wayland Plasma,rede local,sim,pendente,,lan-matrix.csv
+mac-wpl-dir-ent,macOS,Linux Wayland Plasma,internet direta,nao,pendente,,wan-matrix.csv
+mac-wpl-dir-img,macOS,Linux Wayland Plasma,internet direta,sim,pendente,,wan-matrix.csv
+mac-wpl-rel-ent,macOS,Linux Wayland Plasma,internet por relay,nao,pendente,,wan-matrix.csv
+mac-wpl-rel-img,macOS,Linux Wayland Plasma,internet por relay,sim,pendente,,wan-matrix.csv
+mac-x11-lan-ent,macOS,Linux X11,rede local,nao,pendente,,lan-matrix.csv
+mac-x11-lan-img,macOS,Linux X11,rede local,sim,pendente,,lan-matrix.csv
+mac-x11-dir-ent,macOS,Linux X11,internet direta,nao,pendente,,wan-matrix.csv
+mac-x11-dir-img,macOS,Linux X11,internet direta,sim,pendente,,wan-matrix.csv
+mac-x11-rel-ent,macOS,Linux X11,internet por relay,nao,pendente,,wan-matrix.csv
+mac-x11-rel-img,macOS,Linux X11,internet por relay,sim,pendente,,wan-matrix.csv
+win-mac-lan-ent,Windows 11,macOS,rede local,nao,pendente,,lan-matrix.csv
+win-mac-lan-img,Windows 11,macOS,rede local,sim,pendente,,lan-matrix.csv
+win-mac-dir-ent,Windows 11,macOS,internet direta,nao,pendente,,wan-matrix.csv
+win-mac-dir-img,Windows 11,macOS,internet direta,sim,pendente,,wan-matrix.csv
+win-mac-rel-ent,Windows 11,macOS,internet por relay,nao,pendente,,wan-matrix.csv
+win-mac-rel-img,Windows 11,macOS,internet por relay,sim,pendente,,wan-matrix.csv
+win-win-lan-ent,Windows 11,Windows 11,rede local,nao,pendente,,lan-matrix.csv
+win-win-lan-img,Windows 11,Windows 11,rede local,sim,pendente,,lan-matrix.csv
+win-win-dir-ent,Windows 11,Windows 11,internet direta,nao,pendente,,wan-matrix.csv
+win-win-dir-img,Windows 11,Windows 11,internet direta,sim,pendente,,wan-matrix.csv
+win-win-rel-ent,Windows 11,Windows 11,internet por relay,nao,pendente,,wan-matrix.csv
+win-win-rel-img,Windows 11,Windows 11,internet por relay,sim,pendente,,wan-matrix.csv
+win-wgn-lan-ent,Windows 11,Linux Wayland GNOME,rede local,nao,pendente,,lan-matrix.csv
+win-wgn-lan-img,Windows 11,Linux Wayland GNOME,rede local,sim,pendente,,lan-matrix.csv
+win-wgn-dir-ent,Windows 11,Linux Wayland GNOME,internet direta,nao,pendente,,wan-matrix.csv
+win-wgn-dir-img,Windows 11,Linux Wayland GNOME,internet direta,sim,pendente,,wan-matrix.csv
+win-wgn-rel-ent,Windows 11,Linux Wayland GNOME,internet por relay,nao,pendente,,wan-matrix.csv
+win-wgn-rel-img,Windows 11,Linux Wayland GNOME,internet por relay,sim,pendente,,wan-matrix.csv
+win-wpl-lan-ent,Windows 11,Linux Wayland Plasma,rede local,nao,pendente,,lan-matrix.csv
+win-wpl-lan-img,Windows 11,Linux Wayland Plasma,rede local,sim,pendente,,lan-matrix.csv
+win-wpl-dir-ent,Windows 11,Linux Wayland Plasma,internet direta,nao,pendente,,wan-matrix.csv
+win-wpl-dir-img,Windows 11,Linux Wayland Plasma,internet direta,sim,pendente,,wan-matrix.csv
+win-wpl-rel-ent,Windows 11,Linux Wayland Plasma,internet por relay,nao,pendente,,wan-matrix.csv
+win-wpl-rel-img,Windows 11,Linux Wayland Plasma,internet por relay,sim,pendente,,wan-matrix.csv
+win-x11-lan-ent,Windows 11,Linux X11,rede local,nao,pendente,,lan-matrix.csv
+win-x11-lan-img,Windows 11,Linux X11,rede local,sim,pendente,,lan-matrix.csv
+win-x11-dir-ent,Windows 11,Linux X11,internet direta,nao,pendente,,wan-matrix.csv
+win-x11-dir-img,Windows 11,Linux X11,internet direta,sim,pendente,,wan-matrix.csv
+win-x11-rel-ent,Windows 11,Linux X11,internet por relay,nao,pendente,,wan-matrix.csv
+win-x11-rel-img,Windows 11,Linux X11,internet por relay,sim,pendente,,wan-matrix.csv
+wgn-mac-lan-ent,Linux Wayland GNOME,macOS,rede local,nao,pendente,,lan-matrix.csv
+wgn-mac-lan-img,Linux Wayland GNOME,macOS,rede local,sim,pendente,,lan-matrix.csv
+wgn-mac-dir-ent,Linux Wayland GNOME,macOS,internet direta,nao,pendente,,wan-matrix.csv
+wgn-mac-dir-img,Linux Wayland GNOME,macOS,internet direta,sim,pendente,,wan-matrix.csv
+wgn-mac-rel-ent,Linux Wayland GNOME,macOS,internet por relay,nao,pendente,,wan-matrix.csv
+wgn-mac-rel-img,Linux Wayland GNOME,macOS,internet por relay,sim,pendente,,wan-matrix.csv
+wgn-win-lan-ent,Linux Wayland GNOME,Windows 11,rede local,nao,pendente,,lan-matrix.csv
+wgn-win-lan-img,Linux Wayland GNOME,Windows 11,rede local,sim,pendente,,lan-matrix.csv
+wgn-win-dir-ent,Linux Wayland GNOME,Windows 11,internet direta,nao,pendente,,wan-matrix.csv
+wgn-win-dir-img,Linux Wayland GNOME,Windows 11,internet direta,sim,pendente,,wan-matrix.csv
+wgn-win-rel-ent,Linux Wayland GNOME,Windows 11,internet por relay,nao,pendente,,wan-matrix.csv
+wgn-win-rel-img,Linux Wayland GNOME,Windows 11,internet por relay,sim,pendente,,wan-matrix.csv
+wgn-wgn-lan-ent,Linux Wayland GNOME,Linux Wayland GNOME,rede local,nao,pendente,,lan-matrix.csv
+wgn-wgn-lan-img,Linux Wayland GNOME,Linux Wayland GNOME,rede local,sim,pendente,,lan-matrix.csv
+wgn-wgn-dir-ent,Linux Wayland GNOME,Linux Wayland GNOME,internet direta,nao,pendente,,wan-matrix.csv
+wgn-wgn-dir-img,Linux Wayland GNOME,Linux Wayland GNOME,internet direta,sim,pendente,,wan-matrix.csv
+wgn-wgn-rel-ent,Linux Wayland GNOME,Linux Wayland GNOME,internet por relay,nao,pendente,,wan-matrix.csv
+wgn-wgn-rel-img,Linux Wayland GNOME,Linux Wayland GNOME,internet por relay,sim,pendente,,wan-matrix.csv
+wgn-wpl-lan-ent,Linux Wayland GNOME,Linux Wayland Plasma,rede local,nao,pendente,,lan-matrix.csv
+wgn-wpl-lan-img,Linux Wayland GNOME,Linux Wayland Plasma,rede local,sim,pendente,,lan-matrix.csv
+wgn-wpl-dir-ent,Linux Wayland GNOME,Linux Wayland Plasma,internet direta,nao,pendente,,wan-matrix.csv
+wgn-wpl-dir-img,Linux Wayland GNOME,Linux Wayland Plasma,internet direta,sim,pendente,,wan-matrix.csv
+wgn-wpl-rel-ent,Linux Wayland GNOME,Linux Wayland Plasma,internet por relay,nao,pendente,,wan-matrix.csv
+wgn-wpl-rel-img,Linux Wayland GNOME,Linux Wayland Plasma,internet por relay,sim,pendente,,wan-matrix.csv
+wgn-x11-lan-ent,Linux Wayland GNOME,Linux X11,rede local,nao,pendente,,lan-matrix.csv
+wgn-x11-lan-img,Linux Wayland GNOME,Linux X11,rede local,sim,pendente,,lan-matrix.csv
+wgn-x11-dir-ent,Linux Wayland GNOME,Linux X11,internet direta,nao,pendente,,wan-matrix.csv
+wgn-x11-dir-img,Linux Wayland GNOME,Linux X11,internet direta,sim,pendente,,wan-matrix.csv
+wgn-x11-rel-ent,Linux Wayland GNOME,Linux X11,internet por relay,nao,pendente,,wan-matrix.csv
+wgn-x11-rel-img,Linux Wayland GNOME,Linux X11,internet por relay,sim,pendente,,wan-matrix.csv
+wpl-mac-lan-ent,Linux Wayland Plasma,macOS,rede local,nao,pendente,,lan-matrix.csv
+wpl-mac-lan-img,Linux Wayland Plasma,macOS,rede local,sim,pendente,,lan-matrix.csv
+wpl-mac-dir-ent,Linux Wayland Plasma,macOS,internet direta,nao,pendente,,wan-matrix.csv
+wpl-mac-dir-img,Linux Wayland Plasma,macOS,internet direta,sim,pendente,,wan-matrix.csv
+wpl-mac-rel-ent,Linux Wayland Plasma,macOS,internet por relay,nao,pendente,,wan-matrix.csv
+wpl-mac-rel-img,Linux Wayland Plasma,macOS,internet por relay,sim,pendente,,wan-matrix.csv
+wpl-win-lan-ent,Linux Wayland Plasma,Windows 11,rede local,nao,pendente,,lan-matrix.csv
+wpl-win-lan-img,Linux Wayland Plasma,Windows 11,rede local,sim,pendente,,lan-matrix.csv
+wpl-win-dir-ent,Linux Wayland Plasma,Windows 11,internet direta,nao,pendente,,wan-matrix.csv
+wpl-win-dir-img,Linux Wayland Plasma,Windows 11,internet direta,sim,pendente,,wan-matrix.csv
+wpl-win-rel-ent,Linux Wayland Plasma,Windows 11,internet por relay,nao,pendente,,wan-matrix.csv
+wpl-win-rel-img,Linux Wayland Plasma,Windows 11,internet por relay,sim,pendente,,wan-matrix.csv
+wpl-wgn-lan-ent,Linux Wayland Plasma,Linux Wayland GNOME,rede local,nao,pendente,,lan-matrix.csv
+wpl-wgn-lan-img,Linux Wayland Plasma,Linux Wayland GNOME,rede local,sim,pendente,,lan-matrix.csv
+wpl-wgn-dir-ent,Linux Wayland Plasma,Linux Wayland GNOME,internet direta,nao,pendente,,wan-matrix.csv
+wpl-wgn-dir-img,Linux Wayland Plasma,Linux Wayland GNOME,internet direta,sim,pendente,,wan-matrix.csv
+wpl-wgn-rel-ent,Linux Wayland Plasma,Linux Wayland GNOME,internet por relay,nao,pendente,,wan-matrix.csv
+wpl-wgn-rel-img,Linux Wayland Plasma,Linux Wayland GNOME,internet por relay,sim,pendente,,wan-matrix.csv
+wpl-wpl-lan-ent,Linux Wayland Plasma,Linux Wayland Plasma,rede local,nao,pendente,,lan-matrix.csv
+wpl-wpl-lan-img,Linux Wayland Plasma,Linux Wayland Plasma,rede local,sim,pendente,,lan-matrix.csv
+wpl-wpl-dir-ent,Linux Wayland Plasma,Linux Wayland Plasma,internet direta,nao,pendente,,wan-matrix.csv
+wpl-wpl-dir-img,Linux Wayland Plasma,Linux Wayland Plasma,internet direta,sim,pendente,,wan-matrix.csv
+wpl-wpl-rel-ent,Linux Wayland Plasma,Linux Wayland Plasma,internet por relay,nao,pendente,,wan-matrix.csv
+wpl-wpl-rel-img,Linux Wayland Plasma,Linux Wayland Plasma,internet por relay,sim,pendente,,wan-matrix.csv
+wpl-x11-lan-ent,Linux Wayland Plasma,Linux X11,rede local,nao,pendente,,lan-matrix.csv
+wpl-x11-lan-img,Linux Wayland Plasma,Linux X11,rede local,sim,pendente,,lan-matrix.csv
+wpl-x11-dir-ent,Linux Wayland Plasma,Linux X11,internet direta,nao,pendente,,wan-matrix.csv
+wpl-x11-dir-img,Linux Wayland Plasma,Linux X11,internet direta,sim,pendente,,wan-matrix.csv
+wpl-x11-rel-ent,Linux Wayland Plasma,Linux X11,internet por relay,nao,pendente,,wan-matrix.csv
+wpl-x11-rel-img,Linux Wayland Plasma,Linux X11,internet por relay,sim,pendente,,wan-matrix.csv
+x11-mac-lan-ent,Linux X11,macOS,rede local,nao,pendente,,lan-matrix.csv
+x11-mac-lan-img,Linux X11,macOS,rede local,sim,pendente,,lan-matrix.csv
+x11-mac-dir-ent,Linux X11,macOS,internet direta,nao,pendente,,wan-matrix.csv
+x11-mac-dir-img,Linux X11,macOS,internet direta,sim,pendente,,wan-matrix.csv
+x11-mac-rel-ent,Linux X11,macOS,internet por relay,nao,pendente,,wan-matrix.csv
+x11-mac-rel-img,Linux X11,macOS,internet por relay,sim,pendente,,wan-matrix.csv
+x11-win-lan-ent,Linux X11,Windows 11,rede local,nao,pendente,,lan-matrix.csv
+x11-win-lan-img,Linux X11,Windows 11,rede local,sim,pendente,,lan-matrix.csv
+x11-win-dir-ent,Linux X11,Windows 11,internet direta,nao,pendente,,wan-matrix.csv
+x11-win-dir-img,Linux X11,Windows 11,internet direta,sim,pendente,,wan-matrix.csv
+x11-win-rel-ent,Linux X11,Windows 11,internet por relay,nao,pendente,,wan-matrix.csv
+x11-win-rel-img,Linux X11,Windows 11,internet por relay,sim,pendente,,wan-matrix.csv
+x11-wgn-lan-ent,Linux X11,Linux Wayland GNOME,rede local,nao,pendente,,lan-matrix.csv
+x11-wgn-lan-img,Linux X11,Linux Wayland GNOME,rede local,sim,pendente,,lan-matrix.csv
+x11-wgn-dir-ent,Linux X11,Linux Wayland GNOME,internet direta,nao,pendente,,wan-matrix.csv
+x11-wgn-dir-img,Linux X11,Linux Wayland GNOME,internet direta,sim,pendente,,wan-matrix.csv
+x11-wgn-rel-ent,Linux X11,Linux Wayland GNOME,internet por relay,nao,pendente,,wan-matrix.csv
+x11-wgn-rel-img,Linux X11,Linux Wayland GNOME,internet por relay,sim,pendente,,wan-matrix.csv
+x11-wpl-lan-ent,Linux X11,Linux Wayland Plasma,rede local,nao,pendente,,lan-matrix.csv
+x11-wpl-lan-img,Linux X11,Linux Wayland Plasma,rede local,sim,pendente,,lan-matrix.csv
+x11-wpl-dir-ent,Linux X11,Linux Wayland Plasma,internet direta,nao,pendente,,wan-matrix.csv
+x11-wpl-dir-img,Linux X11,Linux Wayland Plasma,internet direta,sim,pendente,,wan-matrix.csv
+x11-wpl-rel-ent,Linux X11,Linux Wayland Plasma,internet por relay,nao,pendente,,wan-matrix.csv
+x11-wpl-rel-img,Linux X11,Linux Wayland Plasma,internet por relay,sim,pendente,,wan-matrix.csv
+x11-x11-lan-ent,Linux X11,Linux X11,rede local,nao,pendente,,lan-matrix.csv
+x11-x11-lan-img,Linux X11,Linux X11,rede local,sim,pendente,,lan-matrix.csv
+x11-x11-dir-ent,Linux X11,Linux X11,internet direta,nao,pendente,,wan-matrix.csv
+x11-x11-dir-img,Linux X11,Linux X11,internet direta,sim,pendente,,wan-matrix.csv
+x11-x11-rel-ent,Linux X11,Linux X11,internet por relay,nao,pendente,,wan-matrix.csv
+x11-x11-rel-img,Linux X11,Linux X11,internet por relay,sim,pendente,,wan-matrix.csv

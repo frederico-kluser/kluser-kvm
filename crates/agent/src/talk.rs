@@ -103,6 +103,18 @@ impl Talk {
         now.saturating_sub(self.health.progress_at())
     }
 
+    /// Acorde antes de completar os 500 ms sem prova do par. Há um
+    /// intervalo entre vencer a espera e o sistema devolver a captura.
+    /// Em particular, o Windows pode arredondar a espera para cima.
+    pub fn capture_deadline(&self) -> Time {
+        const RESERVE: Duration = Duration::from_millis(25);
+        if self.met {
+            self.health.progress_at() + (kkvm_guard::Supervisor::LIMIT - RESERVE)
+        } else {
+            ARRIVAL
+        }
+    }
+
     pub fn rtt(&self) -> Option<Duration> {
         self.health.rtt()
     }

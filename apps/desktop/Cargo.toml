@@ -22,21 +22,31 @@ eframe = { version = "0.38.1", default-features = false, features = [
     "x11",
 ] }
 kkvm-engine.workspace = true
-kkvm-identity = { workspace = true, features = ["os-vault"] }
+kkvm-identity.workspace = true
 kkvm-pairing.workspace = true
 kkvm-ui.workspace = true
 # Só pelos recursos padrão: barra de título no GNOME e bibliotecas do Wayland carregadas ao abrir.
 winit = "0.30.13"
+zeroize = "1.9"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 kkvm-media-linux.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 kkvm-media-macos.workspace = true
+kkvm-platform.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 kkvm-media-windows.workspace = true
-windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+] }
 
 [dev-dependencies]
 tempfile = "3.27"

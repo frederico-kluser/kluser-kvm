@@ -27,6 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Conferir os guias, os relatórios e as matrizes de ensaio
+        run: |
+          python3 -B ci/test_evidencias.py
+          set -o pipefail
+          python3 -B ci/evidencias.py | tee -a "$GITHUB_STEP_SUMMARY"
       - run: ci/dependencias-linux.sh
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -99,17 +104,27 @@ jobs:
       - name: Mostrar uma fonte sintética em um PipeWire isolado
         if: "!cancelled() && runner.os == 'Linux'"
         run: ci/imagem-linux.sh
+      - name: Mover o ponteiro e sair com F8 após três minutos sem entrada
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          # A entrada fica parada por 180 s. A máquina de ensaio precisa continuar acordada.
+          prefix=()
+          if [[ "$RUNNER_OS" == macOS ]]; then prefix=(caffeinate -di); fi
+          "${prefix[@]}" cargo test --locked -p kkvm-lan-sim --test sessoes -- \
+            --ignored --exact custo::controle_apos_tres_minutos_sem_entrada --nocapture
       - name: Renovação e perda da autorização online
         if: "!cancelled() && runner.os == 'Linux'"
         timeout-minutes: 4
         run: cargo test --locked -p kkvm-engine --test motor renova_apos_quinze -- --ignored
       - name: Soltar a entrada após travamento e corte de rede
-        if: "!cancelled() && runner.os == 'Linux'"
-        timeout-minutes: 4
+        if: "!cancelled()"
+        timeout-minutes: 20
         env:
-          KKVM_AMOSTRAS: "3"
+          KKVM_AMOSTRAS: "100"
         run: >-
-          cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --test-threads=1
+          cargo test --locked -p kkvm-engine --test motor recuperacao:: -- --ignored --nocapture --test-threads=1
       # Teclado e mouse de verdade, na janela de ensaio. Só em máquina descartável.
       - name: Ensaio com o macOS
         if: "!cancelled() && runner.os == 'macOS'"
@@ -139,6 +154,18 @@ jobs:
         timeout-minutes: 35
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B ci/pacote.py --testar
+
+      - name: Conferir os pixels e a entrada com e sem imagem no Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        env:
+          KKVM_PERFIL_VIDEO: curto
+          KKVM_SUPERFICIE: "1"
+          LP_NUM_THREADS: "2"
+        run: |
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test -f "${drivers[0]}"
+          VK_DRIVER_FILES="${drivers[0]}" ci/imagem-linux.sh
 
   # Outro runner para que uma falha em modo de teste não afete o serviço de captura desta prova.
   fechamento:
