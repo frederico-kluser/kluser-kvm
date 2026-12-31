@@ -80,9 +80,16 @@ solturas de fim da carga. Nas **100.014 transições** comparadas com a sequênc
 esperada, houve zero perdas, duplicações ou inversões e zero teclas ou
 botões presos. A série levou 306 s e não descartou sessões.
 
-Depois de atualizar as dependências de D-Bus no Linux, repetimos a série
-curta pelo Wi-Fi. As 1.608 transições passaram novamente. Os números de
-descoberta e da série longa acima são da primeira compilação.
+## Repetição no Wi-Fi
+
+Depois de atualizar as dependências de D-Bus no Linux, as 1.608 transições
+da série curta passaram novamente. Após alinhar a prioridade da thread
+do agente simulado no macOS à do agente instalado, repetimos as três
+provas. A série curta passou nos dois sentidos. As 30 descobertas ficaram
+dentro de três segundos, com p50 de 139 ms, p95 de 1.229 ms e p99 de
+1.333 ms. As outras 20 sessões levaram 312 s e entregaram as mesmas
+100.014 transições em ordem, sem perdas, duplicações ou itens presos.
+As tabelas e a série de 306 s acima são da primeira compilação.
 
 ## Limites
 
