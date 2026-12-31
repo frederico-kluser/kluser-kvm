@@ -14,15 +14,12 @@ mod state;
 mod tap;
 mod watch;
 
-#[cfg(feature = "bench")]
-pub mod bench {
-    //! Temporização da bancada sem abrir dispositivos nem pedir permissões.
+pub use awake::Awake as InputActivity;
 
-    /// Solicita a mesma precisão da captura e da aplicação reais. Devolver
-    /// o objeto ao fim da sessão permite ao sistema voltar a poupar energia.
-    pub fn input_activity() -> impl Drop {
-        super::awake::Awake::new()
-    }
+/// Solicita baixa latência para este processo sem abrir dispositivos,
+/// pedir permissões ou impedir que o computador durma.
+pub fn input_activity() -> InputActivity {
+    InputActivity::new()
 }
 
 use crate::diagnosis::{Diagnoser, Memory};

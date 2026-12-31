@@ -8,9 +8,6 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-bench = []
-
 [dependencies]
 kkvm-input-map.workspace = true
 kkvm-platform.workspace = true

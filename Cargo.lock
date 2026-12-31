@@ -2946,6 +2946,7 @@ dependencies = [
  "kkvm-online",
  "kkvm-pairing",
  "kkvm-platform",
+ "kkvm-platform-macos",
  "kkvm-session",
  "kkvm-signal",
  "kkvm-signal-api",
@@ -3389,7 +3390,6 @@ dependencies = [
  "kkvm-net",
  "kkvm-pairing",
  "kkvm-platform",
- "kkvm-platform-macos",
  "kkvm-session",
  "kkvm-ui",
 ]

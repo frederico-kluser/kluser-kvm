@@ -28,6 +28,9 @@ tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 
 zeroize = "1.9"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+kkvm-platform-macos.workspace = true
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 kkvm-signal-api.workspace = true

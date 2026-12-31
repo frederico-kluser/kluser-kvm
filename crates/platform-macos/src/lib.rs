@@ -26,8 +26,8 @@ mod system;
 mod watch;
 mod wheel;
 
-#[cfg(all(target_os = "macos", feature = "bench"))]
-pub use system::bench;
+#[cfg(target_os = "macos")]
+pub use system::{InputActivity, input_activity};
 
 use kkvm_platform::Platform;
 

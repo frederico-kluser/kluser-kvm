@@ -89,6 +89,10 @@ pub(crate) struct Session {
     generation: u32,
     pub wire: Option<Wire>,
     agent: Option<Worker>,
+    /// O pedido do agente vale só no processo dele. O motor também precisa
+    /// encaminhar os pulsos sem atraso, mesmo com o painel em segundo plano.
+    #[cfg(target_os = "macos")]
+    _activity: Option<kkvm_platform_macos::InputActivity>,
     /// O processo de entrada abriu a sessão. Daqui em diante é ele quem a encerra.
     pub open: bool,
     /// O sistema já entregou o que o processo de entrada precisa.
@@ -251,6 +255,8 @@ impl Core {
             generation: 0,
             wire: None,
             agent: None,
+            #[cfg(target_os = "macos")]
+            _activity: None,
             open: false,
             prepared: false,
             asked: false,
@@ -548,6 +554,10 @@ impl Core {
             Ok(agent) => {
                 if let Some(session) = &mut self.session {
                     session.agent = Some(agent);
+                    #[cfg(target_os = "macos")]
+                    {
+                        session._activity = Some(kkvm_platform_macos::input_activity());
+                    }
                 }
                 true
             }
