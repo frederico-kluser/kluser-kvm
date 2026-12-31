@@ -131,6 +131,13 @@ ad hoc da compilação instalada diferia da que tinha recebido a autorização d
 Acessibilidade. O ensaio do agente na sessão SSH não valida essa permissão da
 janela nem a autorização do monitor físico.
 
+Depois da atualização, o Finder aguardou a decisão do sistema sobre o acesso
+ao volume externo que continha os dados. Não alteramos essa permissão. Na
+sessão de laboratório, a nova janela exibiu os estados do teclado e do mouse
+como permitidos e o da gravação de tela como pendente. O botão **Atualizar**
+solicitou uma nova consulta. A primeira abertura normal pelo Finder e a
+visualização persistente do monitor físico continuam pendentes.
+
 ## Limites
 
 A imagem veio da [fonte sintética](../crates/workbench/src/studio.rs).

@@ -24,6 +24,10 @@ O sistema operacional ainda pode exigir permissões.
 
 ## macOS
 
+Se os dados da instalação ficam em um disco externo, o macOS pode pedir
+acesso ao volume antes de abrir a janela. Esse pedido permite ler as preferências
+e os computadores salvos. É separado das permissões de tela e de entrada.
+
 Na primeira abertura da janela, o Kluser KVM pede ao sistema as permissões
 que faltam para usar o teclado e o mouse e para gravar a tela. A solicitação
 não inicia uma captura nem dá acesso a outro computador. O macOS decide quais

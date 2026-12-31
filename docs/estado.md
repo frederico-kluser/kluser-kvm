@@ -16,7 +16,7 @@ cenário de laboratório, consulte a [compatibilidade](compatibilidade.md) e o
 | Lançamento do agente e diagnóstico pelo aplicativo | Programas nativos nos runners | [Testes do agente instalado](../apps/agent/tests) e [CI](../.github/workflows/ci.yml) |
 | Entrada do macOS | Runner macOS 26.7.3, dispositivos simulados | [Captura e aplicação](../reports/macos-entrada.md) |
 | Ponteiro no macOS 27.2 | Origem Linux sintética e agente instalado em sessão SSH. Um evento entregue à janela real no Mac pelo Wi-Fi | [Ensaio separado](../reports/lan-dupla.md#movimento-do-ponteiro-no-mac) |
-| Pedidos e estados das permissões no Mac | Marcador de primeira abertura em disco e atualização de estados simulados. A janela aberta pelo Finder ainda precisa de validação com uma assinatura estável | [Permissões](permissoes.md#macos) e [teste de interface](../crates/ui/tests/telas/desenho.rs) |
+| Pedidos e estados das permissões no Mac | Marcador em disco, atualização de estados simulados e indicadores na janela da bancada. A abertura pelo Finder com dados em volume externo e assinatura estável segue pendente | [Permissões](permissoes.md#macos), [janela](../reports/lan-dupla.md#movimento-do-ponteiro-no-mac) e [teste de interface](../crates/ui/tests/telas/desenho.rs) |
 | Entrada do Windows | Windows Server 2025, teclado e mouse simulados | [Captura e aplicação](../reports/windows-entrada.md) |
 | Entrada do Linux | Xvfb, KDE Plasma e GNOME 50.1 sem tela e dublês de portais | [X11](../reports/x11.md) e [Wayland](../reports/wayland.md) |
 | Continuidade da sessão após três minutos de repouso | macOS 27.2 arm64, quatro processos em loopback, 1.000 movimentos sintéticos seguidos da saída por F8 | [Ensaio de repouso](../tests/e2e/lan-sim/tests/sessoes/custo.rs) |
