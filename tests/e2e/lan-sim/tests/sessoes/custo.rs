@@ -170,6 +170,13 @@ fn confere_os_contadores_dos_quatro_processos() {
 /// mandar entrada, consultar as janelas ou acordar os agentes pelos pipes.
 /// A medição de CPU usa a espera contínua, sem essa amostragem.
 fn observe_host(duration: Duration) {
+    // O observador é outro processo. Os pedidos de baixa latência dos
+    // agentes e painéis não cobrem o relógio que mede as pausas da bancada.
+    #[cfg(target_os = "macos")]
+    let _activity = {
+        kkvm_platform_macos::be_interactive();
+        kkvm_platform_macos::input_activity()
+    };
     let end = Instant::now() + duration;
     let mut samples = 0;
     let mut delayed = 0;
