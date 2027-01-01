@@ -50,9 +50,6 @@ fn main() {
     if code {
         config.settings.prefer_code();
     }
-    // Sem uma janela do AppKit, a bancada precisa pedir a prioridade da interface.
-    #[cfg(target_os = "macos")]
-    kkvm_platform_macos::be_interactive();
     let mut window = Window::open(Config {
         launcher: Box::new(Installed(agent)),
         ..config

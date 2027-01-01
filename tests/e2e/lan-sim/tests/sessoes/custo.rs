@@ -170,19 +170,24 @@ fn confere_os_contadores_dos_quatro_processos() {
 /// mandar entrada, consultar as janelas ou acordar os agentes pelos pipes.
 /// A medição de CPU usa a espera contínua, sem essa amostragem.
 fn observe_host(duration: Duration) {
-    // O observador é outro processo. Os pedidos de baixa latência dos
-    // agentes e painéis não cobrem o relógio que mede as pausas da bancada.
-    #[cfg(target_os = "macos")]
-    let _activity = {
-        kkvm_platform_macos::be_interactive();
-        kkvm_platform_macos::input_activity()
-    };
+    // Na VM do macOS, mesmo o observador dormiu por mais de 100 ms ao
+    // pedir 10 ms. Mantenha só ele executável, cedendo a vez aos demais.
+    // Isso ocupa até uma CPU virtual e não serve para medir consumo.
+    let hosted_mac = cfg!(target_os = "macos")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted");
     let end = Instant::now() + duration;
     let mut samples = 0;
     let mut delayed = 0;
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         let before = Instant::now();
-        sleep(left.min(Duration::from_millis(10)));
+        let interval = left.min(Duration::from_millis(10));
+        if hosted_mac {
+            while before.elapsed() < interval {
+                std::thread::yield_now();
+            }
+        } else {
+            sleep(interval);
+        }
         samples += 1;
         if before.elapsed() >= Duration::from_millis(100) {
             delayed += 1;
