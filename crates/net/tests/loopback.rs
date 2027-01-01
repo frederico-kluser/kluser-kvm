@@ -148,7 +148,13 @@ fn interfaces_deste_computador() {
             // O endereço serve de verdade, e o soquete aceita ficar preso à interface.
             let socket = interface.udp(subnet.address).expect("soquete UDP");
             assert_eq!(socket.local_addr().expect("endereço").ip(), subnet.address);
-            assert_eq!(socket.ttl().unwrap_or(1), 1);
+            let socket = socket2::SockRef::from(&socket);
+            let hops = if subnet.address.is_ipv4() {
+                socket.ttl_v4()
+            } else {
+                socket.unicast_hops_v6()
+            };
+            assert_eq!(hops.expect("limite de saltos"), 1);
         }
         let elsewhere = "198.51.100.1".parse().expect("endereço");
         assert_eq!(interface.towards(elsewhere), None);
