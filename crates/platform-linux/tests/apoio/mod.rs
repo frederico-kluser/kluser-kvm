@@ -58,6 +58,8 @@ pub fn libraries() -> Vec<String> {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
     let names = maps
         .lines()
+        // O carregador pode manter seu índice de bibliotecas mapeado no processo.
+        .filter(|line| !line.ends_with(" /etc/ld.so.cache"))
         .filter_map(|line| Some(line.rsplit_once('/')?.1));
     names
         .filter(|name| name.contains(".so") && !own.iter().any(|own| name.starts_with(own)))
