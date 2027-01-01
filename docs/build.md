@@ -50,6 +50,25 @@ ou o cofre. Deixe `KKVM_ENSAIO_REAL` desativada. Os ensaios de dispositivos e ja
 do sistema ficam nos runners hospedados e nos roteiros separados de laboratório.
 O [método de medição](medicao.md) explica os limites dos resultados.
 
+## Conferir as telas e o movimento
+
+Com um adaptador gráfico, inclusive por software, a bancada desenha as telas
+nos temas claro e escuro. A segunda execução grava 144 quadros da abertura,
+da cópia e do preenchimento do campo. Usa dados fictícios, um ponteiro
+simulado e um relógio de 30 quadros por segundo. Nenhuma sessão é iniciada.
+
+```sh
+KKVM_TELAS=reports/local/telas cargo test --locked -p kkvm-ui --test telas -- --ignored --exact desenho::gravar_imagens
+KKVM_TELAS=reports/local/quadros cargo test --locked -p kkvm-ui --test telas -- --ignored --exact desenho::gravar_movimento
+```
+
+Para assistir à sequência, use o FFmpeg com o codificador libx264. O recorte
+remove a margem externa da bancada.
+
+```sh
+ffmpeg -framerate 30 -i reports/local/quadros/%03d.png -vf 'crop=iw-24:ih-24:12:12,format=yuv420p' -c:v libx264 -crf 15 -movflags +faststart -an reports/local/interface.mp4
+```
+
 ## Windows
 
 Abra o terminal de ferramentas nativas x64 e inicie o PowerShell nessa sessão.

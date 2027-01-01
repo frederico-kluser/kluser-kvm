@@ -1,0 +1,53 @@
+{
+  "interface_type": "form",
+  "interface_type_note": "Avaliação local do Início antes do redesenho, com o fluxo por código já disponível. A tarefa principal é conectar a outro computador. A pontuação descreve a versão anterior. As correções foram aplicadas no redesenho e conferidas em cenas sintéticas.",
+  "overall_score": 76,
+  "band": "good",
+  "findings": [
+    {
+      "id": "finding-1",
+      "principle": {"code": "D.2.1.02", "slug": "visual-hierarchy", "title": "Visual Hierarchy", "part": "part-3"},
+      "severity": "warning",
+      "message": "O título do formulário, a instrução do campo e a ajuda de rede têm pesos parecidos. Ao percorrer a janela, é difícil distinguir o código que se compartilha daquele que se digita.",
+      "remediation": "Separar o código local em uma faixa colorida. Agrupar o campo de destino, o botão Conectar e a orientação de rede em um único cartão.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-2",
+      "principle": {"code": "F.1.1.02", "slug": "cognitive-load", "title": "Cognitive Load", "part": "part-1"},
+      "severity": "warning",
+      "message": "O atalho salvo exibe apenas nome e ações. A pessoa precisa lembrar qual computador está disponível e rolar a janela padrão para comparar dois atalhos.",
+      "remediation": "Mostrar o estado em texto junto ao nome e alinhar as ações à direita. Em 720 por 640 pontos, manter dois atalhos simples à vista. Em janelas estreitas, mover as ações para a linha seguinte.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-3",
+      "principle": {"code": "I.2.2.02", "slug": "fitts-law", "title": "Fitts's Law", "part": "part-4"},
+      "severity": "warning",
+      "message": "Pausar aparece como um link isolado no canto oposto ao código. O destino do clique e sua relação com o recebimento ficam pouco evidentes.",
+      "remediation": "Colocar Pausar junto ao aviso de compartilhamento, com ícone e texto em um alvo único de pelo menos 32 pontos de altura.",
+      "business_impact": null
+    },
+    {
+      "id": "finding-4",
+      "principle": {"code": "C.1.1.01", "slug": "consistency-and-standards", "title": "Consistency and Standards", "part": "part-2"},
+      "severity": "suggestion",
+      "message": "A confirmação da cópia depende da troca de uma palavra e as ações secundárias alternam entre texto simples, link e botão.",
+      "remediation": "Combinar texto e ícone de confirmação, manter a largura de Copiar durante a mudança e usar transições curtas para foco, pressão e seleção. Oferecer a opção de reduzir movimento.",
+      "business_impact": null
+    }
+  ],
+  "strengths": [
+    {
+      "principle": {"code": "D.1.1.01", "slug": "progressive-disclosure", "title": "Progressive Disclosure"},
+      "message": "Mais opções deixa as configurações de rede fora do caminho de conexão por código."
+    },
+    {
+      "principle": {"code": "C.1.4.01", "slug": "error-prevention", "title": "Error Prevention"},
+      "message": "Ver tela e Controlar são ações separadas. O formulário reconhece o código do próprio computador antes de enviar um pedido."
+    }
+  ],
+  "priority_fixes": ["finding-1", "finding-2", "finding-3", "finding-4"],
+  "api_enriched": false,
+  "api_note": "Install the uxuiprinciples API key for enriched findings with citations and business impact data. See uxuiprinciples.com/en/checkout"
+}

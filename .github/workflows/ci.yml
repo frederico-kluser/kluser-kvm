@@ -109,10 +109,14 @@ jobs:
         timeout-minutes: 7
         shell: bash
         run: |
-          # A entrada fica parada por 180 s. A máquina de ensaio precisa continuar acordada.
-          prefix=()
-          if [[ "$RUNNER_OS" == macOS ]]; then prefix=(caffeinate -di); fi
-          "${prefix[@]}" cargo test --locked -p kkvm-lan-sim --test sessoes -- \
+          # Mantenha a sessão da VM ativa sem gerar entrada. Com um comando
+          # como argumento, caffeinate ignora o prazo de atividade de -u.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            caffeinate -diu -t 420 -w "$$" &
+            awake=$!
+            trap 'kill "$awake" 2>/dev/null || true' EXIT
+          fi
+          cargo test --locked -p kkvm-lan-sim --test sessoes -- \
             --ignored --exact custo::controle_apos_tres_minutos_sem_entrada --nocapture
       - name: Renovação e perda da autorização online
         if: "!cancelled() && runner.os == 'Linux'"

@@ -1,14 +1,16 @@
 //! Peças repetidas nas telas.
 
 use egui::{
-    Align, Button, CentralPanel, Color32, Frame, Label, Layout, Rect, Response, RichText,
-    ScrollArea, Stroke, Ui, UiBuilder, pos2, vec2,
+    Align, CentralPanel, Color32, CursorIcon, Frame, Label, Layout, Rect, Response, RichText, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Widget,
+    WidgetInfo, WidgetText, pos2, vec2,
 };
 
-use crate::theme::palette;
+use crate::theme::{palette, semibold};
+use crate::{icons::Icon, motion};
 
 /// Largura do conteúdo. Linhas mais longas cansam a leitura.
-const COLUMN: f32 = 624.0;
+const COLUMN: f32 = 652.0;
 
 /// Peso de um botão.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,9 @@ pub(crate) enum Look {
     /// Encerrar.
     Danger,
     Plain,
+    Link,
+    Glass,
+    OnBlue,
 }
 
 /// Peso de um aviso. O texto diz o mesmo que a cor.
@@ -69,20 +74,130 @@ pub(crate) fn button_for(ui: &mut Ui, look: Look, enabled: bool, text: &str, who
         .clicked()
 }
 
+/// Alvo único para o texto e o pictograma. Apenas a pintura reage ao ponteiro.
+pub(crate) struct Action<'a> {
+    look: Look,
+    label: &'a str,
+    icon: Option<Icon>,
+    min_size: egui::Vec2,
+}
+
+impl<'a> Action<'a> {
+    pub(crate) fn new(look: Look, label: &'a str) -> Self {
+        Self {
+            look,
+            label,
+            icon: None,
+            min_size: vec2(0., 36.),
+        }
+    }
+
+    pub(crate) fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub(crate) fn size(mut self, width: f32, height: f32) -> Self {
+        self.min_size = vec2(width, height);
+        self
+    }
+}
+
+impl Widget for Action<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let colors = palette(ui);
+        let large = self.min_size.y >= 42.;
+        let pad = if large { 16. } else { 12. };
+        let icon_width = if self.icon.is_some() { 24. } else { 0. };
+        let size = if large { 15. } else { 13.5 };
+        let text = WidgetText::from(semibold(self.label, size));
+        let max_text = (ui.available_width() - icon_width - 2. * pad).max(70.);
+        let galley = text.into_galley(ui, Some(TextWrapMode::Wrap), max_text, TextStyle::Button);
+        let desired = (galley.size() + vec2(icon_width + 2. * pad, 12.)).max(self.min_size);
+        let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
+        if !ui.is_rect_visible(rect) {
+            return response;
+        }
+
+        let over = response.hovered() || response.has_focus();
+        let hover = ui.ctx().animate_bool_with_time_and_easing(
+            response.id.with("sobre"),
+            over,
+            motion::seconds(ui, 0.16),
+            egui::emath::easing::cubic_out,
+        );
+        let press = ui.ctx().animate_bool_with_time(
+            response.id.with("pressionado"),
+            response.is_pointer_button_down_on(),
+            motion::seconds(ui, 0.08),
+        );
+        let white = Color32::WHITE;
+        let glow = |a| Color32::from_white_alpha(a);
+        let shade = |a| Color32::from_rgba_unmultiplied(8, 28, 117, a);
+        let (fill, hot, edge, ink) = match self.look {
+            Look::Primary => (
+                colors.accent,
+                colors.accent.lerp_to_gamma(colors.text, 0.2),
+                colors.accent,
+                colors.on_accent,
+            ),
+            Look::Danger => (
+                colors.danger,
+                colors.danger.lerp_to_gamma(Color32::BLACK, 0.17),
+                colors.danger,
+                colors.on_danger,
+            ),
+            Look::Plain => (colors.card, colors.raised, colors.line, colors.text),
+            Look::Link => (
+                Color32::TRANSPARENT,
+                colors.raised,
+                Color32::TRANSPARENT,
+                colors.accent,
+            ),
+            Look::Glass => (shade(62), shade(123), glow(110), white),
+            Look::OnBlue => (Color32::TRANSPARENT, shade(75), Color32::TRANSPARENT, white),
+        };
+        let face = rect.shrink(press);
+        let paint = ui.painter();
+        paint.rect_filled(face, 9, fill.lerp_to_gamma(hot, hover));
+        let ring = match self.look {
+            Look::Glass | Look::OnBlue => white,
+            _ => colors.accent,
+        };
+        let outline = if self.look == Look::Plain {
+            edge.lerp_to_gamma(ring, hover)
+        } else {
+            edge
+        };
+        paint.rect_stroke(face, 9, Stroke::new(1., outline), StrokeKind::Inside);
+        if response.has_focus() {
+            paint.rect_stroke(
+                rect.expand(2.),
+                11,
+                Stroke::new(2., ring),
+                StrokeKind::Middle,
+            );
+        }
+        let mut pos = face.center() - vec2((galley.size().x + icon_width) / 2., 0.);
+        if let Some(icon) = self.icon {
+            let x = if icon == Icon::Arrow {
+                galley.size().x + 15. + hover * 3.
+            } else {
+                pos.x += icon_width;
+                8. - icon_width
+            };
+            icon.paint(paint, pos + vec2(x, 0.), if large { 19. } else { 17. }, ink);
+        }
+        pos.y -= galley.size().y * 0.5;
+        paint.galley_with_override_text_color(pos, galley, ink);
+        response
+    }
+}
+
 fn draw(ui: &mut Ui, look: Look, enabled: bool, text: &str) -> Response {
-    let colors = palette(ui);
-    let (fill, ink) = match look {
-        Look::Primary => (colors.accent, colors.on_accent),
-        Look::Danger => (colors.danger, colors.on_danger),
-        Look::Plain => return ui.add_enabled(enabled, Button::new(text)),
-    };
-    let button = Button::new(RichText::new(text).color(ink)).fill(fill);
-    let shown = ui.scope(|ui| {
-        // A cor já separa este botão do fundo. O contorno fica para mostrar onde o teclado está.
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
-        ui.add_enabled(enabled, button)
-    });
-    shown.inner
+    ui.add_enabled(enabled, Action::new(look, text))
 }
 
 pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -90,7 +205,13 @@ pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let frame = Frame::new()
         .fill(colors.card)
         .stroke(Stroke::new(1.0, colors.line))
-        .corner_radius(12)
+        .corner_radius(14)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: Color32::from_black_alpha(7),
+        })
         .inner_margin(14);
     let shown = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -101,14 +222,14 @@ pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// Título da tela, com uma frase que diz para que ela serve.
 pub(crate) fn heading(ui: &mut Ui, title: &str, purpose: &str) {
-    ui.heading(title);
+    ui.heading(semibold(title, 22.));
     weak(ui, purpose);
 }
 
 /// Título de um grupo.
 pub(crate) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(title).strong());
+    ui.label(semibold(title, 16.));
 }
 
 pub(crate) fn weak(ui: &mut Ui, text: impl Into<String>) {

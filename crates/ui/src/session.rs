@@ -82,7 +82,7 @@ impl Screens {
                         &format!("Abrindo a tela de {name}"),
                         "O teclado e o mouse continuam neste computador.",
                     );
-                    ui.spinner();
+                    crate::motion::spinner(ui);
                 }
                 (Role::Receiver, Stage::Ready) if !session.grants.input => {
                     parts::heading(
@@ -131,7 +131,7 @@ impl Screens {
                 return;
             }
             if view.pending_display.is_some() {
-                ui.spinner();
+                crate::motion::spinner(ui);
                 weak(
                     ui,
                     "Confirme no sistema a permissão para compartilhar a tela.",

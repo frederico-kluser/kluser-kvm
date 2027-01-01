@@ -28,5 +28,8 @@ Aqui ficam a [licença MIT original](https://github.com/madsmtm/objc2/blob/4fc08
 e as [notas do projeto objc2](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md).
 Reveja esses textos e os créditos das fontes ao atualizar as dependências.
 
+A janela incorpora a [fonte Inter](../crates/ui/fonts/README.md). O gerador inclui
+a [licença da fonte](../crates/ui/fonts/OFL.txt) no arquivo `AVISOS.txt` do instalador.
+
 O identificador `UpgradeCode` do Windows é estável. O WiX gera o identificador da instalação
 e os identificadores dos componentes. A versão vem de `version.txt`.

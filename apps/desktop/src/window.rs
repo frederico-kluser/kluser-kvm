@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use eframe::egui::{CentralPanel, Context, Ui, ViewportBuilder};
+use eframe::egui::{CentralPanel, Context, Ui, ViewportBuilder, Window};
 use eframe::wgpu::PresentMode;
 use eframe::{CreationContext, Frame, NativeOptions, SurfaceConfig};
 use kkvm_engine::{Config, Engine};
-use kkvm_ui::{App, MIN_SIZE, SIZE, apply_theme, install_viewer};
+use kkvm_ui::{
+    App, MIN_SIZE, SIZE, apply_theme, install_viewer, reduced_motion, set_reduced_motion,
+};
 
 use crate::folder::Folder;
 use crate::start;
@@ -93,7 +95,9 @@ fn icone_da_janela() {
 struct Desktop {
     app: App,
     /// Mantém a instalação reservada durante toda a vida da janela.
-    _folder: Folder,
+    folder: Folder,
+    reduced: bool,
+    motion_save_failed: bool,
     #[cfg(target_os = "macos")]
     first_window: bool,
     #[cfg(target_os = "macos")]
@@ -105,6 +109,9 @@ impl Desktop {
         if let Some(state) = &cc.wgpu_render_state {
             install_viewer(state);
         }
+        // Uma preferência ilegível não impede abrir a janela. Evite movimento na dúvida.
+        let reduced = folder.reduced_motion().unwrap_or(true);
+        set_reduced_motion(&cc.egui_ctx, reduced);
         let ctx = cc.egui_ctx.clone();
         config.settings.prefer_code();
         let receive = !config.settings.code_paused;
@@ -117,7 +124,9 @@ impl Desktop {
         }
         Ok(Self {
             app: App::new(engine),
-            _folder: folder,
+            folder,
+            reduced,
+            motion_save_failed: false,
             #[cfg(target_os = "macos")]
             in_front: false,
             #[cfg(target_os = "macos")]
@@ -163,7 +172,7 @@ impl Desktop {
         if returned && !self.first_window && !refresh {
             engine.ask(Command::Diagnose);
         }
-        if !std::mem::take(&mut self.first_window) || !self._folder.begin_permissions() {
+        if !std::mem::take(&mut self.first_window) || !self.folder.begin_permissions() {
             return;
         }
         // Acessibilidade é pedida pelo próprio agente que receberá os comandos.
@@ -186,6 +195,20 @@ impl eframe::App for Desktop {
 
     fn ui(&mut self, ui: &mut Ui, _: &mut Frame) {
         self.app.ui(ui);
+        let reduced = reduced_motion(ui.ctx());
+        if self.reduced != reduced {
+            self.reduced = reduced;
+            self.motion_save_failed = self.folder.set_reduced_motion(reduced).is_err();
+        }
+        if self.motion_save_failed && self.app.engine().view().session.is_none() {
+            Window::new("Preferência não salva")
+                .open(&mut self.motion_save_failed)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("O ajuste de movimento vale só nesta janela. Confira as permissões da pasta de dados.");
+                });
+        }
         #[cfg(target_os = "macos")]
         self.permissions(ui.ctx());
     }

@@ -8,6 +8,7 @@ O que o programa pode guardar, mostrar e enviar. O que não está aqui é proibi
 |---|---|---|
 | Semente da identidade e chave pública da instalação | `instalacao/identidade.key` na pasta de dados do usuário | a pessoa remover os dados da instalação |
 | Pedido inicial de permissões no Mac | arquivo vazio `instalacao/permissoes-macos`, sem as respostas do sistema | a pessoa remover os dados da instalação |
+| Preferência **Reduzir movimento** | arquivo vazio `instalacao/reduzir-movimento` na pasta privada do usuário | a pessoa desmarcar a opção nos ajustes |
 | Chave pública, apelido, último endereço e data de cada par | arquivo do usuário, permissão 0600 no Unix | a pessoa esquecer o par |
 | Autorização de acesso direto por par e, se incluída a imagem no Mac, identificador (UUID) do monitor principal | mesmo arquivo dos pares | a pessoa revogar, esquecer ou parear de novo |
 | Tecla de saída, interface de rede, apelido, modo de recepção, pausa do código e ativação das permissões dos pares | arquivo de preferências do usuário | a pessoa alterar ou apagar |

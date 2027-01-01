@@ -1,13 +1,126 @@
 //! As abas, enquanto não há sessão.
 
-use egui::{ComboBox, Panel, RichText, TextEdit, Ui};
+use egui::{
+    Atom, Button, Color32, ComboBox, Frame, Margin, Panel, Pos2, Rect, RichText, Shape, Stroke,
+    TextEdit, Ui, vec2,
+};
 use kkvm_engine::{Command, Computer, Notice, Receiving, Snapshot, Standing};
 use kkvm_lan_signaling::PORT;
 use kkvm_platform::{Availability, Function};
 
 use crate::parts::{self, Look, Tone, beside, button, button_for, card, weak};
 use crate::text;
+use crate::theme::{palette, semibold};
 use crate::{Asks, Screens, Tab};
+
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Start, "Início"),
+    (Tab::Control, "Controlar"),
+    (Tab::Receive, "Receber"),
+    (Tab::Settings, "Ajustes"),
+    (Tab::Internet, "Internet"),
+];
+
+fn icon(ui: &Ui, tab: Tab, center: Pos2, color: Color32) {
+    let paint = ui.painter();
+    let pen = Stroke::new(1.5, color);
+    let p = |x, y| center + vec2(x, y);
+    match tab {
+        Tab::Start => {
+            paint.add(Shape::closed_line(
+                vec![p(-6., -1.), p(0., -7.), p(6., -1.), p(6., 6.), p(-6., 6.)],
+                pen,
+            ));
+            paint.line_segment([p(0., 6.), p(0., 1.)], pen);
+        }
+        Tab::Control => {
+            paint.add(Shape::closed_line(
+                vec![p(-6., -7.), p(7., -1.), p(1., 1.), p(-1., 7.)],
+                pen,
+            ));
+            paint.line_segment([p(1., 1.), p(6., 6.)], pen);
+        }
+        Tab::Receive => {
+            paint.line_segment([p(0., -7.), p(0., 2.)], pen);
+            paint.add(Shape::line(vec![p(-4., -2.), p(0., 2.), p(4., -2.)], pen));
+            paint.add(Shape::line(
+                vec![p(-6., 2.), p(-6., 6.), p(6., 6.), p(6., 2.)],
+                pen,
+            ));
+        }
+        Tab::Settings => {
+            for (x, y) in [(-2., -5.), (3., 0.), (-2., 5.)] {
+                paint.line_segment([p(-7., y), p(7., y)], pen);
+                paint.circle_filled(p(x, y), 2., color);
+            }
+        }
+        Tab::Internet => {
+            paint.circle_stroke(center, 7., pen);
+            paint.add(Shape::ellipse_stroke(center, vec2(3., 7.), pen));
+            paint.line_segment([p(-7., 0.), p(7., 0.)], pen);
+        }
+    }
+}
+
+fn navigation(ui: &mut Ui, current: &mut Tab, online: bool) {
+    let colors = palette(ui);
+    let frame = Frame::new()
+        .fill(colors.card)
+        .inner_margin(Margin::symmetric(10, 8));
+    Panel::top("abas").frame(frame).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let available = ui.available_width();
+            let width = available.min(624.);
+            let gap = 4.;
+            let slot = ((width + gap) / TABS.len() as f32).floor() - gap;
+            let compact = slot < 104.;
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().button_padding = vec2(3., 6.);
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+            ui.add_space((available - width) * 0.5);
+            for (tab, name) in TABS {
+                if online && tab != Tab::Internet {
+                    continue;
+                }
+                let selected = *current == tab;
+                let progress = ui.ctx().animate_bool_with_time(
+                    ui.make_persistent_id(name),
+                    selected,
+                    crate::motion::seconds(ui, 0.16),
+                );
+                let ink = if selected {
+                    colors.text.lerp_to_gamma(colors.accent, 0.75)
+                } else {
+                    colors.weak
+                };
+                let label = semibold(name, if compact { 13. } else { 14. }).color(ink);
+                let button = if compact {
+                    Button::new(label)
+                } else {
+                    let symbol = Atom::paint([17., 17.], move |ui, args| {
+                        icon(ui, tab, args.rect.center(), ink);
+                    });
+                    Button::new((symbol, label)).gap(7.)
+                };
+                let response = ui.add(
+                    button
+                        .selected(selected)
+                        .min_size(vec2(slot, 38.))
+                        .corner_radius(9)
+                        .fill(colors.card.lerp_to_gamma(colors.accent, 0.09 * progress)),
+                );
+                if progress > 0. {
+                    let center = response.rect.center_bottom() + vec2(0., 4.);
+                    let bar = Rect::from_center_size(center, vec2(slot * 0.55 * progress, 3.));
+                    ui.painter().rect_filled(bar, 2, colors.accent);
+                }
+                if response.clicked() {
+                    *current = tab;
+                }
+            }
+        });
+    });
+}
 
 impl Screens {
     pub(crate) fn home(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
@@ -17,17 +130,12 @@ impl Screens {
         if self.tab == Tab::Start {
             return self.start_page(ui, view, asks);
         }
-        Panel::top("abas").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if view.online.is_none() {
-                    ui.selectable_value(&mut self.tab, Tab::Start, "Início");
-                    ui.selectable_value(&mut self.tab, Tab::Control, "Controlar");
-                    ui.selectable_value(&mut self.tab, Tab::Receive, "Receber");
-                    ui.selectable_value(&mut self.tab, Tab::Settings, "Ajustes");
-                }
-                ui.selectable_value(&mut self.tab, Tab::Internet, "Internet");
-            });
-        });
+        navigation(ui, &mut self.tab, view.online.is_some());
+        if self.tab == Tab::Start {
+            // Refaça o layout sem as abas antes de exibir o Início.
+            ui.ctx().request_discard("voltar ao início");
+            return;
+        }
         parts::page(ui, |ui| {
             self.news(ui, view, asks);
             if view.locked {
@@ -134,7 +242,7 @@ impl Screens {
         };
         let text = |ui: &mut Ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&computer.nickname).strong());
+                ui.label(semibold(&computer.nickname, 16.));
                 if let Some(id) = &computer.short_id {
                     weak(ui, id);
                 }
@@ -307,11 +415,11 @@ fn visible(ui: &mut Ui, view: &Snapshot, receiving: &Receiving, asks: &mut Asks)
         |ui| button(ui, Look::Plain, true, "Parar"),
         |ui| {
             if view.code_listening {
-                ui.label(RichText::new("Recebendo por código").strong());
+                ui.label(semibold("Recebendo por código", 16.));
                 weak(ui, "Seu nome não é anunciado na rede.");
                 return;
             }
-            ui.label(RichText::new(format!("Visível como {}", view.me.nickname)).strong());
+            ui.label(semibold(format!("Visível como {}", view.me.nickname), 16.));
             match receiving.until {
                 Some(until) => weak(ui, format!("Fecha em {}", text::left(until))),
                 None => weak(ui, "Disponível sem prazo para computadores pareados."),
@@ -348,7 +456,7 @@ pub(crate) fn network(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
         .interfaces
         .iter()
         .find(|i| Some(&i.name) == view.interface.as_ref());
-    let label = ui.label("Rede usada pelos dois computadores");
+    let label = ui.label(semibold("Rede usada pelos dois computadores", 15.));
     let shown = ComboBox::from_id_salt("rede")
         .selected_text(chosen.map_or("Escolha a rede".into(), text::network))
         .width(ui.available_width().min(360.0))
