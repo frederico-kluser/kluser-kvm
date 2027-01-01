@@ -874,6 +874,72 @@ fn o_que_o_sistema_nao_confirma_nao_parece_um_erro() {
     assert_eq!(asks("controlar", "Controlar", denied), (true, true));
 }
 
+/// Grava a abertura, a cópia e o preenchimento, a 30 quadros por segundo.
+/// Só há eventos da bancada. Não inicia o motor nem toca a área de transferência real.
+#[test]
+#[ignore = "grava a demonstração com dados fictícios em KKVM_TELAS"]
+fn gravar_movimento() {
+    let folder = std::env::var_os("KKVM_TELAS").expect("KKVM_TELAS com a pasta de destino");
+    let folder = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).expect("pasta");
+    let state = create_render_state(default_wgpu_setup(), RendererOptions::PREDICTABLE);
+    let mut stand = window(SIZE.into(), 1.5, Theme::Light)
+        .renderer(WgpuTestRenderer::from_render_state(state))
+        .with_step_dt(1. / 30.)
+        .build_ui_state(
+            |ui, (screens, view, asks): &mut State| {
+                // Os quadros de inicialização da bancada ainda não têm relógio.
+                if ui.input(|i| i.raw.time.is_some()) {
+                    asks.extend(screens.show(ui, view));
+                } else {
+                    ui.ctx().all_styles_mut(|s| s.animation_time = 0.15);
+                }
+            },
+            (Screens::default(), named("inicio-salvos").view, vec![]),
+        );
+    let mut pos = egui::pos2(574., 171.);
+    let mut from = pos;
+    for frame in 0..144 {
+        let (start, end, target) = match frame {
+            0..=49 => (12, 33, "Copiar"),
+            50..=98 => (50, 71, "Código do outro computador"),
+            _ => (99, 123, "Conectar"),
+        };
+        if frame == start {
+            from = pos;
+        }
+        if (start..=end).contains(&frame) {
+            let to = control(&stand, target).expect("alvo").rect().center();
+            let t = (frame - start) as f32 / (end - start) as f32;
+            pos = from + (to - from) * (t * t * (3. - 2. * t));
+        }
+        let input = stand.input_mut();
+        input.time = Some(1. + f64::from(frame) / 30.);
+        input.events.push(egui::Event::PointerMoved(pos));
+        if matches!(frame, 38 | 41 | 75 | 78) {
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: matches!(frame, 38 | 75),
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        if frame == 88 {
+            input.events.push(egui::Event::Paste("400 010 359".into()));
+        }
+        stand.step();
+        assert!(stand.state().2.is_empty());
+        if frame == 45 {
+            assert!(control(&stand, "Copiado").is_some());
+        }
+        stand
+            .render()
+            .expect("quadro")
+            .save(folder.join(format!("{frame:03}.png")))
+            .expect("gravar");
+    }
+}
+
 /// Grava uma imagem de cada tela na pasta de `KKVM_TELAS`, para olhar.
 #[test]
 #[ignore = "precisa de um adaptador gráfico, mesmo que por software"]
@@ -909,6 +975,15 @@ fn gravar_imagens() {
             }
             let path = folder.join(format!("{}-{suffix}.png", scene.name));
             image.save(path).expect("arquivo");
+            if scene.name == "inicio-salvos" {
+                stand.set_size(vec2(MIN_SIZE[0], 820.));
+                stand.run_ok();
+                stand
+                    .render()
+                    .expect("janela estreita")
+                    .save(folder.join(format!("inicio-estreito-{suffix}.png")))
+                    .expect("arquivo");
+            }
         }
     }
 }
@@ -1054,4 +1129,126 @@ fn abrir_a_aba_nao_faz_contato_e_so_aceita_https() {
     assert!(stand.state().2.is_empty());
     stand.run_ok();
     assert!(texts(&stand).join(" ").contains("Use só o endereço"));
+}
+
+#[test]
+fn inicio_copia_o_codigo_sem_espacos_uma_vez_e_confirma() {
+    fn clipboard(stand: &Stand) -> Vec<&str> {
+        stand
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    let mut stand = open(&named("inicio"), SIZE.into(), 1.0, Theme::Light);
+    assert!(texts(&stand).iter().any(|t| t == "400 010 359"));
+    assert!(clipboard(&stand).is_empty());
+    control(&stand, "Copiar").unwrap().click();
+    stand.step();
+    assert_eq!(clipboard(&stand), ["400010359"]);
+    stand.step();
+    assert!(texts(&stand).iter().any(|t| t == "Copiado"));
+    assert!(clipboard(&stand).is_empty());
+    assert!(stand.state().2.is_empty());
+}
+
+#[test]
+fn inicio_pausar_interrompe_a_recepcao_e_ativar_pede_para_voltar() {
+    let mut stand = open(&named("inicio"), SIZE.into(), 1.0, Theme::Dark);
+    control(&stand, "Pausar").unwrap().click();
+    stand.step();
+    assert_eq!(stand.state().2, [Command::CodeReception(false)]);
+
+    // A tela só muda quando o motor confirma que fechou a escuta.
+    let view = &mut stand.state_mut().1;
+    view.code_paused = true;
+    view.code_listening = false;
+    view.receiving = None;
+    stand.remove_cursor();
+    stand.run_ok();
+    assert!(control(&stand, "Pausar").is_none());
+    assert!(control(&stand, "Copiar").is_none());
+    assert!(!texts(&stand).join(" ").contains("400 010 359"));
+    assert_eq!(stand.state().2, [Command::CodeReception(false)]);
+    control(&stand, "Ativar código").unwrap().click();
+    stand.step();
+    assert_eq!(
+        stand.state().2,
+        [Command::CodeReception(false), Command::CodeReception(true)]
+    );
+}
+
+#[test]
+fn inicio_enter_recusa_codigo_proprio_ou_invalido_e_envia_o_colado_uma_vez() {
+    fn paste(stand: &mut Stand, text: &str) {
+        control(stand, "Código do outro computador")
+            .unwrap()
+            .click();
+        stand.step();
+        stand.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+        stand.step();
+        stand
+            .input_mut()
+            .events
+            .push(egui::Event::Paste(text.into()));
+        stand.step();
+        assert!(stand.state().2.is_empty());
+    }
+
+    let mut stand = open(&named("inicio"), SIZE.into(), 1.0, Theme::Light);
+    for (text, error) in [
+        ("400 010 359", "seu código"),
+        ("400010360", "Confira os números"),
+    ] {
+        paste(&mut stand, text);
+        stand.key_press(Key::Enter);
+        stand.step();
+        assert!(stand.state().2.is_empty());
+        assert!(texts(&stand).join(" ").contains(error));
+    }
+    // A porta alternativa também faz parte dos quinze dígitos copiados.
+    paste(&mut stand, "400010360541236");
+    assert!(!texts(&stand).join(" ").contains("Confira os números"));
+    stand.key_press(Key::Enter);
+    stand.step();
+    stand.step();
+    assert_eq!(
+        stand.state().2,
+        [Command::ConnectCode(SocketAddr::from((
+            [192, 168, 4, 12],
+            54123
+        )))]
+    );
+}
+
+#[test]
+fn inicio_na_menor_largura_com_codigo_de_quinze_digitos_e_nome_longo() {
+    let mut scene = named("inicio-salvos");
+    scene.view.receiving.as_mut().unwrap().addresses =
+        vec![SocketAddr::from(([192, 168, 4, 11], 54123))];
+    let name = "Estação de produção de vídeos do estúdio";
+    scene.view.computers[0].nickname = name.into();
+    for theme in [Theme::Dark, Theme::Light] {
+        // A altura deixa os computadores salvos à vista sem rolar.
+        let size = vec2(MIN_SIZE[0], 1_500.0);
+        let stand = open(&scene, size, 2.0, theme);
+        assert!(texts(&stand).iter().any(|t| t == "400 010 350 541 234"));
+        assert!(control(&stand, &format!("Ver tela: {name}")).is_some());
+        for node in stand.root().children_recursive() {
+            let accessible = node.accesskit_node();
+            if let Some(text) = accessible.label().or_else(|| accessible.value()) {
+                let rect = node.rect();
+                assert!(
+                    rect.left() >= 0.0 && rect.right() <= size.x + 0.5,
+                    "{theme:?}: “{text}” em {rect:?}"
+                );
+            }
+        }
+    }
 }

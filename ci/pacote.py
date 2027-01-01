@@ -224,7 +224,7 @@ def verify_installed(exe, docs):
         check((exe.parent / name).is_file(), f"Falta o programa {name}")
     for name in DOCUMENTS:
         check((docs / name).stat().st_size > 100, f"Falta o aviso {name}")
-    expected = ["Ubuntu-Light.ttf", "NotoEmoji-Regular.ttf", "Hack-Regular.ttf", "egui-icons.ttf",
+    expected = ["Inter.ttf", "The Inter Project Authors", "Ubuntu-Light.ttf", "NotoEmoji-Regular.ttf", "Hack-Regular.ttf", "egui-icons.ttf",
                 "UBUNTU FONT LICENCE", "SIL OPEN FONT LICENSE", "John Slegers", "aws-lc-sys"]
     notices = (docs / "AVISOS.txt").read_text(encoding="utf-8")
     check(all(value in notices for value in expected), "Avisos incompletos")

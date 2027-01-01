@@ -7,6 +7,8 @@ use std::fs::{DirBuilder, File, Metadata, OpenOptions, TryLockError};
 use std::io;
 use std::path::PathBuf;
 
+const REDUCED_MOTION: &str = "reduzir-movimento";
+
 /// Pasta de dados em uso por este programa. A trava some com ele, mesmo que ele caia.
 pub struct Folder {
     path: PathBuf,
@@ -113,6 +115,31 @@ impl Folder {
         self.path.join("computadores.json")
     }
 
+    /// Apenas um marcador privado e vazio representa esta preferência.
+    pub fn reduced_motion(&self) -> Result<bool, FolderError> {
+        match self.path.join(REDUCED_MOTION).symlink_metadata() {
+            Ok(info) if info.is_file() && info.len() == 0 && private(&info) => Ok(true),
+            Ok(_) => Err(FolderError::Unsafe),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Não sobrescreve nem remove um arquivo estranho no lugar do marcador.
+    pub fn set_reduced_motion(&self, reduced: bool) -> Result<(), FolderError> {
+        if self.reduced_motion()? == reduced {
+            return Ok(());
+        }
+        let path = self.path.join(REDUCED_MOTION);
+        if reduced {
+            let marker = options().write(true).create_new(true).open(path)?;
+            check_file(&marker)?;
+        } else {
+            std::fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
     /// Reserva a apresentação inicial dos diálogos uma única vez por instalação.
     /// O arquivo vazio não registra respostas nem autoriza acesso a nenhum par.
     #[cfg(any(target_os = "macos", test))]
@@ -201,6 +228,56 @@ fn usual() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduzir_movimento_permanece_ao_reabrir_a_mesma_instalacao() {
+        let root = tempfile::tempdir().unwrap();
+        let open = |name: &str| Folder::open(Some(root.path().join(name))).unwrap();
+        let folder = open("a");
+        assert!(!folder.reduced_motion().unwrap());
+        folder.set_reduced_motion(true).unwrap();
+        let marker = folder.path.join(REDUCED_MOTION);
+        assert!(std::fs::read(&marker).unwrap().is_empty());
+        drop(folder);
+
+        assert!(!open("b").reduced_motion().unwrap());
+        let again = open("a");
+        assert!(again.reduced_motion().unwrap());
+        again.set_reduced_motion(false).unwrap();
+        drop(again);
+        assert!(!marker.exists());
+        assert!(!open("a").reduced_motion().unwrap());
+    }
+
+    #[test]
+    fn reduzir_movimento_nao_modifica_arquivos_estranhos() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = Folder::open(Some(root.path().to_owned())).unwrap();
+        let path = folder.path.join(REDUCED_MOTION);
+        std::fs::write(&path, b"dados").unwrap();
+        for reduced in [false, true] {
+            assert!(matches!(
+                folder.set_reduced_motion(reduced),
+                Err(FolderError::Unsafe)
+            ));
+        }
+        assert_eq!(std::fs::read(path).unwrap(), b"dados");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reduzir_movimento_recusa_um_link_ate_para_um_marcador_valido() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = Folder::open(Some(root.path().to_owned())).unwrap();
+        folder.set_reduced_motion(true).unwrap();
+        let marker = folder.path.join(REDUCED_MOTION);
+        let other = folder.path.join("outro");
+        std::fs::rename(&marker, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &marker).unwrap();
+        assert!(matches!(folder.reduced_motion(), Err(FolderError::Unsafe)));
+        assert!(folder.set_reduced_motion(false).is_err());
+        assert!(marker.is_symlink() && other.is_file());
+    }
 
     #[test]
     fn abrir_a_pasta_nao_consume_os_dialogos_da_primeira_janela() {

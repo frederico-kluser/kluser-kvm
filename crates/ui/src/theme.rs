@@ -1,7 +1,10 @@
 //! Cores e medidas, iguais nos três sistemas, claras ou escuras conforme o sistema.
 
+use std::sync::Arc;
+
 use egui::{
-    Color32, Context, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, Theme, Ui, vec2,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText,
+    Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
 /// Cores com significado.
@@ -25,36 +28,46 @@ pub(crate) struct Palette {
 }
 
 const DARK: Palette = Palette {
-    back: Color32::from_rgb(0x11, 0x15, 0x1C),
-    card: Color32::from_rgb(0x1B, 0x21, 0x2A),
-    raised: Color32::from_rgb(0x2A, 0x32, 0x3B),
-    line: Color32::from_rgb(0x33, 0x3D, 0x48),
-    edge: Color32::from_rgb(0x6B, 0x7B, 0x8B),
-    text: Color32::from_rgb(0xE8, 0xED, 0xF2),
-    weak: Color32::from_rgb(0xA3, 0xB0, 0xBD),
-    accent: Color32::from_rgb(0x73, 0xD4, 0xC5),
-    on_accent: Color32::from_rgb(0x06, 0x21, 0x1D),
-    danger: Color32::from_rgb(0xC9, 0x3A, 0x32),
+    back: rgb(0x0E1421),
+    card: rgb(0x171F30),
+    raised: rgb(0x222E44),
+    line: rgb(0x303C54),
+    edge: rgb(0x70819D),
+    text: rgb(0xF1F5FF),
+    weak: rgb(0xACBBD4),
+    accent: rgb(0x91B4FF),
+    on_accent: rgb(0x0B1C41),
+    danger: rgb(0xCD3845),
     on_danger: Color32::WHITE,
-    good: Color32::from_rgb(0x6F, 0xD0, 0x8C),
-    warning: Color32::from_rgb(0xF0, 0xB8, 0x4A),
+    good: rgb(0x56DDB3),
+    warning: rgb(0xFFCA78),
 };
 
 const LIGHT: Palette = Palette {
-    back: Color32::from_rgb(0xF5, 0xF7, 0xFA),
+    back: rgb(0xF4F6FB),
     card: Color32::WHITE,
-    raised: Color32::from_rgb(0xE6, 0xEB, 0xF0),
-    line: Color32::from_rgb(0xD3, 0xDA, 0xE2),
-    edge: Color32::from_rgb(0x7A, 0x88, 0x96),
-    text: Color32::from_rgb(0x17, 0x20, 0x2A),
-    weak: Color32::from_rgb(0x54, 0x62, 0x70),
-    accent: Color32::from_rgb(0x00, 0x6B, 0x60),
+    raised: rgb(0xE8EEFC),
+    line: rgb(0xDCE3EF),
+    edge: rgb(0x7B89A4),
+    text: rgb(0x111D36),
+    weak: rgb(0x536580),
+    accent: rgb(0x254FE0),
     on_accent: Color32::WHITE,
-    danger: Color32::from_rgb(0xB9, 0x2B, 0x27),
+    danger: rgb(0xBC263A),
     on_danger: Color32::WHITE,
-    good: Color32::from_rgb(0x1B, 0x7A, 0x3D),
-    warning: Color32::from_rgb(0x8A, 0x5A, 0x00),
+    good: rgb(0x087351),
+    warning: rgb(0x895100),
 };
+
+pub(crate) const fn rgb(hex: u32) -> Color32 {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// A fonte variável mantém os mesmos glifos de apoio nos dois pesos.
+pub(crate) fn semibold(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).size(size).variation("wght", 620.)
+}
 
 /// Fundo da tela de quem está controlando: neutro, para não disputar atenção com o outro computador.
 pub(crate) const NEUTRAL: Color32 = Color32::from_rgb(0x0E, 0x11, 0x15);
@@ -70,6 +83,17 @@ pub(crate) fn palette(ui: &Ui) -> &'static Palette {
 
 /// Aplica as cores e medidas a uma janela.
 pub fn apply(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "Inter".into(),
+        Arc::new(FontData::from_static(include_bytes!("../fonts/Inter.ttf"))),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "Inter".into());
+    ctx.set_fonts(fonts);
     ctx.style_mut_of(Theme::Dark, |style| dress(style, &DARK));
     ctx.style_mut_of(Theme::Light, |style| dress(style, &LIGHT));
 }
@@ -78,8 +102,8 @@ fn dress(style: &mut Style, colors: &Palette) {
     let proportional = |size| FontId::new(size, FontFamily::Proportional);
     style.text_styles = [
         (TextStyle::Heading, proportional(22.0)),
-        (TextStyle::Body, proportional(15.0)),
-        (TextStyle::Button, proportional(15.0)),
+        (TextStyle::Body, proportional(14.5)),
+        (TextStyle::Button, proportional(14.5)),
         (TextStyle::Small, proportional(13.0)),
         (
             TextStyle::Monospace,
@@ -87,8 +111,8 @@ fn dress(style: &mut Style, colors: &Palette) {
         ),
     ]
     .into();
-    style.spacing.item_spacing = vec2(8.0, 10.0);
-    style.spacing.button_padding = vec2(14.0, 7.0);
+    style.spacing.item_spacing = vec2(9.0, 9.0);
+    style.spacing.button_padding = vec2(12.0, 7.0);
     // Alvos grandes o bastante para clicar sem mirar.
     style.spacing.interact_size.y = 36.0;
     style.spacing.icon_width = 18.0;
@@ -116,6 +140,9 @@ fn dress(style: &mut Style, colors: &Palette) {
         widget.weak_bg_fill = colors.raised;
     }
     widgets.noninteractive.bg_stroke.color = colors.line;
+    widgets.inactive.weak_bg_fill = colors.card;
+    widgets.hovered.weak_bg_fill = colors.raised;
+    widgets.active.weak_bg_fill = colors.raised;
     // O contorno mostra onde o teclado está.
     widgets.hovered.bg_stroke = Stroke::new(1.5, colors.accent);
     widgets.active.bg_stroke = Stroke::new(2.0, colors.accent);

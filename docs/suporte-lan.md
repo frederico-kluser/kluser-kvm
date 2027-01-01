@@ -7,6 +7,10 @@ rede comum. Confira as [permissões](permissoes.md) em **Mais opções → Ajust
 No Mac, os pedidos aparecem na primeira abertura. O Início mostra a situação
 da tela e da entrada separadamente. Use **Atualizar** para conferir de novo.
 
+O tema acompanha o sistema. Para desativar as animações de abertura, dos botões
+e das abas, marque **Mais opções → Ajustes → Aparência → Reduzir movimento**.
+A escolha continua valendo depois de fechar e reabrir o aplicativo.
+
 ## Primeira conexão
 
 1. No computador que vai mostrar a tela, procure **Seu código**. No outro, digite

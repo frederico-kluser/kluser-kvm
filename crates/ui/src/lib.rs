@@ -7,7 +7,9 @@
 
 mod code;
 mod home;
+mod icons;
 mod internet;
+mod motion;
 mod pairing;
 mod parts;
 mod report;
@@ -25,6 +27,7 @@ use egui::{Context, Ui, ViewportCommand};
 use kkvm_engine::{Command, Engine, Snapshot, Stage};
 use kkvm_session::{PeerId, Role};
 
+pub use motion::{reduced_motion, set_reduced_motion};
 pub use report::{report, version};
 pub use text::parse_address;
 pub use theme::apply as apply_theme;

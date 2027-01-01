@@ -1,6 +1,6 @@
 //! Ajustes, pares e permissões.
 
-use egui::{ComboBox, RichText, TextEdit, Ui};
+use egui::{Button, Color32, ComboBox, RichText, Sense, TextEdit, Ui, vec2};
 use kkvm_engine::{Command, EXIT_KEYS, Snapshot};
 use kkvm_ipc::Capability;
 use kkvm_platform::{Availability, Function};
@@ -8,7 +8,7 @@ use kkvm_session::{Grants, PeerId};
 
 use crate::parts::{self, Look, beside, button, button_for, card, section, weak};
 use crate::text;
-use crate::theme::palette;
+use crate::theme::{palette, semibold};
 use crate::{Asks, Screens, Tab, home};
 
 fn input_status(input: Option<Availability>) -> &'static str {
@@ -21,6 +21,14 @@ fn input_status(input: Option<Availability>) -> &'static str {
         Some(Availability::Unavailable(_)) => "indisponíveis",
         None => "conferindo…",
     }
+}
+
+fn indicator(ui: &mut Ui, label: &str, color: Color32) {
+    let (dot, _) = ui.allocate_exact_size(vec2(12., 14.), Sense::hover());
+    ui.painter()
+        .circle_filled(dot.center(), 6., color.gamma_multiply(0.13));
+    ui.painter().circle_filled(dot.center(), 3.25, color);
+    ui.label(RichText::new(label).small().color(palette(ui).text));
 }
 
 impl Screens {
@@ -43,28 +51,58 @@ impl Screens {
         };
         let color = match input {
             Some(Availability::Granted) => colors.good,
+            Some(Availability::Denied | Availability::Revoked) => colors.danger,
             Some(_) => colors.warning,
             None => colors.weak,
         };
+        let input = format!("Teclado e mouse · {}", input_status(input));
         ui.scope(|ui| {
-            ui.spacing_mut().interact_size.y = 22.;
-            ui.spacing_mut().item_spacing.y = 2.;
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(screen.0).small().color(screen.1));
-                let text = format!("Teclado e mouse · {}", input_status(input));
-                ui.label(RichText::new(text).small().color(color));
-                if self.tab == Tab::Start && ui.small_button("Atualizar").clicked() {
-                    asks.push(Command::Diagnose);
-                }
-            });
+            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().item_spacing = vec2(6., 1.);
+            ui.spacing_mut().button_padding = vec2(7., 4.);
+            beside(
+                ui,
+                |ui| {
+                    if self.tab == Tab::Start {
+                        let refresh = semibold("Atualizar", 13.).color(colors.accent);
+                        if ui
+                            .add(Button::new(refresh).frame_when_inactive(false))
+                            .clicked()
+                        {
+                            asks.push(Command::Diagnose);
+                        }
+                    }
+                },
+                |ui| {
+                    if ui.available_width() < 480. {
+                        ui.horizontal(|ui| indicator(ui, screen.0, screen.1));
+                        ui.horizontal(|ui| indicator(ui, &input, color));
+                    } else {
+                        ui.horizontal(|ui| {
+                            indicator(ui, screen.0, screen.1);
+                            ui.add_space(12.);
+                            indicator(ui, &input, color);
+                        });
+                    }
+                },
+            );
         });
     }
 
     pub(crate) fn settings(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
-        ui.heading("Ajustes");
-        self.nickname(ui, view, asks);
-        exit_key(ui, view, asks);
-        home::network(ui, view, asks);
+        ui.heading(semibold("Ajustes", 22.));
+        card(ui, |ui| {
+            self.nickname(ui, view, asks);
+            ui.separator();
+            exit_key(ui, view, asks);
+            ui.separator();
+            home::network(ui, view, asks);
+        });
+        card(ui, |ui| {
+            beside(ui, crate::motion::toggle, |ui| {
+                ui.label(semibold("Aparência", 15.));
+            });
+        });
         self.peers(ui, view, asks);
 
         section(ui, "Permissões do sistema");
@@ -101,7 +139,7 @@ impl Screens {
                         if self.screen_permission.is_some()
                             && status.function == Function::ShareScreen
                         {
-                            ui.label(RichText::new("Seletor de monitor do macOS").strong());
+                            ui.label(semibold("Seletor de monitor do macOS", 15.));
                             let state = match status.availability {
                                 Availability::Granted => {
                                     "Pronto para escolher um monitor a cada sessão. A permissão \
@@ -143,7 +181,7 @@ impl Screens {
     }
 
     fn nickname(&mut self, ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
-        let label = ui.label("Nome deste computador");
+        let label = ui.label(semibold("Nome deste computador", 15.));
         ui.horizontal_wrapped(|ui| {
             let mut name = self.nickname.clone().unwrap_or(view.me.nickname.clone());
             let field = TextEdit::singleline(&mut name)
@@ -289,7 +327,7 @@ impl Screens {
                 }
             },
             |ui| {
-                ui.label(RichText::new(name).strong());
+                ui.label(semibold(name, 16.));
                 weak(ui, id);
             },
         );
@@ -297,7 +335,7 @@ impl Screens {
 }
 
 fn exit_key(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
-    let label = ui.label("Tecla de saída");
+    let label = ui.label(semibold("Tecla de saída", 15.));
     let shown = ComboBox::from_id_salt("tecla")
         .selected_text(text::key_name(view.me.exit_key))
         .show_ui(ui, |ui| {
@@ -314,8 +352,7 @@ fn exit_key(ui: &mut Ui, view: &Snapshot, asks: &mut Asks) {
     shown.response.labelled_by(label.id);
     weak(
         ui,
-        "Neste teclado, ela encerra na hora: devolve o controle quando você controla, e retira o controle \
-         quando alguém usa este computador.",
+        "Pressione esta tecla aqui para encerrar o controle em qualquer direção.",
     );
 }
 
@@ -327,7 +364,7 @@ pub(crate) fn ability(ui: &mut Ui, status: &Capability, asks: &mut Asks) {
         ui,
         |ui| can_ask && button_for(ui, Look::Plain, true, "Pedir permissão", name),
         |ui| {
-            ui.label(RichText::new(name).strong());
+            ui.label(semibold(name, 15.));
             weak(ui, text::availability(status.availability));
         },
     );

@@ -100,6 +100,9 @@ def write_notices(dest, target, packages):
         numbers = [documents.setdefault(text, len(documents) + 1) for text in texts(item, paths)]
         refs = ", ".join(str(n) for n in dict.fromkeys(numbers))
         index.append(f"{item['name']} {item['version']} — {item['license']} [{refs}]")
+    inter = read(Path(__file__).resolve().parents[1] / "crates/ui/fonts/OFL.txt")
+    number = documents.setdefault(inter, len(documents) + 1)
+    index.append(f"Inter.ttf — SIL Open Font License 1.1 [{number}]")
     (dest / "AVISOS.txt").write_text(
         "\n".join(index) + "".join(f"\n\n[{num}]\n{text}" for text, num in documents.items()) + "\n",
         encoding="utf-8",
